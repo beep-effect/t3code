@@ -14,6 +14,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   applyPreferredCodexDefaultModel,
   codexCustomEndpoint,
+  codexDefaultReasoningEffortOverride,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
@@ -297,6 +298,22 @@ it("ranks qualified Codex models while preserving their wire ids", () => {
     models.filter((model) => model.isDefault).map((model) => model.slug),
     ["openai.gpt-5.6-sol"],
   );
+});
+
+it("prefers the current Astra and falls back to the previous one", () => {
+  const astra = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+  const pick = (slugs: ReadonlyArray<string>) =>
+    applyPreferredCodexDefaultModel(slugs.map(astra)).find((model) => model.isDefault)?.slug;
+
+  assert.strictEqual(pick(["gpt-6-astra", "openai.gpt-6.2-astra"]), "openai.gpt-6.2-astra");
+  assert.strictEqual(pick(["gpt-5.6-sol", "gpt-6-astra"]), "gpt-6-astra");
+});
+
+it("starts Astra threads at medium reasoning", () => {
+  assert.strictEqual(codexDefaultReasoningEffortOverride("gpt-6.2-astra"), "medium");
+  assert.strictEqual(codexDefaultReasoningEffortOverride("openai.gpt-6.2-astra"), "medium");
+  assert.strictEqual(codexDefaultReasoningEffortOverride("gpt-6-astra"), "medium");
+  assert.strictEqual(codexDefaultReasoningEffortOverride("gpt-6.2-sol"), undefined);
 });
 
 it("ignores custom models that shadow a preferred slug", () => {
