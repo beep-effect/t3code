@@ -580,6 +580,7 @@ describe("question answer paths", () => {
               { output_type: "stream", name: "stdout", text: "\u001b[32m301\u001b[0m\n" },
               { output_type: "stream", name: "stdout", text: "Status: 10%" },
               { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
+              { output_type: "stream", name: "stdout", text: "Waiting…\r\u001b[2KFinished\n" },
               {
                 output_type: "stream",
                 name: "stderr",
@@ -665,7 +666,7 @@ describe("question answer paths", () => {
       expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
       const extracted = NodeFS.readFileSync(`${path}.txt`, "utf8");
       expect(extracted).toContain("Output:\n301\n");
-      expect(extracted).toContain("301\nStatus: Done\n");
+      expect(extracted).toContain("301\nStatus: Done\nFinished\n");
       expect(extracted).not.toContain("Status: 10%");
       expect(extracted).toContain("100%|##########|\ndone\n");
       expect(extracted).not.toContain("10%|#");
@@ -1667,6 +1668,26 @@ describe("question answer paths", () => {
           bounded: true,
           parts: {
             "word/document.xml": [
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>',
+              "<w:p><w:r><w:t>Retired body text</w:t></w:r></w:p>",
+              '<w:p><w:pPr><w:pStyle w:val="Plain"/></w:pPr><w:r><w:t>Current instructions</w:t></w:r></w:p>',
+              "</w:body></w:document>",
+            ].join(""),
+            "word/styles.xml": [
+              '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">',
+              '<w:style w:type="paragraph" w:styleId="Body" w:default=" 1 "><w:rPr><w:vanish/></w:rPr></w:style>',
+              '<w:style w:type="paragraph" w:styleId="Plain"/>',
+              "</w:styles>",
+            ].join(""),
+          },
+          expected: [],
+          exact: "Current instructions",
+        },
+        {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            "word/document.xml": [
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:x="urn:extension" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x"><w:body>',
               '<w:p><w:pPr><w:pStyle w:val="Retired"/></w:pPr><w:r><w:t>Old routing</w:t></w:r></w:p>',
               '<w:p><w:pPr><w:pStyle w:val="RetiredChild"/></w:pPr><w:r><w:rPr><w:rStyle w:val="Emphasis"/></w:rPr><w:t>Old badge rules</w:t></w:r></w:p>',
@@ -2343,6 +2364,20 @@ describe("question answer paths", () => {
           expected: [
             "## Slide 1\nFirst slide\nOverview\nNotes:\nSpeaker only\n\n## Slide 2\nSecond\n\n## Slide 3\nThird\n\nNotes:\n42",
           ],
+        },
+        {
+          ext: "odp",
+          parts: {
+            "content.xml":
+              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:ooo="http://openoffice.org/2010/draw" xmlns:foreign="urn:example"><office:body><office:presentation><draw:page>' +
+              '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
+              '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Unshown slide draft</text:p></draw:custom-shape>' +
+              '<draw:frame ooo:display="screen"><draw:text-box><text:p>Screen-only text</text:p></draw:text-box></draw:frame>' +
+              '<draw:custom-shape foreign:display="none"><text:p>Foreign display</text:p></draw:custom-shape>' +
+              "</draw:page></office:presentation></office:body></office:document-content>",
+          },
+          expected: [],
+          exact: "## Slide 1\nVisible slide text\nScreen-only text\nForeign display",
         },
         {
           ext: "ods",

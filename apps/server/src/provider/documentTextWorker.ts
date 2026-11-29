@@ -5,8 +5,7 @@ import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
 import { SaxesParser } from "saxes";
 import * as Yauzl from "yauzl";
-import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
-import { terminalOutputCollapseRedraws } from "@t3tools/shared/terminalOutput";
+import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -54,6 +53,7 @@ const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compat
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
@@ -550,6 +550,11 @@ function xml(
       (extension === ".docx" && node.name === "del") ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
+      // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
+      (odf &&
+        /^[\t\n\r ]*none[\t\n\r ]*$/u.test(
+          odfAttribute(tag.attributes, "display", [...stack, node], ODF_DRAW_OOO_NS) ?? "",
+        )) ||
       (isOdfHiddenText && isHiddenOdfField(tag.attributes, [...stack, node])) ||
       (extension === ".odt" &&
         node.name === "section" &&
@@ -853,7 +858,7 @@ function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
     if (type === "character") character.set(styleId, defined);
     else if ((type ?? "paragraph") === "paragraph") {
       paragraph.set(styleId, defined);
-      if (["true", "1", "on"].includes(style.wordStyleAttrs.default ?? ""))
+      if (["true", "1", "on"].includes(style.wordStyleAttrs.default?.trim() ?? ""))
         defaultParagraph = styleId;
     }
   }
@@ -1260,8 +1265,10 @@ function* notebook(source: string): Generator<TextPart, void> {
   }
   function outputText(value: unknown, stream = false): string {
     // Notebook fragments can split a terminal escape sequence or a CRLF pair.
-    const plain = NodeUtil.stripVTControlCharacters([...lines(value)].join(""));
-    return stream ? terminalOutputCollapseRedraws(plain) : plain;
+    const text = [...lines(value)].join("");
+    return stream
+      ? notebookStreamText(text, NodeUtil.stripVTControlCharacters)
+      : NodeUtil.stripVTControlCharacters(text);
   }
   function* cellOutputParts(outputs: readonly unknown[]): Generator<string, void> {
     for (const group of notebookOutputGroups(outputs, (value) => [...lines(value)].join(""))) {
