@@ -253,8 +253,11 @@ function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"])
   return account.email;
 }
 
+/** Astra threads start at medium even where the catalog default is lower. */
+const MEDIUM_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = ["gpt-6-astra", "gpt-6.2-astra"];
+
 export function codexDefaultReasoningEffortOverride(model: string): "medium" | undefined {
-  return codexModelFamily(model) === "gpt-6-astra" ? "medium" : undefined;
+  return MEDIUM_DEFAULT_CODEX_MODELS.includes(codexModelFamily(model)) ? "medium" : undefined;
 }
 
 export function mapCodexModelCapabilities(
