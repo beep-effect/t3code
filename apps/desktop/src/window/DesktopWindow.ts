@@ -706,6 +706,16 @@ export const make = Effect.gen(function* () {
           if (params.dictionarySuggestions.length === 0) {
             menuTemplate.push({ label: m(msg("No suggestions")), enabled: false });
           }
+          if (contents.session.isPersistent()) {
+            menuTemplate.push({
+              label: m(msg("Add to Dictionary")),
+              click: () => {
+                if (!contents.isDestroyed()) {
+                  contents.session.addWordToSpellCheckerDictionary(params.misspelledWord);
+                }
+              },
+            });
+          }
           menuTemplate.push({ type: "separator" });
         }
 
