@@ -1016,7 +1016,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  // A goal that is not complete leaves the thread unfinished, so it never reads Done.
+  const isUnread =
+    status === "ready" &&
+    threadHasUnseenCompletion(thread) &&
+    (thread.goal == null || thread.goal.status === "complete");
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const statusEntry = threadRowStatusLabel(status, {
     goalActive: thread.goal?.status === "active",

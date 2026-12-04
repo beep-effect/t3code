@@ -678,6 +678,7 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   blockedOnThreadWait?: boolean | undefined;
+  goal?: SidebarThreadSummary["goal"] | undefined;
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
@@ -804,6 +805,32 @@ export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {
   const lastVisitedAt = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAt)) return true;
   return completedAt > lastVisitedAt;
+}
+
+/** A goal the provider is still pursuing, paused on, or stopped short of: the thread is not done. */
+export function hasUnfinishedGoal(thread: Pick<ThreadStatusInput, "goal">): boolean {
+  return thread.goal != null && thread.goal.status !== "complete";
+}
+
+/** What a ready row says after its run: Woke first, then an unfinished goal, then Done when unread. */
+export function resolveSidebarReadyBadge(input: {
+  isWoke: boolean;
+  isUnread: boolean;
+  goal: SidebarThreadSummary["goal"] | undefined;
+}): "woke" | "goal" | "goal-paused" | "goal-blocked" | "goal-limited" | "done" | null {
+  if (input.isWoke) return "woke";
+  switch (input.goal?.status) {
+    case "active":
+      return "goal";
+    case "paused":
+      return "goal-paused";
+    case "blocked":
+      return "goal-blocked";
+    case "usage_limited":
+    case "budget_limited":
+      return "goal-limited";
+  }
+  return input.isUnread ? "done" : null;
 }
 
 // Suppress trailing double-click navigation; keyboard and synthetic clicks use detail 0.
@@ -950,6 +977,7 @@ export function shouldRecedeSidebarThread(input: {
   status: SidebarThreadStatus;
   isUnread: boolean;
   isWoke: boolean;
+  hasUnfinishedGoal: boolean;
   isActive: boolean;
   isSelected: boolean;
 }): boolean {
@@ -965,7 +993,9 @@ export function shouldRecedeSidebarThread(input: {
     return true;
   }
   if (input.status === "ready" || input.status === "approval") {
-    return !input.isUnread && !input.isWoke;
+    return (
+      !input.isUnread && !input.isWoke && !(input.status === "ready" && input.hasUnfinishedGoal)
+    );
   }
   return false;
 }
@@ -1067,10 +1097,22 @@ export function resolveSidebarFolderDot(
   ) {
     return "attention";
   }
+  // A blocked or limited goal waits on the user, like a limited run.
+  const hasStoppedGoal = threads.some(
+    (thread) =>
+      resolveSidebarRowStatus(thread) === "ready" &&
+      (thread.goal?.status === "blocked" ||
+        thread.goal?.status === "usage_limited" ||
+        thread.goal?.status === "budget_limited"),
+  );
+  if (hasStoppedGoal) return "attention";
   if (statuses.has("failed")) return "failed";
-  // Rows show Done only for ready threads, so the dot follows the same rule.
+  // Rows show Done only for ready threads without an unfinished goal, so the dot follows the same rule.
   const hasUnread = threads.some(
-    (thread) => resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread),
+    (thread) =>
+      resolveSidebarRowStatus(thread) === "ready" &&
+      !hasUnfinishedGoal(thread) &&
+      hasUnseenCompletion(thread),
   );
   if (hasUnread) return "unread";
   if (statuses.has("working") || statuses.has("preparing")) return "working";
@@ -1363,7 +1405,7 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (hasUnseenCompletion(thread)) {
+  if (hasUnseenCompletion(thread) && !hasUnfinishedGoal(thread)) {
     return {
       label: msg("Completed"),
       colorClass: "text-emerald-600 dark:text-emerald-300/90",
