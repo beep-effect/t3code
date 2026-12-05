@@ -14454,9 +14454,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         event.type === "provider_thread.updated" ? [event.providerThread.goal?.status ?? null] : [],
       );
 
-    it.effect.each([false, true])(
-      "resumes a blocked goal unless blocked again: %s",
-      (blockedAgain) =>
+    it.effect.each(["success", "blocked again", "activation refused"])(
+      "keeps the accepted turn on explicit blocked-goal resume: %s",
+      (outcome) =>
         Effect.gen(function* () {
           const turnId = "resume-blocked-turn";
           const start = withReplayRequestId(
@@ -14469,7 +14469,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             4,
           );
           const transcript = makeCodexReplayTranscript({
-            scenario: `resume-blocked-goal-${blockedAgain}`,
+            scenario: `resume-blocked-goal-${outcome}`,
             entries: [
               ...sessionStart,
               ...request(
@@ -14479,7 +14479,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 { goal: codexGoal("blocked", 10) },
               ),
               start[0]!,
-              ...(blockedAgain
+              ...(outcome === "blocked again"
                 ? [
                     notification("new block", "thread/goal/updated", {
                       threadId: nativeThreadId,
@@ -14489,15 +14489,35 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   ]
                 : []),
               ...start.slice(1),
-              ...(blockedAgain
-                ? []
-                : [
-                    ...request(
-                      5,
-                      "thread/goal/set",
-                      { threadId: nativeThreadId, status: "active" },
-                      { goal: codexGoal("active", 10) },
-                    ),
+              ...(outcome !== "blocked again"
+                ? [
+                    {
+                      type: "expect_outbound" as const,
+                      label: "resume goal",
+                      frame: {
+                        id: 5,
+                        method: "thread/goal/set",
+                        params: { threadId: nativeThreadId, status: "active" },
+                      },
+                    },
+                  ]
+                : []),
+              ...(outcome === "activation refused"
+                ? [
+                    {
+                      type: "emit_inbound" as const,
+                      label: "activation refused",
+                      frame: { id: 5, error: { code: -32603, message: "goal activation failed" } },
+                    },
+                  ]
+                : []),
+              ...(outcome === "success"
+                ? [
+                    {
+                      type: "emit_inbound" as const,
+                      label: "activation succeeded",
+                      frame: { id: 5, result: { goal: codexGoal("active", 10) } },
+                    },
                     notification("goal active", "thread/goal/updated", {
                       threadId: nativeThreadId,
                       turnId,
@@ -14508,7 +14528,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                       turnId,
                       goal: codexGoal("complete", 11),
                     }),
-                  ]),
+                  ]
+                : []),
               notification("turn completed", "turn/completed", {
                 threadId: nativeThreadId,
                 turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
@@ -14519,7 +14540,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal resume"));
           yield* harness.firstTerminal;
           const statuses = providerGoals(harness.events);
-          if (blockedAgain) {
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => event.status),
+            ["completed"],
+          );
+          if (outcome !== "success") {
             assert.notInclude(statuses, "active");
             assert.equal(statuses.at(-1), "blocked");
           } else {

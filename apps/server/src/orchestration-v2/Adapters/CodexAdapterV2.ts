@@ -8542,11 +8542,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             // An explicit resume applies to the snapshot it read. A new block still wins.
             const latestGoal = goalsByNativeThread.get(threadId);
             if (latestGoal?.status === "blocked" && latestGoal !== goalToResume) return;
-            const { goal } = yield* client.request("thread/goal/set", {
-              threadId,
-              status: "active",
-            });
-            goalsByNativeThread.set(threadId, providerGoalFromCodex(goal));
+            const activate = client.request("thread/goal/set", { threadId, status: "active" });
+            // Codex already owns a running turn even if it refuses to resume the blocked goal.
+            const response = yield* goalToResume?.status === "blocked"
+              ? activate.pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("orchestration-v2.codex-blocked-goal-resume-failed", {
+                      threadId,
+                      error,
+                    }).pipe(Effect.as(null)),
+                  ),
+                )
+              : activate;
+            if (response === null) {
+              yield* emitGoalUpdate(threadId);
+              return;
+            }
+            goalsByNativeThread.set(threadId, providerGoalFromCodex(response.goal));
             if (activation.stopped) {
               const paused = yield* client.request("thread/goal/set", {
                 threadId,
