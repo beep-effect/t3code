@@ -8525,6 +8525,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           threadId: string,
           codexInput: ReturnType<typeof toCodexInput>,
+          goalToResume?: OrchestrationV2ProviderGoal | null,
         ) {
           // Hold fast first turns until activation.
           const activation = {
@@ -8538,8 +8539,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* applyThreadName(threadId, turnInput.appThread.title);
             yield* startNativeTurn(turnInput, yield* codexInput);
             if (activation.stopped) return;
-            // A blocked update can land while the first turn starts; do not force active.
-            if (goalsByNativeThread.get(threadId)?.status === "blocked") return;
+            // An explicit resume applies to the snapshot it read. A new block still wins.
+            const latestGoal = goalsByNativeThread.get(threadId);
+            if (latestGoal?.status === "blocked" && latestGoal !== goalToResume) return;
             const { goal } = yield* client.request("thread/goal/set", {
               threadId,
               status: "active",
@@ -8653,6 +8655,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     },
                   })
                 : Effect.succeed([]),
+              command.type === "resume" ? current : undefined,
             );
           },
           (effect, turnInput) =>

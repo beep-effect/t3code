@@ -726,7 +726,7 @@ function codexReplayPreamble(input: {
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   readonly prompt: string;
-  readonly sentPrompt?: string;
+  readonly sentPrompt?: string | null;
   readonly effort?: string;
   readonly interactionMode?: "plan" | "default";
   readonly turnPolicy?: Pick<
@@ -824,7 +824,10 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [{ type: "text", text: input.sentPrompt ?? input.prompt }],
+          input:
+            input.sentPrompt === null
+              ? []
+              : [{ type: "text", text: input.sentPrompt ?? input.prompt }],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
@@ -14450,6 +14453,91 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       events.flatMap((event) =>
         event.type === "provider_thread.updated" ? [event.providerThread.goal?.status ?? null] : [],
       );
+
+    it.effect.each([false, true])(
+      "resumes a blocked goal unless blocked again: %s",
+      (blockedAgain) =>
+        Effect.gen(function* () {
+          const turnId = "resume-blocked-turn";
+          const start = withReplayRequestId(
+            codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId: turnId,
+              prompt: "/goal resume",
+              sentPrompt: null,
+            }).slice(5),
+            4,
+          );
+          const transcript = makeCodexReplayTranscript({
+            scenario: `resume-blocked-goal-${blockedAgain}`,
+            entries: [
+              ...sessionStart,
+              ...request(
+                3,
+                "thread/goal/get",
+                { threadId: nativeThreadId },
+                { goal: codexGoal("blocked", 10) },
+              ),
+              start[0]!,
+              ...(blockedAgain
+                ? [
+                    notification("new block", "thread/goal/updated", {
+                      threadId: nativeThreadId,
+                      turnId,
+                      goal: codexGoal("blocked", 11),
+                    }),
+                  ]
+                : []),
+              ...start.slice(1),
+              ...(blockedAgain
+                ? []
+                : [
+                    ...request(
+                      5,
+                      "thread/goal/set",
+                      { threadId: nativeThreadId, status: "active" },
+                      { goal: codexGoal("active", 10) },
+                    ),
+                    notification("goal active", "thread/goal/updated", {
+                      threadId: nativeThreadId,
+                      turnId,
+                      goal: codexGoal("active", 10),
+                    }),
+                    notification("goal complete", "thread/goal/updated", {
+                      threadId: nativeThreadId,
+                      turnId,
+                      goal: codexGoal("complete", 11),
+                    }),
+                  ]),
+              notification("turn completed", "turn/completed", {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
+              }),
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(transcript);
+          yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal resume"));
+          yield* harness.firstTerminal;
+          const statuses = providerGoals(harness.events);
+          if (blockedAgain) {
+            assert.notInclude(statuses, "active");
+            assert.equal(statuses.at(-1), "blocked");
+          } else {
+            assert.include(statuses, "active");
+            assert.equal(statuses.at(-1), "complete");
+          }
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+    );
 
     it.effect("keeps a /goal run open across the turns Codex continues on its own", () =>
       Effect.gen(function* () {
