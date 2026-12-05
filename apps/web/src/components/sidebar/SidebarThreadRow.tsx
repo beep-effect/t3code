@@ -105,6 +105,8 @@ import {
   type SidebarDropVerb,
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
+  hasUnfinishedGoal,
+  resolveSidebarReadyBadge,
   shouldRecedeSidebarThread,
   resolveWorkingStartedAt,
   useRetainedValue,
@@ -906,9 +908,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     status,
     isUnread,
     isWoke,
+    hasUnfinishedGoal: hasUnfinishedGoal(thread),
     isActive: props.isActive,
     isSelected,
   });
+  const readyBadge = resolveSidebarReadyBadge({ isWoke, isUnread, goal: thread.goal });
   const runStatus =
     status === "preparing" || status === "working"
       ? {
@@ -957,19 +961,43 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       icon: "failed" as const,
                       className: "text-error-foreground",
                     }
-                  : isWoke
+                  : readyBadge === "woke"
                     ? {
                         label: gt({ context: "thread status: woke from snooze" })`Woke`,
                         icon: "woke" as const,
                         className: "text-warning-foreground",
                       }
-                    : isUnread
+                    : readyBadge === "goal"
                       ? {
-                          label: gt({ context: "thread status" })`Done`,
-                          icon: "done" as const,
-                          className: "text-success-foreground",
+                          label: gt({ context: "thread status: working on a goal" })`Goal`,
+                          icon: "waiting" as const,
+                          className: "text-muted-foreground",
                         }
-                      : null;
+                      : readyBadge === "goal-paused"
+                        ? {
+                            label: gt`Goal paused`,
+                            icon: "waiting" as const,
+                            className: "text-muted-foreground",
+                          }
+                        : readyBadge === "goal-blocked"
+                          ? {
+                              label: gt`Goal blocked`,
+                              icon: "failed" as const,
+                              className: "text-warning-foreground",
+                            }
+                          : readyBadge === "goal-limited"
+                            ? {
+                                label: gt({ context: "thread status: usage limited" })`Limited`,
+                                icon: "failed" as const,
+                                className: "text-warning-foreground",
+                              }
+                            : readyBadge === "done"
+                              ? {
+                                  label: gt({ context: "thread status" })`Done`,
+                                  icon: "done" as const,
+                                  className: "text-success-foreground",
+                                }
+                              : null;
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {

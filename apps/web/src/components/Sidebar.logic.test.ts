@@ -39,6 +39,8 @@ import {
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
+  resolveSidebarReadyBadge,
+  hasUnfinishedGoal,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -51,6 +53,7 @@ import {
 import { resolveProjectExpanded } from "../uiStateStore";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderGoalStatus } from "@t3tools/contracts";
 
 import {
   DEFAULT_INTERACTION_MODE,
@@ -286,6 +289,7 @@ describe("resolveSidebarThreadStatus", () => {
         status: "limited",
         isUnread: false,
         isWoke: false,
+        hasUnfinishedGoal: false,
         isActive: false,
         isSelected: false,
       }),
@@ -1108,6 +1112,7 @@ describe("unseen completion with background work", () => {
         status,
         isUnread,
         isWoke: false,
+        hasUnfinishedGoal: false,
         isActive: false,
         isSelected: false,
       }),
@@ -1806,6 +1811,105 @@ describe("resolveSidebarFolderDot", () => {
     expect(resolveSidebarFolderDot([idle, working])).toBe("working");
     expect(resolveSidebarFolderDot([working, unread])).toBe("unread");
     expect(resolveSidebarFolderDot([unread, limited])).toBe("attention");
+  });
+});
+
+describe("an unfinished goal never reads Done", () => {
+  const runtime = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-03-09T10:00:00.000Z",
+  };
+  const unread = {
+    hasActionableProposedPlan: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    interactionMode: "default" as const,
+    latestRun: makeLatestRun(),
+    lastVisitedAt: "2026-03-09T10:04:00.000Z",
+    runtime: null,
+  };
+  const withGoal = (status: OrchestrationV2ProviderGoalStatus) => ({
+    ...unread,
+    goal: { objective: "Ship the release", status },
+  });
+  const unfinished = ["active", "paused", "blocked", "usage_limited", "budget_limited"] as const;
+
+  it("reads Done for an unread thread with no goal or a complete one", () => {
+    expect(hasUnseenCompletion(unread)).toBe(true);
+    for (const thread of [
+      { ...unread, goal: undefined },
+      { ...unread, goal: null },
+      withGoal("complete"),
+    ]) {
+      expect(hasUnfinishedGoal(thread)).toBe(false);
+      expect(resolveSidebarReadyBadge({ isWoke: false, isUnread: true, goal: thread.goal })).toBe(
+        "done",
+      );
+      expect(resolveSidebarFolderDot([thread])).toBe("unread");
+      expect(resolveThreadStatusPill({ thread })).toMatchObject({ label: "Completed" });
+    }
+    expect(resolveSidebarReadyBadge({ isWoke: false, isUnread: false, goal: null })).toBeNull();
+  });
+
+  it("shows the goal's state instead of Done, read or unread, and keeps Woke first", () => {
+    const expected = {
+      active: "goal",
+      paused: "goal-paused",
+      blocked: "goal-blocked",
+      usage_limited: "goal-limited",
+      budget_limited: "goal-limited",
+    } as const;
+    for (const status of unfinished) {
+      const { goal } = withGoal(status);
+      expect(hasUnfinishedGoal({ goal })).toBe(true);
+      for (const isUnread of [true, false]) {
+        expect(resolveSidebarReadyBadge({ isWoke: false, isUnread, goal })).toBe(expected[status]);
+      }
+      expect(resolveSidebarReadyBadge({ isWoke: true, isUnread: true, goal })).toBe("woke");
+      expect(resolveThreadStatusPill({ thread: withGoal(status) })).toBeNull();
+    }
+  });
+
+  it("keeps an idle row with an unfinished goal from receding as finished", () => {
+    const row = { status: "ready" as const, isUnread: false, isWoke: false };
+    const recede = (hasGoal: boolean) =>
+      shouldRecedeSidebarThread({
+        ...row,
+        hasUnfinishedGoal: hasGoal,
+        isActive: false,
+        isSelected: false,
+      });
+    expect(recede(false)).toBe(true);
+    expect(recede(true)).toBe(false);
+    // A running goal recedes with every working row, as before.
+    expect(
+      shouldRecedeSidebarThread({
+        ...row,
+        status: "working",
+        hasUnfinishedGoal: true,
+        isActive: false,
+        isSelected: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("leaves a working thread with an active goal working", () => {
+    const thread = { ...withGoal("active"), runtime };
+    expect(resolveSidebarRowStatus(thread)).toBe("working");
+    expect(resolveSidebarFolderDot([thread])).toBe("working");
+  });
+
+  it("gives a folder no Done dot for an unfinished goal, and attention for a stopped one", () => {
+    expect(resolveSidebarFolderDot([withGoal("active")])).toBeNull();
+    expect(resolveSidebarFolderDot([withGoal("paused")])).toBeNull();
+    expect(resolveSidebarFolderDot([withGoal("blocked")])).toBe("attention");
+    expect(resolveSidebarFolderDot([withGoal("usage_limited")])).toBe("attention");
+    expect(resolveSidebarFolderDot([withGoal("budget_limited")])).toBe("attention");
+    expect(resolveSidebarFolderDot([withGoal("paused"), unread])).toBe("unread");
   });
 });
 
