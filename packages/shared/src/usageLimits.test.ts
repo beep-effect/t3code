@@ -8,6 +8,7 @@ import {
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 
 import {
   type LimitAccount,
@@ -20,6 +21,7 @@ import {
   elapsedShare,
   exhaustedUsageWindow,
   isAcpUsageLimitErrorMessage,
+  isAcpUsageLimitRequestError,
   isCreditBalanceLowMessage,
   paceOf,
   paceRemainingPercent,
@@ -1332,7 +1334,7 @@ describe("usage limit failover", () => {
     });
   });
 
-  it("starts at the first pool when the failed instance is in no pool", () => {
+  it("does nothing for an instance listed in no pool", () => {
     const outside = ProviderInstanceId.make("outside");
     const decision = resolveUsageLimitFailover({
       pools,
@@ -1340,11 +1342,36 @@ describe("usage limit failover", () => {
       providers: [makeProvider(outside), makeProvider(claude1), makeProvider(codex1, "codex")],
       now,
     });
-    expect(decision).toEqual({
-      kind: "switch",
-      selection: sel(claude1),
-      poolName: "claude",
-    });
+    expect(decision).toEqual({ kind: "none" });
+  });
+
+  it("skips an instance in cooldown but never waits for a reset the provider did not report", () => {
+    const cooldown = DateTime.formatIso(DateTime.makeUnsafe(now + 60 * 60_000));
+    const reported = DateTime.formatIso(DateTime.makeUnsafe(now + 3 * 60 * 60_000));
+    const input = {
+      pools: [pools[0]!],
+      failedInstanceId: claude1,
+      providers: [makeProvider(claude1), makeProvider(claude2)],
+      now,
+    };
+    expect(
+      resolveUsageLimitFailover({
+        ...input,
+        spentInstances: new Map([
+          [claude1, { until: cooldown, resetAt: null }],
+          [claude2, { until: cooldown, resetAt: null }],
+        ]),
+      }),
+    ).toEqual({ kind: "none" });
+    expect(
+      resolveUsageLimitFailover({
+        ...input,
+        spentInstances: new Map([
+          [claude1, { until: cooldown, resetAt: null }],
+          [claude2, { until: reported, resetAt: reported }],
+        ]),
+      }),
+    ).toEqual({ kind: "wait", selection: sel(claude2), resetAt: reported });
   });
 
   it("skips unusable, project-disabled, and spent instances, and reuses expired spent entries", () => {
@@ -1446,13 +1473,12 @@ describe("usage limit error message matchers", () => {
     expect(isCreditBalanceLowMessage(null)).toBe(false);
   });
 
-  it("classifies generic ACP rate-limit, quota, and insufficient-credit errors", () => {
+  it("classifies spent-quota phrases and leaves transient throttles alone", () => {
     for (const sample of [
       "Credit balance is too low",
       "API error: insufficient_quota",
       "Insufficient credits on account",
-      "Rate limit exceeded, please retry later",
-      "HTTP 429 Too Many Requests",
+      "You've hit your weekly limit · resets Dec 13",
       "RESOURCE_EXHAUSTED: quota exceeded",
       "Usage limit reached for this plan",
     ]) {
@@ -1462,11 +1488,37 @@ describe("usage limit error message matchers", () => {
       "Invalid API key",
       "Context length exceeded",
       "Request timed out at line 429",
+      "Rate limit exceeded, please retry later",
+      "HTTP 429 Too Many Requests",
+      "[mcp] github: rate limited (429), retrying",
       "Claude API is overloaded (529)",
       "",
       undefined,
     ]) {
       expect(isAcpUsageLimitErrorMessage(nonLimit)).toBe(false);
     }
+  });
+
+  it("reads an ACP request error's code, message and named data fields only", () => {
+    const base = { code: -32603, errorMessage: "Internal error" };
+    expect(isAcpUsageLimitRequestError({ ...base, code: 429 })).toBe(true);
+    expect(isAcpUsageLimitRequestError({ ...base, data: { status: 429 } })).toBe(true);
+    expect(
+      isAcpUsageLimitRequestError({ ...base, data: { error: { type: "insufficient_quota" } } }),
+    ).toBe(true);
+    expect(isAcpUsageLimitRequestError({ ...base, data: "Credit balance is too low" })).toBe(true);
+    // Field names and unrelated numbers in the data are not a spent account.
+    expect(isAcpUsageLimitRequestError({ ...base, data: { rateLimits: {}, usageLimit: 3 } })).toBe(
+      false,
+    );
+    expect(
+      isAcpUsageLimitRequestError({ ...base, data: { error: "parse failed", line: 429 } }),
+    ).toBe(false);
+    expect(
+      isAcpUsageLimitRequestError({
+        ...base,
+        errorMessage: "Rate limit reached, 2000 tokens per min",
+      }),
+    ).toBe(false);
   });
 });

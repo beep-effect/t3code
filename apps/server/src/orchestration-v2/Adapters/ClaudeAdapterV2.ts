@@ -5673,7 +5673,12 @@ function providerFailureFromResult(
   const failureText = [
     listedError,
     failureHint,
-    message.subtype === "success" ? message.result : message.errors.join("\n"),
+    // A successful turn's result is the assistant's own text, which may quote the phrase.
+    message.subtype === "success"
+      ? message.is_error
+        ? message.result
+        : undefined
+      : message.errors.join("\n"),
   ]
     .filter((part): part is string => typeof part === "string" && part.length > 0)
     .join("\n");

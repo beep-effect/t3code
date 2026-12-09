@@ -476,7 +476,15 @@ export const layerProduction = Layer.mergeAll(
     ),
   ),
   UsageLimitFailoverWorker.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerThreadManagementProvided, layerOrchestratorProvided)),
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        layerEventSink,
+        IdAllocator.layer,
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+      ),
+    ),
   ),
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,

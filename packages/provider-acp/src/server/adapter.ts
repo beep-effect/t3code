@@ -56,7 +56,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { isAcpUsageLimitErrorMessage } from "@t3tools/shared/usageLimits";
+import { isAcpUsageLimitRequestError } from "@t3tools/shared/usageLimits";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -7485,24 +7485,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return true;
         });
 
-        const isUsageLimitPromptError = (cause: unknown): boolean => {
-          if (isAcpRequestError(cause)) {
-            const dataText =
-              typeof cause.data === "string"
-                ? cause.data
-                : cause.data != null
-                  ? JSON.stringify(cause.data)
-                  : "";
-            return (
-              cause.code === 429 ||
-              isAcpUsageLimitErrorMessage(cause.errorMessage) ||
-              (dataText.length > 0 && isAcpUsageLimitErrorMessage(dataText))
-            );
-          }
-          const text =
-            cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
-          return isAcpUsageLimitErrorMessage(text);
-        };
+        // Only a request error counts; a process failure's text can quote the agent's stderr.
+        const isUsageLimitPromptError = (cause: unknown): boolean =>
+          isAcpRequestError(cause) && isAcpUsageLimitRequestError(cause);
 
         const idleErrorFailure = (error: EffectAcpSchema.PromptResponse["error"]) => {
           const requestError = new EffectAcpErrors.AcpRequestError({

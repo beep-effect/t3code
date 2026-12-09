@@ -9,7 +9,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
   type ServerSettings,
@@ -67,6 +67,11 @@ function makeProjection(overrides?: {
   readonly resetAt?: string | null;
   readonly pendingRequest?: boolean;
   readonly hasContinuation?: boolean;
+  readonly stopped?: boolean;
+  readonly disarmed?: boolean;
+  readonly subagent?: boolean;
+  readonly heldQueue?: boolean;
+  readonly failureMessage?: string;
 }): OrchestrationV2ThreadProjection {
   const now = DateTime.makeUnsafe(NOW_MS);
   const runs: Array<OrchestrationV2ThreadProjection["runs"][number]> = [
@@ -102,6 +107,19 @@ function makeProjection(overrides?: {
       manualContinuationOfRunId: runId,
     } as unknown as OrchestrationV2ThreadProjection["runs"][number]);
   }
+  if (overrides?.heldQueue) {
+    runs.push({
+      id: RunId.make("run:queued"),
+      threadId,
+      ordinal: 3,
+      status: "queued",
+      queueHeld: true,
+      providerInstanceId: claude1,
+      requestedAt: now,
+      startedAt: null,
+      completedAt: null,
+    } as unknown as OrchestrationV2ThreadProjection["runs"][number]);
+  }
   return {
     thread: {
       id: threadId,
@@ -110,7 +128,10 @@ function makeProjection(overrides?: {
       archivedAt: overrides?.archivedAt ?? null,
       deletedAt: null,
       settledOverride: overrides?.settledOverride ?? null,
-      limitRecovery: null,
+      limitRecovery: overrides?.disarmed
+        ? { runId, resetAt: NOW_ISO, autoResume: false, requestId: "command:stop" }
+        : null,
+      lineage: { relationshipToParent: overrides?.subagent ? "subagent" : null },
       updatedAt: now,
     },
     runs,
@@ -126,10 +147,24 @@ function makeProjection(overrides?: {
         updatedAt: now,
         failure: {
           class: overrides?.failureClass ?? "usage_limit",
-          message: "Usage limit reached.",
+          message: overrides?.failureMessage ?? "Usage limit reached.",
           resetAt: overrides?.resetAt ?? null,
         },
       },
+      ...(overrides?.stopped
+        ? [
+            {
+              id: TurnItemId.make("item:stop-1"),
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              ordinal: 2,
+              type: "run_interrupt_request",
+              status: "completed",
+              updatedAt: now,
+            },
+          ]
+        : []),
     ],
     runtimeRequests: overrides?.pendingRequest ? [{ status: "pending" }] : [],
   } as unknown as OrchestrationV2ThreadProjection;
@@ -140,7 +175,7 @@ function makeHarness(input: {
   readonly providers: readonly ServerProvider[];
   readonly projection: OrchestrationV2ThreadProjection;
 }) {
-  const dispatched: Array<OrchestrationV2Command> = [];
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
   const armed: Array<
     Parameters<Orchestrator.OrchestratorV2["Service"]["autoArmLimitRecovery"]>[0]
   > = [];
@@ -188,7 +223,8 @@ function makeHarness(input: {
         event: () => Effect.sync(() => EventId.make(`evt:${++eventCounter}`)),
       } as never,
       derive: {
-        runSignalTurnItem: ({ runId: id, signal }) => TurnItemId.make(`signal:${id}:${signal}`),
+        runSignalTurnItem: ({ runId: id, signal }: { runId: string; signal: string }) =>
+          TurnItemId.make(`signal:${id}:${signal}`),
       } as never,
     }),
   );
@@ -257,7 +293,10 @@ describe("UsageLimitFailoverWorker", () => {
         assert.equal(command.createdBy, "system");
         assert.equal(command.creationSource, "server");
 
-        assert.equal(handler.spentInstances.get(claude1), "2026-12-09T19:00:00.000Z");
+        assert.deepEqual(handler.spentInstances.get(claude1), {
+          until: "2026-12-09T19:00:00.000Z",
+          resetAt: null,
+        });
         assert.equal(harness.writtenNotices.length, 1);
         assert.include(harness.writtenNotices[0]!.message, "Claude One");
         assert.include(harness.writtenNotices[0]!.message, "Claude Two");
@@ -349,6 +388,9 @@ describe("UsageLimitFailoverWorker", () => {
           makeProjection({ pendingRequest: true }),
           makeProjection({ hasContinuation: true }),
           makeProjection({ failureClass: "provider_error" }),
+          makeProjection({ stopped: true }),
+          makeProjection({ disarmed: true }),
+          makeProjection({ subagent: true }),
         ];
         for (const projection of cases) {
           const harness = makeHarness({
@@ -363,5 +405,57 @@ describe("UsageLimitFailoverWorker", () => {
           assert.equal(harness.writtenNotices.length, 0);
         }
       }),
+  );
+
+  it.effect("leaves the thread failed when every account is spent and none reports a reset", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const settings: ServerSettings = {
+        ...baseSettings,
+        usageLimitFailover: {
+          ...baseSettings.usageLimitFailover,
+          pools: [baseSettings.usageLimitFailover.pools[0]!],
+        },
+      };
+      const harness = makeHarness({
+        settings,
+        providers: [makeProvider(claude1, "Claude One"), makeProvider(claude2, "Claude Two")],
+        projection: makeProjection({
+          resetAt: null,
+          failureMessage: "Credit balance is too low",
+        }),
+      });
+      const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+      handler.spentInstances.set(claude2, { until: "2026-12-10T00:00:00.000Z", resetAt: null });
+      yield* handler.handleFailedRun(threadId, runId);
+      // The sweep calls again; the cooldown must not move and nothing may be armed.
+      yield* TestClock.setTime(NOW_MS + 60_000);
+      yield* handler.handleFailedRun(threadId, runId);
+
+      assert.equal(harness.dispatched.length, 0);
+      assert.equal(harness.armed.length, 0);
+      assert.deepEqual(handler.spentInstances.get(claude1), {
+        until: "2026-12-10T00:00:00.000Z",
+        resetAt: null,
+      });
+    }),
+  );
+
+  it.effect("releases the user's held queue after switching, as Resume does", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const harness = makeHarness({
+        settings: baseSettings,
+        providers: [makeProvider(claude1, "Claude One"), makeProvider(claude2, "Claude Two")],
+        projection: makeProjection({ heldQueue: true }),
+      });
+      const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+      yield* handler.handleFailedRun(threadId, runId);
+
+      assert.deepEqual(
+        harness.dispatched.map((command) => command.type),
+        ["message.dispatch", "queue.resume"],
+      );
+    }),
   );
 });

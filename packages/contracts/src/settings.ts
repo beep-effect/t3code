@@ -166,9 +166,39 @@ export const UsageLimitFailoverSettings = Schema.Struct({
 });
 export type UsageLimitFailoverSettings = typeof UsageLimitFailoverSettings.Type;
 
-export const DEFAULT_USAGE_LIMIT_FAILOVER_SETTINGS: UsageLimitFailoverSettings = Schema.decodeSync(
+const DEFAULT_USAGE_LIMIT_FAILOVER_SETTINGS: UsageLimitFailoverSettings = Schema.decodeSync(
   UsageLimitFailoverSettings,
 )({});
+
+const decodeFailoverMember = Schema.decodeUnknownOption(ModelSelection);
+
+/**
+ * Drops the pools and members of a hand-edited settings file that do not decode, so one bad
+ * entry costs that entry and the rest of the file still loads. Returns the input when
+ * nothing was dropped.
+ */
+export function dropInvalidUsageLimitFailoverEntries(file: unknown): unknown {
+  if (typeof file !== "object" || file === null || Array.isArray(file)) return file;
+  const failover = (file as Record<string, unknown>).usageLimitFailover;
+  if (typeof failover !== "object" || failover === null || Array.isArray(failover)) return file;
+  const pools = (failover as Record<string, unknown>).pools;
+  if (!Array.isArray(pools)) return file;
+  let dropped = false;
+  const kept: Array<unknown> = [];
+  for (const pool of pools) {
+    const name = typeof pool === "object" && pool !== null ? (pool as { name?: unknown }).name : 0;
+    const members =
+      typeof pool === "object" && pool !== null ? (pool as { members?: unknown }).members : 0;
+    if (typeof name !== "string" || !Array.isArray(members)) {
+      dropped = true;
+      continue;
+    }
+    const validMembers = members.filter((member) => decodeFailoverMember(member)._tag === "Some");
+    if (validMembers.length !== members.length) dropped = true;
+    kept.push(validMembers.length === members.length ? pool : { ...pool, members: validMembers });
+  }
+  return dropped ? { ...file, usageLimitFailover: { ...failover, pools: kept } } : file;
+}
 
 export const MIN_GLASS_OPACITY = 40;
 export const MAX_GLASS_OPACITY = 100;

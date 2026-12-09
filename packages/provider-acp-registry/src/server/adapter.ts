@@ -23,7 +23,7 @@ import {
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
-import { isAcpUsageLimitErrorMessage } from "@t3tools/shared/usageLimits";
+import { isAcpUsageLimitRequestError } from "@t3tools/shared/usageLimits";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -125,17 +125,9 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   if (isAcpRequestError(cause)) {
-    const dataText =
-      typeof cause.data === "string"
-        ? cause.data
-        : cause.data != null
-          ? JSON.stringify(cause.data)
-          : "";
     const usageLimit =
       (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED) ||
-      cause.code === 429 ||
-      isAcpUsageLimitErrorMessage(cause.errorMessage) ||
-      (dataText.length > 0 && isAcpUsageLimitErrorMessage(dataText));
+      isAcpUsageLimitRequestError(cause);
     return makeProviderFailure({
       cause,
       message: cause.errorMessage,
@@ -143,12 +135,8 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
       class: usageLimit ? "usage_limit" : "provider_error",
     });
   }
-  const fallbackText =
-    cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
-  return makeProviderFailure({
-    cause,
-    class: isAcpUsageLimitErrorMessage(fallbackText) ? "usage_limit" : "provider_error",
-  });
+  // Anything else is a transport or process failure; its text can quote the agent's stderr.
+  return makeProviderFailure({ cause, class: "provider_error" });
 }
 
 function makeAcpRegistryRuntime(

@@ -108,4 +108,9 @@ Add `usageLimitFailover` to `<t3-home>/userdata/settings.json` (changes reload a
 
 - **Selection order**: When a run hits a usage limit, the server tries other usable members of the same pool first (picking the one with the most remaining usage when known, otherwise listed order), then walks the remaining pools in circular order.
 - **Same-home resume and handoff**: Switching between instances that share a provider home resumes natively; switching across drivers hands off context automatically and releases any held queue.
-- **When every account is spent**: With `waitForReset: true` (the default), the server schedules the thread to resume on the account with the earliest known reset time and posts a notice on the thread timeline.
+- **When every account is spent**: With `waitForReset: true` (the default), the server schedules the thread to resume on the account with the earliest reset time a provider reported, and posts a notice on the thread timeline. An account that failed without reporting a reset, such as an API account with no credit left, is skipped for a while (1 hour, or 6 hours for a spent balance or quota) and is never waited on. If no account reports a reset, the thread stays failed and the server tries again when a skipped account's time is up.
+- **What counts as a usage limit**: A spent subscription allowance, a spent credit balance or quota, and an HTTP 429 reported as the error's code. A crash, a timeout, or a per-minute throttle message does not switch accounts.
+- **What it leaves alone**: A thread you stopped, a snoozed, archived or settled thread, a subagent thread (limit recovery resumes those), a thread on an instance listed in no pool, and a failure older than 24 hours.
+- **Missed failures**: The server re-checks failed threads every two minutes, so a limit that landed during a restart is still picked up.
+- **Queued messages**: After a switch, messages you queued behind the limit are sent, as when you press Resume.
+- **A mistake in the file**: A pool or member that does not parse is dropped; the rest of the settings file still loads.

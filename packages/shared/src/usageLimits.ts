@@ -133,6 +133,25 @@ export type UsageLimitFailoverDecision =
       readonly kind: "none";
     };
 
+/**
+ * What the failover worker knows about an instance it saw fail. `until` is how long to skip
+ * it as a switch target (`null` skips it until the mark is removed). `resetAt` is only a
+ * reset the provider reported: a cooldown the worker made up never becomes a wait target.
+ */
+export interface UsageLimitSpentMark {
+  readonly until: string | null;
+  readonly resetAt: string | null;
+}
+
+/** A bare string is a provider-reported reset; `null` is spent with no known reset. */
+export type UsageLimitSpentEntry = UsageLimitSpentMark | string | null;
+
+function normalizeSpentEntry(entry: UsageLimitSpentEntry): UsageLimitSpentMark {
+  if (entry === null) return { until: null, resetAt: null };
+  if (typeof entry === "string") return { until: entry, resetAt: entry };
+  return entry;
+}
+
 function isProviderUsableForFailover(
   provider: ServerProvider | undefined,
   settings: ServerSettings | undefined,
@@ -142,6 +161,7 @@ function isProviderUsableForFailover(
     provider !== undefined &&
     provider.enabled &&
     provider.installed &&
+    provider.status !== "error" &&
     provider.auth.status !== "unauthenticated" &&
     isProviderAvailable(provider) &&
     (settings === undefined ||
@@ -153,7 +173,7 @@ function activeSpentReset(
   provider: ServerProvider,
   model: string,
   now: number,
-  spentInstances: ReadonlyMap<ProviderInstanceId, string | null> | undefined,
+  spentInstances: ReadonlyMap<ProviderInstanceId, UsageLimitSpentEntry> | undefined,
 ): { readonly spent: boolean; readonly resetAt: string | null } {
   const window = exhaustedUsageWindow(provider, now, model);
   const windowSpent = window !== undefined;
@@ -167,16 +187,13 @@ function activeSpentReset(
   let mapResetAt: string | null = null;
   let mapResetMs: number | null = null;
   if (spentInstances?.has(provider.instanceId)) {
-    const recorded = spentInstances.get(provider.instanceId) ?? null;
-    if (recorded === null) {
-      mapSpent = true;
-    } else {
-      const parsed = Date.parse(recorded);
-      if (!Number.isFinite(parsed) || parsed > now) {
-        mapSpent = true;
-        mapResetAt = recorded;
-        mapResetMs = Number.isFinite(parsed) ? parsed : null;
-      }
+    const mark = normalizeSpentEntry(spentInstances.get(provider.instanceId) ?? null);
+    const untilMs = mark.until === null ? null : Date.parse(mark.until);
+    mapSpent = untilMs === null || !Number.isFinite(untilMs) || untilMs > now;
+    const resetMs = mark.resetAt === null ? Number.NaN : Date.parse(mark.resetAt);
+    if (mapSpent && Number.isFinite(resetMs) && resetMs > now) {
+      mapResetAt = mark.resetAt;
+      mapResetMs = resetMs;
     }
   }
 
@@ -254,7 +271,7 @@ export function resolveUsageLimitFailover(input: {
   readonly failedInstanceId: ProviderInstanceId;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
-  readonly spentInstances?: ReadonlyMap<ProviderInstanceId, string | null>;
+  readonly spentInstances?: ReadonlyMap<ProviderInstanceId, UsageLimitSpentEntry>;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
 }): UsageLimitFailoverDecision {
@@ -263,13 +280,12 @@ export function resolveUsageLimitFailover(input: {
   const ownPoolIndex = input.pools.findIndex((pool) =>
     pool.members.some((member) => member.instanceId === input.failedInstanceId),
   );
-  const poolIndices =
-    ownPoolIndex >= 0
-      ? Array.from(
-          { length: input.pools.length },
-          (_, offset) => (ownPoolIndex + offset) % input.pools.length,
-        )
-      : Array.from({ length: input.pools.length }, (_, index) => index);
+  // An instance the user listed in no pool is not part of the rotation.
+  if (ownPoolIndex < 0) return { kind: "none" };
+  const poolIndices = Array.from(
+    { length: input.pools.length },
+    (_, offset) => (ownPoolIndex + offset) % input.pools.length,
+  );
 
   let earliestWait: {
     readonly selection: ModelSelection;
@@ -311,13 +327,57 @@ export function resolveUsageLimitFailover(input: {
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 
 const CREDIT_BALANCE_LOW_PATTERN = /\bcredit balance is too low\b/i;
-const ACP_USAGE_LIMIT_PATTERN =
-  /\bcredit balance is too low\b|\binsufficient[_ ]credits?\b|\binsufficient[_ ]quota\b|\bout of credits\b|\bbilling[_ ]hard[_ ]limit\b|\brate[_ -]?limit(?:ed|s)?\b|\btoo many requests\b|\bquota[_ -]?(?:exceeded|exhausted|limit)\b|\busage[_ -]?limit(?:ed)?\b|\bexceeded your current quota\b|\bresource_exhausted\b|(?:status|http|error|code)[^\n]{0,20}\b429\b|\b429\b[^\n]{0,20}(?:too many|rate|limit|quota)/i;
+// Phrases a provider uses only for a spent allowance. A per-minute throttle ("rate limit",
+// "too many requests") is transient and is left out on purpose.
+const SPENT_QUOTA_PATTERN =
+  /\bcredit balance is too low\b|\binsufficient[_ ](?:credits?|quota)\b|\bout of credits\b|\bbilling[_ ]hard[_ ]limit\b|\bexceeded your current quota\b|\bresource_exhausted\b/i;
+const ACP_USAGE_LIMIT_PATTERN = new RegExp(
+  `${SPENT_QUOTA_PATTERN.source}|\\busage limit reached\\b|\\byou(?:'|’)ve hit your\\b[^\\n]{0,40}\\blimit\\b|\\bquota[_ -]?(?:exceeded|exhausted)\\b`,
+  "i",
+);
 
 export function isCreditBalanceLowMessage(text: string | null | undefined): boolean {
   return typeof text === "string" && CREDIT_BALANCE_LOW_PATTERN.test(text);
 }
 
+/** A spent prepaid balance or quota: it comes back on a refill, with no reset to wait for. */
+export function isSpentQuotaMessage(text: string | null | undefined): boolean {
+  return typeof text === "string" && SPENT_QUOTA_PATTERN.test(text);
+}
+
+function recordField(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/**
+ * Whether an ACP request error says the account's allowance is spent. Reads the error's
+ * code, its message, and the named fields of its data; never process output, and never a
+ * search over stringified data, which would match field names and unrelated numbers.
+ */
+export function isAcpUsageLimitRequestError(error: {
+  readonly code: number;
+  readonly errorMessage: string;
+  readonly data?: unknown;
+}): boolean {
+  if (error.code === 429 || isAcpUsageLimitErrorMessage(error.errorMessage)) return true;
+  const data = error.data;
+  if (typeof data === "string") return isAcpUsageLimitErrorMessage(data);
+  const nested = recordField(data, "error");
+  for (const holder of [data, nested]) {
+    for (const key of ["status", "statusCode", "code"]) {
+      if (recordField(holder, key) === 429) return true;
+    }
+    for (const key of ["message", "detail", "details", "type", "code"]) {
+      const value = recordField(holder, key);
+      if (typeof value === "string" && isAcpUsageLimitErrorMessage(value)) return true;
+    }
+  }
+  return typeof nested === "string" && isAcpUsageLimitErrorMessage(nested);
+}
+
+/** For one provider-written message string. Prefer isAcpUsageLimitRequestError for an ACP error. */
 export function isAcpUsageLimitErrorMessage(text: string | null | undefined): boolean {
   return typeof text === "string" && ACP_USAGE_LIMIT_PATTERN.test(text);
 }
