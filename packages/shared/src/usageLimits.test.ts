@@ -19,6 +19,8 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  isAcpUsageLimitErrorMessage,
+  isCreditBalanceLowMessage,
   paceOf,
   paceRemainingPercent,
   resolveNewThreadModelSelection,
@@ -1429,5 +1431,42 @@ describe("usage limit failover", () => {
         now,
       }),
     ).toEqual({ kind: "none" });
+  });
+});
+
+describe("usage limit error message matchers", () => {
+  it("classifies Anthropic Console credit-balance errors", () => {
+    expect(
+      isCreditBalanceLowMessage(
+        "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing.",
+      ),
+    ).toBe(true);
+    expect(isCreditBalanceLowMessage("Credit balance is too low")).toBe(true);
+    expect(isCreditBalanceLowMessage("Overloaded (529)")).toBe(false);
+    expect(isCreditBalanceLowMessage(null)).toBe(false);
+  });
+
+  it("classifies generic ACP rate-limit, quota, and insufficient-credit errors", () => {
+    for (const sample of [
+      "Credit balance is too low",
+      "API error: insufficient_quota",
+      "Insufficient credits on account",
+      "Rate limit exceeded, please retry later",
+      "HTTP 429 Too Many Requests",
+      "RESOURCE_EXHAUSTED: quota exceeded",
+      "Usage limit reached for this plan",
+    ]) {
+      expect(isAcpUsageLimitErrorMessage(sample)).toBe(true);
+    }
+    for (const nonLimit of [
+      "Invalid API key",
+      "Context length exceeded",
+      "Request timed out at line 429",
+      "Claude API is overloaded (529)",
+      "",
+      undefined,
+    ]) {
+      expect(isAcpUsageLimitErrorMessage(nonLimit)).toBe(false);
+    }
   });
 });

@@ -309,6 +309,18 @@ export function resolveUsageLimitFailover(input: {
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
+
+const CREDIT_BALANCE_LOW_PATTERN = /\bcredit balance is too low\b/i;
+const ACP_USAGE_LIMIT_PATTERN =
+  /\bcredit balance is too low\b|\binsufficient[_ ]credits?\b|\binsufficient[_ ]quota\b|\bout of credits\b|\bbilling[_ ]hard[_ ]limit\b|\brate[_ -]?limit(?:ed|s)?\b|\btoo many requests\b|\bquota[_ -]?(?:exceeded|exhausted|limit)\b|\busage[_ -]?limit(?:ed)?\b|\bexceeded your current quota\b|\bresource_exhausted\b|(?:status|http|error|code)[^\n]{0,20}\b429\b|\b429\b[^\n]{0,20}(?:too many|rate|limit|quota)/i;
+
+export function isCreditBalanceLowMessage(text: string | null | undefined): boolean {
+  return typeof text === "string" && CREDIT_BALANCE_LOW_PATTERN.test(text);
+}
+
+export function isAcpUsageLimitErrorMessage(text: string | null | undefined): boolean {
+  return typeof text === "string" && ACP_USAGE_LIMIT_PATTERN.test(text);
+}
 export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded";
 /** A ChatGPT Business admin caps plan use in other apps; only the admin can raise it. */
 export const CHATGPT_WORKSPACE_USAGE_LIMIT_CODE =
