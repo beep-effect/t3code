@@ -1,0 +1,367 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EventId,
+  NodeId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2Command,
+  type OrchestrationV2ThreadProjection,
+  type ServerProvider,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
+import * as EventSink from "./EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
+import { makeFailoverHandler } from "./UsageLimitFailoverWorker.ts";
+
+const NOW_ISO = "2026-12-09T18:00:00.000Z";
+const NOW_MS = Date.parse(NOW_ISO);
+
+const claude1 = ProviderInstanceId.make("claude_1");
+const claude2 = ProviderInstanceId.make("claude_2");
+const codex1 = ProviderInstanceId.make("codex_1");
+const threadId = ThreadId.make("thread:failover");
+const runId = RunId.make("run:limited-1");
+const rootNodeId = NodeId.make("node:root-1");
+const projectId = ProjectId.make("project:1");
+
+const makeProvider = (
+  instanceId: ProviderInstanceId,
+  displayName: string,
+  driver: "claudeAgent" | "codex" = "claudeAgent",
+  overrides: Partial<ServerProvider> = {},
+): ServerProvider => ({
+  instanceId,
+  driver: ProviderDriverKind.make(driver),
+  displayName,
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: NOW_ISO,
+  models: [],
+  slashCommands: [],
+  skills: [],
+  ...overrides,
+});
+
+function makeProjection(overrides?: {
+  readonly archivedAt?: DateTime.Utc | null;
+  readonly settledOverride?: "settled" | "active" | null;
+  readonly failureClass?: "usage_limit" | "provider_error";
+  readonly resetAt?: string | null;
+  readonly pendingRequest?: boolean;
+  readonly hasContinuation?: boolean;
+}): OrchestrationV2ThreadProjection {
+  const now = DateTime.makeUnsafe(NOW_MS);
+  const runs: Array<OrchestrationV2ThreadProjection["runs"][number]> = [
+    {
+      id: runId,
+      threadId,
+      ordinal: 1,
+      status: "failed",
+      providerInstanceId: claude1,
+      providerThreadId: null,
+      rootNodeId,
+      requestedAt: now,
+      startedAt: now,
+      completedAt: now,
+      checkpointId: null,
+      contextHandoffId: null,
+    } as unknown as OrchestrationV2ThreadProjection["runs"][number],
+  ];
+  if (overrides?.hasContinuation) {
+    runs.push({
+      id: RunId.make("run:continued"),
+      threadId,
+      ordinal: 2,
+      status: "completed",
+      providerInstanceId: claude2,
+      providerThreadId: null,
+      rootNodeId: NodeId.make("node:root-2"),
+      requestedAt: now,
+      startedAt: now,
+      completedAt: now,
+      checkpointId: null,
+      contextHandoffId: null,
+      manualContinuationOfRunId: runId,
+    } as unknown as OrchestrationV2ThreadProjection["runs"][number]);
+  }
+  return {
+    thread: {
+      id: threadId,
+      projectId,
+      providerInstanceId: claude1,
+      archivedAt: overrides?.archivedAt ?? null,
+      deletedAt: null,
+      settledOverride: overrides?.settledOverride ?? null,
+      limitRecovery: null,
+      updatedAt: now,
+    },
+    runs,
+    turnItems: [
+      {
+        id: TurnItemId.make("item:err-1"),
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        ordinal: 1,
+        type: "error",
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: overrides?.failureClass ?? "usage_limit",
+          message: "Usage limit reached.",
+          resetAt: overrides?.resetAt ?? null,
+        },
+      },
+    ],
+    runtimeRequests: overrides?.pendingRequest ? [{ status: "pending" }] : [],
+  } as unknown as OrchestrationV2ThreadProjection;
+}
+
+function makeHarness(input: {
+  readonly settings: ServerSettings;
+  readonly providers: readonly ServerProvider[];
+  readonly projection: OrchestrationV2ThreadProjection;
+}) {
+  const dispatched: Array<OrchestrationV2Command> = [];
+  const armed: Array<
+    Parameters<Orchestrator.OrchestratorV2["Service"]["autoArmLimitRecovery"]>[0]
+  > = [];
+  const writtenNotices: Array<{ readonly title?: string | null; readonly message: string }> = [];
+  let eventCounter = 0;
+
+  const layer = Layer.mergeAll(
+    Layer.mock(ServerSettingsService.ServerSettingsService)({
+      getSettings: Effect.succeed(input.settings),
+      streamChanges: Stream.never,
+    }),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({
+      getProviders: Effect.succeed(input.providers),
+    }),
+    Layer.mock(Orchestrator.OrchestratorV2)({
+      getThreadProjection: () => Effect.succeed(input.projection),
+      autoArmLimitRecovery: (armInput) =>
+        Effect.sync(() => {
+          armed.push(armInput);
+        }),
+      streamDomainEvents: Stream.never,
+    }),
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      dispatch: (command) =>
+        Effect.sync(() => {
+          dispatched.push(command);
+        }) as never,
+    }),
+    Layer.mock(EventSink.EventSinkV2)({
+      write: (batch) =>
+        Effect.sync(() => {
+          for (const event of batch.events) {
+            if (event.type === "turn-item.updated" && event.payload.type === "system_notice") {
+              writtenNotices.push({
+                title: event.payload.title,
+                message: event.payload.message,
+              });
+            }
+          }
+          return { lastSequence: 1 } as never;
+        }),
+    }),
+    Layer.mock(IdAllocator.IdAllocatorV2)({
+      allocate: {
+        event: () => Effect.sync(() => EventId.make(`evt:${++eventCounter}`)),
+      } as never,
+      derive: {
+        runSignalTurnItem: ({ runId: id, signal }) => TurnItemId.make(`signal:${id}:${signal}`),
+      } as never,
+    }),
+  );
+
+  return { layer, dispatched, armed, writtenNotices };
+}
+
+describe("UsageLimitFailoverWorker", () => {
+  const baseSettings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      ...DEFAULT_SERVER_SETTINGS.providerInstances,
+      [claude1]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+      [claude2]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+      [codex1]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+    },
+    autoResumeLimitedThreads: false,
+    usageLimitFailover: {
+      enabled: true,
+      waitForReset: true,
+      pools: [
+        {
+          name: "claude",
+          members: [
+            { instanceId: claude1, model: "claude-sonnet-4-6" },
+            { instanceId: claude2, model: "claude-sonnet-4-6" },
+          ],
+        },
+        {
+          name: "codex",
+          members: [{ instanceId: codex1, model: "gpt-5.4" }],
+        },
+      ],
+    },
+  };
+
+  it.effect(
+    "continues a usage-limited run on the next account, records a 60m cooldown, emits one notice, and stays idempotent",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const harness = makeHarness({
+          settings: baseSettings,
+          providers: [
+            makeProvider(claude1, "Claude One"),
+            makeProvider(claude2, "Claude Two"),
+            makeProvider(codex1, "Codex One", "codex"),
+          ],
+          projection: makeProjection({ resetAt: null }),
+        });
+
+        const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+        yield* handler.handleFailedRun(threadId, runId);
+        // Second call for the same run must be a no-op.
+        yield* handler.handleFailedRun(threadId, runId);
+
+        assert.equal(harness.dispatched.length, 1);
+        const command = harness.dispatched[0]!;
+        assert.equal(command.type, "message.dispatch");
+        if (command.type !== "message.dispatch") return;
+        assert.equal(command.manualContinuationOfRunId, runId);
+        assert.deepEqual(command.modelSelection, {
+          instanceId: claude2,
+          model: "claude-sonnet-4-6",
+        });
+        assert.equal(command.createdBy, "system");
+        assert.equal(command.creationSource, "server");
+
+        assert.equal(handler.spentInstances.get(claude1), "2026-12-09T19:00:00.000Z");
+        assert.equal(harness.writtenNotices.length, 1);
+        assert.include(harness.writtenNotices[0]!.message, "Claude One");
+        assert.include(harness.writtenNotices[0]!.message, "Claude Two");
+      }),
+  );
+
+  it.effect(
+    "arms autoResume for the earliest reset when the pool is spent, even with global autoResume off",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const earliestReset = "2026-12-09T18:30:00.000Z";
+        const laterReset = "2026-12-09T20:00:00.000Z";
+        const harness = makeHarness({
+          settings: baseSettings,
+          providers: [
+            makeProvider(claude1, "Claude One", "claudeAgent", {
+              usageLimits: {
+                checkedAt: NOW_ISO,
+                windows: [
+                  {
+                    id: "five_hour",
+                    kind: "session",
+                    label: "Session",
+                    usedPercent: 100,
+                    resetsAt: laterReset,
+                  },
+                ],
+              },
+            }),
+            makeProvider(claude2, "Claude Two", "claudeAgent", {
+              usageLimits: {
+                checkedAt: NOW_ISO,
+                windows: [
+                  {
+                    id: "five_hour",
+                    kind: "session",
+                    label: "Session",
+                    usedPercent: 100,
+                    resetsAt: laterReset,
+                  },
+                ],
+              },
+            }),
+            makeProvider(codex1, "Codex One", "codex", {
+              usageLimits: {
+                checkedAt: NOW_ISO,
+                windows: [
+                  {
+                    id: "primary",
+                    kind: "session",
+                    label: "Session",
+                    usedPercent: 100,
+                    resetsAt: earliestReset,
+                  },
+                ],
+              },
+            }),
+          ],
+          projection: makeProjection({ resetAt: laterReset }),
+        });
+
+        const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+        yield* handler.handleFailedRun(threadId, runId);
+
+        assert.equal(harness.dispatched.length, 0);
+        assert.equal(harness.armed.length, 1);
+        assert.deepEqual(harness.armed[0]!.limitRecovery, {
+          runId,
+          resetAt: earliestReset,
+          autoResume: true,
+          snooze: false,
+          modelSelection: { instanceId: codex1, model: "gpt-5.4" },
+        });
+        assert.equal(harness.writtenNotices.length, 1);
+        assert.include(harness.writtenNotices[0]!.message, "Codex One");
+        assert.include(harness.writtenNotices[0]!.message, earliestReset);
+      }),
+  );
+
+  it.effect(
+    "does nothing for archived, settled, pending-request, already-continued, or non-limit runs",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const cases = [
+          makeProjection({ archivedAt: DateTime.makeUnsafe(NOW_MS) }),
+          makeProjection({ settledOverride: "settled" }),
+          makeProjection({ pendingRequest: true }),
+          makeProjection({ hasContinuation: true }),
+          makeProjection({ failureClass: "provider_error" }),
+        ];
+        for (const projection of cases) {
+          const harness = makeHarness({
+            settings: baseSettings,
+            providers: [makeProvider(claude1, "Claude One"), makeProvider(claude2, "Claude Two")],
+            projection,
+          });
+          const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+          yield* handler.handleFailedRun(threadId, runId);
+          assert.equal(harness.dispatched.length, 0);
+          assert.equal(harness.armed.length, 0);
+          assert.equal(harness.writtenNotices.length, 0);
+        }
+      }),
+  );
+});

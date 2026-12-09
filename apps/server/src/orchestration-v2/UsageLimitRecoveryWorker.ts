@@ -21,17 +21,21 @@ export function limitRecoveryCommand(
   nowMs: number,
   snooze = false,
 ): OrchestrationV2Command | null {
+  const recovery = thread.limitRecovery;
+  const failoverArmed =
+    recovery?.runId === thread.latestRunId && recovery.modelSelection !== undefined;
+  const effectiveResetAt = failoverArmed ? recovery.resetAt : thread.usageLimitResetAt;
   if (
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
     !thread.latestRunId ||
-    !thread.usageLimitResetAt ||
+    !effectiveResetAt ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled" ||
     thread.pendingRuntimeRequest !== null
   )
     return null;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
+  const resetMs = Date.parse(effectiveResetAt);
   // An already-expired window reported with a fresh failure cannot start a retry loop.
   if (
     !Number.isFinite(resetMs) ||
@@ -39,8 +43,7 @@ export function limitRecoveryCommand(
   )
     return null;
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
-  const recovery = thread.limitRecovery;
-  if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
+  if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== effectiveResetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     if (!autoResume && (!snooze || resetMs <= nowMs)) return null;
     return {
@@ -49,7 +52,7 @@ export function limitRecoveryCommand(
       threadId: thread.id,
       limitRecovery: {
         runId: thread.latestRunId,
-        resetAt: thread.usageLimitResetAt,
+        resetAt: effectiveResetAt,
         autoResume,
         snooze: snooze && resetMs > nowMs,
       },
@@ -71,6 +74,7 @@ export function limitRecoveryCommand(
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
+    ...(recovery.modelSelection === undefined ? {} : { modelSelection: recovery.modelSelection }),
     text: "Continue where you left off.",
     attachments: [],
     dispatchMode: { type: "start_immediately" },
