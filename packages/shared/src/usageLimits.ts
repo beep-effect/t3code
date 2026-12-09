@@ -4,6 +4,7 @@ import {
   type ServerSettings,
   type ProjectId,
   resolveProjectProviderInstanceEnabled,
+  type UsageLimitFailoverPool,
   type UsageLimitsReport,
   type ProviderInstanceId,
   type ProviderConsumeResetCreditInput,
@@ -115,6 +116,196 @@ export function resolveNewThreadModelSelection(input: {
     selection: input.fallbackSelection,
     fallback: { provider, resetsAt: window.resetsAt ?? null },
   };
+}
+
+export type UsageLimitFailoverDecision =
+  | {
+      readonly kind: "switch";
+      readonly selection: ModelSelection;
+      readonly poolName: string;
+    }
+  | {
+      readonly kind: "wait";
+      readonly selection: ModelSelection;
+      readonly resetAt: string;
+    }
+  | {
+      readonly kind: "none";
+    };
+
+function isProviderUsableForFailover(
+  provider: ServerProvider | undefined,
+  settings: ServerSettings | undefined,
+  projectId: ProjectId | null | undefined,
+): provider is ServerProvider {
+  return (
+    provider !== undefined &&
+    provider.enabled &&
+    provider.installed &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider) &&
+    (settings === undefined ||
+      resolveProjectProviderInstanceEnabled(settings, projectId ?? null, provider.instanceId))
+  );
+}
+
+function activeSpentReset(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  spentInstances: ReadonlyMap<ProviderInstanceId, string | null> | undefined,
+): { readonly spent: boolean; readonly resetAt: string | null } {
+  const window = exhaustedUsageWindow(provider, now, model);
+  const windowSpent = window !== undefined;
+  const windowResetAt = window?.resetsAt ?? null;
+  const windowResetMs =
+    windowResetAt !== null && Number.isFinite(Date.parse(windowResetAt))
+      ? Date.parse(windowResetAt)
+      : null;
+
+  let mapSpent = false;
+  let mapResetAt: string | null = null;
+  let mapResetMs: number | null = null;
+  if (spentInstances?.has(provider.instanceId)) {
+    const recorded = spentInstances.get(provider.instanceId) ?? null;
+    if (recorded === null) {
+      mapSpent = true;
+    } else {
+      const parsed = Date.parse(recorded);
+      if (!Number.isFinite(parsed) || parsed > now) {
+        mapSpent = true;
+        mapResetAt = recorded;
+        mapResetMs = Number.isFinite(parsed) ? parsed : null;
+      }
+    }
+  }
+
+  if (!windowSpent && !mapSpent) {
+    return { spent: false, resetAt: null };
+  }
+  if (windowResetMs !== null && mapResetMs !== null) {
+    return {
+      spent: true,
+      resetAt: windowResetMs >= mapResetMs ? windowResetAt : mapResetAt,
+    };
+  }
+  return {
+    spent: true,
+    resetAt: mapResetAt ?? windowResetAt,
+  };
+}
+
+function remainingUsagePercent(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+): number | null {
+  const windows = (provider.usageLimits?.windows ?? []).filter(
+    (window) =>
+      (window.modelIds === undefined || window.modelIds.includes(model)) &&
+      (window.providerIds === undefined ||
+        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (!window.resetsAt ||
+        !Number.isFinite(Date.parse(window.resetsAt)) ||
+        Date.parse(window.resetsAt) > now),
+  );
+  if (windows.length === 0) return null;
+  const weekly = windows.filter((window) => window.kind === "weekly");
+  const relevant = weekly.length > 0 ? weekly : windows;
+  let minRemaining = Infinity;
+  for (const window of relevant) {
+    const remaining = Math.max(0, Math.min(100, 100 - (window.usedPercent ?? 0)));
+    if (remaining < minRemaining) minRemaining = remaining;
+  }
+  return Number.isFinite(minRemaining) ? minRemaining : null;
+}
+
+function orderOwnPoolMembers(
+  members: readonly ModelSelection[],
+  providerById: ReadonlyMap<ProviderInstanceId, ServerProvider>,
+  now: number,
+): readonly ModelSelection[] {
+  const knownSlots: number[] = [];
+  const knownEntries: Array<{
+    readonly member: ModelSelection;
+    readonly remaining: number;
+    readonly index: number;
+  }> = [];
+  for (let index = 0; index < members.length; index += 1) {
+    const member = members[index]!;
+    const provider = providerById.get(member.instanceId);
+    const remaining = provider ? remainingUsagePercent(provider, member.model, now) : null;
+    if (remaining !== null) {
+      knownSlots.push(index);
+      knownEntries.push({ member, remaining, index });
+    }
+  }
+  if (knownEntries.length < 2) return members;
+  knownEntries.sort((left, right) => right.remaining - left.remaining || left.index - right.index);
+  const ordered = [...members];
+  for (let i = 0; i < knownSlots.length; i += 1) {
+    ordered[knownSlots[i]!] = knownEntries[i]!.member;
+  }
+  return ordered;
+}
+
+export function resolveUsageLimitFailover(input: {
+  readonly pools: readonly UsageLimitFailoverPool[];
+  readonly failedInstanceId: ProviderInstanceId;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly spentInstances?: ReadonlyMap<ProviderInstanceId, string | null>;
+  readonly settings?: ServerSettings;
+  readonly projectId?: ProjectId | null;
+}): UsageLimitFailoverDecision {
+  if (input.pools.length === 0) return { kind: "none" };
+  const providerById = new Map(input.providers.map((entry) => [entry.instanceId, entry]));
+  const ownPoolIndex = input.pools.findIndex((pool) =>
+    pool.members.some((member) => member.instanceId === input.failedInstanceId),
+  );
+  const poolIndices =
+    ownPoolIndex >= 0
+      ? Array.from(
+          { length: input.pools.length },
+          (_, offset) => (ownPoolIndex + offset) % input.pools.length,
+        )
+      : Array.from({ length: input.pools.length }, (_, index) => index);
+
+  let earliestWait: {
+    readonly selection: ModelSelection;
+    readonly resetAt: string;
+    readonly resetMs: number;
+  } | null = null;
+
+  for (const poolIndex of poolIndices) {
+    const pool = input.pools[poolIndex]!;
+    const members =
+      poolIndex === ownPoolIndex
+        ? orderOwnPoolMembers(pool.members, providerById, input.now)
+        : pool.members;
+    for (const member of members) {
+      const provider = providerById.get(member.instanceId);
+      if (!isProviderUsableForFailover(provider, input.settings, input.projectId)) continue;
+      const spent = activeSpentReset(provider, member.model, input.now, input.spentInstances);
+      if (member.instanceId !== input.failedInstanceId && !spent.spent) {
+        return { kind: "switch", selection: member, poolName: pool.name };
+      }
+      if (spent.resetAt !== null) {
+        const resetMs = Date.parse(spent.resetAt);
+        if (
+          Number.isFinite(resetMs) &&
+          resetMs > input.now &&
+          (earliestWait === null || resetMs < earliestWait.resetMs)
+        ) {
+          earliestWait = { selection: member, resetAt: spent.resetAt, resetMs };
+        }
+      }
+    }
+  }
+
+  return earliestWait === null
+    ? { kind: "none" }
+    : { kind: "wait", selection: earliestWait.selection, resetAt: earliestWait.resetAt };
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
