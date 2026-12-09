@@ -153,6 +153,23 @@ export const DEFAULT_SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
   { kind: "at", day: "monday", time: "09:00" },
 ];
 
+export const UsageLimitFailoverPool = Schema.Struct({
+  name: Schema.String,
+  members: Schema.Array(ModelSelection),
+});
+export type UsageLimitFailoverPool = typeof UsageLimitFailoverPool.Type;
+
+export const UsageLimitFailoverSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  pools: Schema.Array(UsageLimitFailoverPool).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  waitForReset: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type UsageLimitFailoverSettings = typeof UsageLimitFailoverSettings.Type;
+
+export const DEFAULT_USAGE_LIMIT_FAILOVER_SETTINGS: UsageLimitFailoverSettings = Schema.decodeSync(
+  UsageLimitFailoverSettings,
+)({});
+
 export const MIN_GLASS_OPACITY = 40;
 export const MAX_GLASS_OPACITY = 100;
 export const GlassOpacity = Schema.Int.check(
@@ -1555,6 +1572,9 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  usageLimitFailover: UsageLimitFailoverSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_USAGE_LIMIT_FAILOVER_SETTINGS)),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -1748,6 +1768,7 @@ const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "cloudSpeechCredentials",
   "observability",
   "sourceControlWritingStyle",
+  "usageLimitFailover",
 ]);
 
 const LEGACY_PROJECT_OVERRIDE_KEYS = [
@@ -2273,6 +2294,13 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  usageLimitFailover: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      pools: Schema.optionalKey(Schema.Array(UsageLimitFailoverPool)),
+      waitForReset: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
