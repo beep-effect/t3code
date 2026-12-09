@@ -21,7 +21,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+import { acpRegistryPromptFailure } from "./adapter.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   AcpRegistryDriver,
@@ -1045,4 +1047,44 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
       }),
   );
+
+  it("classifies credit-balance, quota, and rate-limit ACP failures as usage_limit", () => {
+    expect(
+      acpRegistryPromptFailure(
+        "local-grokc",
+        new EffectAcpErrors.AcpRequestError({
+          code: -32603,
+          errorMessage: "Credit balance is too low to access the Anthropic API.",
+        }),
+      ).class,
+    ).toBe("usage_limit");
+    expect(
+      acpRegistryPromptFailure(
+        "local-grokc",
+        new EffectAcpErrors.AcpRequestError({
+          code: 429,
+          errorMessage: "Too many requests",
+        }),
+      ).class,
+    ).toBe("usage_limit");
+    expect(
+      acpRegistryPromptFailure(
+        "local-grokc",
+        new EffectAcpErrors.AcpRequestError({
+          code: -32603,
+          errorMessage: "Internal error",
+          data: { detail: "insufficient_quota" },
+        }),
+      ).class,
+    ).toBe("usage_limit");
+    expect(
+      acpRegistryPromptFailure(
+        "local-grokc",
+        new EffectAcpErrors.AcpRequestError({
+          code: -32603,
+          errorMessage: "Tool execution crashed",
+        }),
+      ).class,
+    ).toBe("provider_error");
+  });
 });

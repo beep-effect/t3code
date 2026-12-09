@@ -31,6 +31,7 @@ import {
 } from "./claudeAutoMemoryRollback.ts";
 
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { isCreditBalanceLowMessage } from "@t3tools/shared/usageLimits";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { pastedUrl } from "@t3tools/shared/oauthCallback";
 import {
@@ -5668,11 +5669,25 @@ function providerFailureFromResult(
       resetAt: gatewayResetAt,
     });
   }
+  const listedError = resultUserFacingError(message);
+  const failureText = [
+    listedError,
+    failureHint,
+    // A successful turn's result is the assistant's own text, which may quote the phrase.
+    message.subtype === "success"
+      ? message.is_error
+        ? message.result
+        : undefined
+      : message.errors.join("\n"),
+  ]
+    .filter((part): part is string => typeof part === "string" && part.length > 0)
+    .join("\n");
   const failureClass =
-    (message.subtype === "success" && message.api_error_status === 429) || usageLimited
+    (message.subtype === "success" && message.api_error_status === 429) ||
+    usageLimited ||
+    isCreditBalanceLowMessage(failureText)
       ? "usage_limit"
       : "provider_error";
-  const listedError = resultUserFacingError(message);
   const apiErrorMessage =
     message.subtype === "success" &&
     message.terminal_reason === "api_error" &&
@@ -12740,7 +12755,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
               context.nativeMessageCursor = message.uuid;
               context.latestAssistantRateLimit =
-                message.error === "rate_limit" ? { type: null, resetAt: null } : null;
+                message.error === "rate_limit" || message.error === "billing_error"
+                  ? { type: null, resetAt: null }
+                  : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
                 const overageAllowed =

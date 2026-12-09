@@ -56,6 +56,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { isAcpUsageLimitRequestError } from "@t3tools/shared/usageLimits";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -81,6 +82,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
+
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 import {
   formatReadToolLabel,
@@ -7482,19 +7485,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return true;
         });
 
-        const idleErrorFailure = (error: EffectAcpSchema.PromptResponse["error"]) =>
-          flavor.promptFailure?.(
-            new EffectAcpErrors.AcpRequestError({
-              code: error?.code ?? -32603,
-              errorMessage: error?.message ?? "Provider turn failed.",
-              ...(error?.data === undefined ? {} : { data: error.data }),
-            }),
-          ) ??
-          makeProviderFailure({
-            message: error?.message,
-            code: error == null ? null : String(error.code),
-            class: "provider_error",
+        // Only a request error counts; a process failure's text can quote the agent's stderr.
+        const isUsageLimitPromptError = (cause: unknown): boolean =>
+          isAcpRequestError(cause) && isAcpUsageLimitRequestError(cause);
+
+        const idleErrorFailure = (error: EffectAcpSchema.PromptResponse["error"]) => {
+          const requestError = new EffectAcpErrors.AcpRequestError({
+            code: error?.code ?? -32603,
+            errorMessage: error?.message ?? "Provider turn failed.",
+            ...(error?.data === undefined ? {} : { data: error.data }),
           });
+          return (
+            flavor.promptFailure?.(requestError) ??
+            makeProviderFailure({
+              message: error?.message,
+              code: error == null ? null : String(error.code),
+              class: isUsageLimitPromptError(requestError) ? "usage_limit" : "provider_error",
+            })
+          );
+        };
 
         const stopReasonFailure = (
           stopReason: EffectAcpSchema.StopReason | null | undefined,
@@ -11560,7 +11569,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     flavor.promptFailure?.(failure) ??
                       makeProviderFailure({
                         cause: failure,
-                        class: "provider_error",
+                        class: isUsageLimitPromptError(failure) ? "usage_limit" : "provider_error",
                       }),
                   ).pipe(
                     Effect.andThen(

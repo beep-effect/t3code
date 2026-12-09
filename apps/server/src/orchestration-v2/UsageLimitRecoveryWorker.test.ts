@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { RunId, ThreadId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  CommandId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -103,5 +109,30 @@ describe("limitRecoveryCommand arming", () => {
     const thread = failedThread(6 * HOUR_MS, HOUR_MS);
     const arm = limitRecoveryCommand(thread, true, nowMs);
     assert.equal(arm?.type, "thread.metadata.update");
+  });
+
+  it("resumes a failover-armed thread on its target modelSelection even when global autoResume is off", () => {
+    const target = {
+      instanceId: ProviderInstanceId.make("codex_1"),
+      model: "gpt-5.4",
+    };
+    const armedResetAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 1_000));
+    const thread: ProjectionStore.ProjectionLimitRecoveryCandidate = {
+      ...failedThread(2 * HOUR_MS, HOUR_MS),
+      usageLimitResetAt: null,
+      limitRecovery: {
+        requestId: CommandId.make("limit-failover-wait:thread:limited:run:limited"),
+        runId: RunId.make("run:limited"),
+        resetAt: armedResetAt,
+        autoResume: true,
+        snooze: false,
+        modelSelection: target,
+      },
+    };
+    const command = limitRecoveryCommand(thread, false, nowMs);
+    assert.equal(command?.type, "message.dispatch");
+    if (command?.type !== "message.dispatch") return;
+    assert.deepEqual(command.modelSelection, target);
+    assert.equal(command.usageLimitContinuationOfRunId, thread.latestRunId);
   });
 });

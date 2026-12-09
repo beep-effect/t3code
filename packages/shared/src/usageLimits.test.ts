@@ -1,12 +1,14 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 
 import {
   type LimitAccount,
@@ -18,9 +20,13 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  isAcpUsageLimitErrorMessage,
+  isAcpUsageLimitRequestError,
+  isCreditBalanceLowMessage,
   paceOf,
   paceRemainingPercent,
   resolveNewThreadModelSelection,
+  resolveUsageLimitFailover,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
@@ -1223,5 +1229,296 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("usage limit failover", () => {
+  const claude1 = ProviderInstanceId.make("claude_1");
+  const claude2 = ProviderInstanceId.make("claude_2");
+  const claude3 = ProviderInstanceId.make("claude_3");
+  const credit1 = ProviderInstanceId.make("credit_1");
+  const codex1 = ProviderInstanceId.make("codex_1");
+  const codex2 = ProviderInstanceId.make("codex_2");
+
+  const sel = (instanceId: ProviderInstanceId, model = "claude-sonnet-4-6") => ({
+    instanceId,
+    model,
+  });
+
+  const pools = [
+    { name: "claude", members: [sel(claude1), sel(claude2), sel(claude3)] },
+    { name: "credits", members: [sel(credit1, "claude-sonnet-4-6")] },
+    {
+      name: "codex",
+      members: [sel(codex1, "gpt-5.4"), sel(codex2, "gpt-5.4")],
+    },
+  ];
+
+  const makeProvider = (
+    instanceId: ProviderInstanceId,
+    driver: "claudeAgent" | "codex" | "acpRegistry" = "claudeAgent",
+    overrides: Partial<ServerProvider> = {},
+  ) =>
+    provider({
+      instanceId,
+      driver: ProviderDriverKind.make(driver),
+      ...overrides,
+    });
+
+  const weekly = (usedPercent: number, resetsAt = "2026-09-05T00:00:00.000Z") => ({
+    checkedAt: "2026-09-03T11:55:00.000Z",
+    windows: [
+      {
+        id: "seven_day",
+        kind: "weekly" as const,
+        label: "Weekly",
+        usedPercent,
+        resetsAt,
+      },
+    ],
+  });
+
+  it("picks the own-pool member with the most remaining usage when known", () => {
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: claude1,
+      providers: [
+        makeProvider(claude1, "claudeAgent", { usageLimits: weekly(100) }),
+        makeProvider(claude2, "claudeAgent", { usageLimits: weekly(70) }),
+        makeProvider(claude3, "claudeAgent", { usageLimits: weekly(20) }),
+      ],
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: sel(claude3),
+      poolName: "claude",
+    });
+  });
+
+  it("keeps listed order when usage is unknown for own-pool members", () => {
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: claude1,
+      providers: [makeProvider(claude1), makeProvider(claude2), makeProvider(claude3)],
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: sel(claude2),
+      poolName: "claude",
+    });
+  });
+
+  it("falls through subsequent pools in circular order", () => {
+    const spent = new Map<ProviderInstanceId, string | null>([
+      [codex1, "2026-09-03T15:00:00.000Z"],
+      [codex2, "2026-09-03T16:00:00.000Z"],
+    ]);
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: codex1,
+      providers: [
+        makeProvider(codex1, "codex"),
+        makeProvider(codex2, "codex"),
+        makeProvider(claude1),
+        makeProvider(credit1, "acpRegistry", { auth: { status: "unknown" } }),
+      ],
+      spentInstances: spent,
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: sel(claude1),
+      poolName: "claude",
+    });
+  });
+
+  it("does nothing for an instance listed in no pool", () => {
+    const outside = ProviderInstanceId.make("outside");
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: outside,
+      providers: [makeProvider(outside), makeProvider(claude1), makeProvider(codex1, "codex")],
+      now,
+    });
+    expect(decision).toEqual({ kind: "none" });
+  });
+
+  it("skips an instance in cooldown but never waits for a reset the provider did not report", () => {
+    const cooldown = DateTime.formatIso(DateTime.makeUnsafe(now + 60 * 60_000));
+    const reported = DateTime.formatIso(DateTime.makeUnsafe(now + 3 * 60 * 60_000));
+    const input = {
+      pools: [pools[0]!],
+      failedInstanceId: claude1,
+      providers: [makeProvider(claude1), makeProvider(claude2)],
+      now,
+    };
+    expect(
+      resolveUsageLimitFailover({
+        ...input,
+        spentInstances: new Map([
+          [claude1, { until: cooldown, resetAt: null }],
+          [claude2, { until: cooldown, resetAt: null }],
+        ]),
+      }),
+    ).toEqual({ kind: "none" });
+    expect(
+      resolveUsageLimitFailover({
+        ...input,
+        spentInstances: new Map([
+          [claude1, { until: cooldown, resetAt: null }],
+          [claude2, { until: reported, resetAt: reported }],
+        ]),
+      }),
+    ).toEqual({ kind: "wait", selection: sel(claude2), resetAt: reported });
+  });
+
+  it("skips unusable, project-disabled, and spent instances, and reuses expired spent entries", () => {
+    const projectId = ProjectId.make("project-1");
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: claude1,
+      providers: [
+        makeProvider(claude1),
+        makeProvider(claude2, "claudeAgent", { enabled: false }),
+        makeProvider(claude3, "claudeAgent", { auth: { status: "unauthenticated" } }),
+        makeProvider(credit1, "acpRegistry", { auth: { status: "unknown" } }),
+        makeProvider(codex1, "codex"),
+      ],
+      spentInstances: new Map([
+        [claude1, "2026-09-03T14:00:00.000Z"],
+        [codex1, "2026-09-03T11:00:00.000Z"], // expired
+      ]),
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [credit1]: { driver: ProviderDriverKind.make("acpRegistry"), enabled: true },
+          [codex1]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        },
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [credit1]: { enabled: false } } },
+        },
+      },
+      projectId,
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: sel(codex1, "gpt-5.4"),
+      poolName: "codex",
+    });
+  });
+
+  it("returns the earliest known reset when every usable member is spent", () => {
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: claude1,
+      providers: [
+        makeProvider(claude1, "claudeAgent", {
+          usageLimits: weekly(100, "2026-09-03T18:00:00.000Z"),
+        }),
+        makeProvider(claude2, "claudeAgent", {
+          usageLimits: weekly(100, "2026-09-03T14:30:00.000Z"),
+        }),
+        makeProvider(codex1, "codex"),
+      ],
+      spentInstances: new Map([
+        [claude1, "2026-09-03T18:00:00.000Z"],
+        [codex1, "2026-09-03T13:15:00.000Z"],
+      ]),
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "wait",
+      selection: sel(codex1, "gpt-5.4"),
+      resetAt: "2026-09-03T13:15:00.000Z",
+    });
+  });
+
+  it("returns none when all members are spent with no known reset or pools are empty", () => {
+    expect(
+      resolveUsageLimitFailover({
+        pools: [],
+        failedInstanceId: claude1,
+        providers: [makeProvider(claude1)],
+        now,
+      }),
+    ).toEqual({ kind: "none" });
+
+    expect(
+      resolveUsageLimitFailover({
+        pools,
+        failedInstanceId: claude1,
+        providers: [makeProvider(claude1), makeProvider(claude2)],
+        spentInstances: new Map([
+          [claude1, null],
+          [claude2, null],
+        ]),
+        now,
+      }),
+    ).toEqual({ kind: "none" });
+  });
+});
+
+describe("usage limit error message matchers", () => {
+  it("classifies Anthropic Console credit-balance errors", () => {
+    expect(
+      isCreditBalanceLowMessage(
+        "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing.",
+      ),
+    ).toBe(true);
+    expect(isCreditBalanceLowMessage("Credit balance is too low")).toBe(true);
+    expect(isCreditBalanceLowMessage("Overloaded (529)")).toBe(false);
+    expect(isCreditBalanceLowMessage(null)).toBe(false);
+  });
+
+  it("classifies spent-quota phrases and leaves transient throttles alone", () => {
+    for (const sample of [
+      "Credit balance is too low",
+      "API error: insufficient_quota",
+      "Insufficient credits on account",
+      "You've hit your weekly limit · resets Dec 13",
+      "RESOURCE_EXHAUSTED: quota exceeded",
+      "Usage limit reached for this plan",
+    ]) {
+      expect(isAcpUsageLimitErrorMessage(sample)).toBe(true);
+    }
+    for (const nonLimit of [
+      "Invalid API key",
+      "Context length exceeded",
+      "Request timed out at line 429",
+      "Rate limit exceeded, please retry later",
+      "HTTP 429 Too Many Requests",
+      "[mcp] github: rate limited (429), retrying",
+      "Claude API is overloaded (529)",
+      "",
+      undefined,
+    ]) {
+      expect(isAcpUsageLimitErrorMessage(nonLimit)).toBe(false);
+    }
+  });
+
+  it("reads an ACP request error's code, message and named data fields only", () => {
+    const base = { code: -32603, errorMessage: "Internal error" };
+    expect(isAcpUsageLimitRequestError({ ...base, code: 429 })).toBe(true);
+    expect(isAcpUsageLimitRequestError({ ...base, data: { status: 429 } })).toBe(true);
+    expect(
+      isAcpUsageLimitRequestError({ ...base, data: { error: { type: "insufficient_quota" } } }),
+    ).toBe(true);
+    expect(isAcpUsageLimitRequestError({ ...base, data: "Credit balance is too low" })).toBe(true);
+    // Field names and unrelated numbers in the data are not a spent account.
+    expect(isAcpUsageLimitRequestError({ ...base, data: { rateLimits: {}, usageLimit: 3 } })).toBe(
+      false,
+    );
+    expect(
+      isAcpUsageLimitRequestError({ ...base, data: { error: "parse failed", line: 429 } }),
+    ).toBe(false);
+    expect(
+      isAcpUsageLimitRequestError({
+        ...base,
+        errorMessage: "Rate limit reached, 2000 tokens per min",
+      }),
+    ).toBe(false);
   });
 });

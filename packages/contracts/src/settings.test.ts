@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
+import { dropInvalidUsageLimitFailoverEntries } from "./settings.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -341,3 +342,32 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("dropInvalidUsageLimitFailoverEntries", () => {
+  it("drops a malformed pool or member and keeps the rest of the file", () => {
+    const good = { instanceId: "claude_gmail", model: "claude-opus-5-5" };
+    const file = {
+      autoResumeLimitedThreads: true,
+      usageLimitFailover: {
+        enabled: true,
+        pools: [
+          { name: "claude", members: [good, { model: "no instance" }, "claude_pm"] },
+          { members: [good] },
+          "codex",
+        ],
+      },
+    };
+    expect(dropInvalidUsageLimitFailoverEntries(file)).toEqual({
+      autoResumeLimitedThreads: true,
+      usageLimitFailover: { enabled: true, pools: [{ name: "claude", members: [good] }] },
+    });
+  });
+
+  it("returns a valid file untouched", () => {
+    const file = { usageLimitFailover: { pools: [{ name: "claude", members: [] }] } };
+    expect(dropInvalidUsageLimitFailoverEntries(file)).toBe(file);
+    expect(dropInvalidUsageLimitFailoverEntries({ usageLimitFailover: 3 })).toEqual({
+      usageLimitFailover: 3,
+    });
+  });
+});

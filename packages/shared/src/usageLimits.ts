@@ -4,6 +4,7 @@ import {
   type ServerSettings,
   type ProjectId,
   resolveProjectProviderInstanceEnabled,
+  type UsageLimitFailoverPool,
   type UsageLimitsReport,
   type ProviderInstanceId,
   type ProviderConsumeResetCreditInput,
@@ -117,7 +118,269 @@ export function resolveNewThreadModelSelection(input: {
   };
 }
 
+export type UsageLimitFailoverDecision =
+  | {
+      readonly kind: "switch";
+      readonly selection: ModelSelection;
+      readonly poolName: string;
+    }
+  | {
+      readonly kind: "wait";
+      readonly selection: ModelSelection;
+      readonly resetAt: string;
+    }
+  | {
+      readonly kind: "none";
+    };
+
+/**
+ * What the failover worker knows about an instance it saw fail. `until` is how long to skip
+ * it as a switch target (`null` skips it until the mark is removed). `resetAt` is only a
+ * reset the provider reported: a cooldown the worker made up never becomes a wait target.
+ */
+export interface UsageLimitSpentMark {
+  readonly until: string | null;
+  readonly resetAt: string | null;
+}
+
+/** A bare string is a provider-reported reset; `null` is spent with no known reset. */
+export type UsageLimitSpentEntry = UsageLimitSpentMark | string | null;
+
+function normalizeSpentEntry(entry: UsageLimitSpentEntry): UsageLimitSpentMark {
+  if (entry === null) return { until: null, resetAt: null };
+  if (typeof entry === "string") return { until: entry, resetAt: entry };
+  return entry;
+}
+
+function isProviderUsableForFailover(
+  provider: ServerProvider | undefined,
+  settings: ServerSettings | undefined,
+  projectId: ProjectId | null | undefined,
+): provider is ServerProvider {
+  return (
+    provider !== undefined &&
+    provider.enabled &&
+    provider.installed &&
+    provider.status !== "error" &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider) &&
+    (settings === undefined ||
+      resolveProjectProviderInstanceEnabled(settings, projectId ?? null, provider.instanceId))
+  );
+}
+
+function activeSpentReset(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  spentInstances: ReadonlyMap<ProviderInstanceId, UsageLimitSpentEntry> | undefined,
+): { readonly spent: boolean; readonly resetAt: string | null } {
+  const window = exhaustedUsageWindow(provider, now, model);
+  const windowSpent = window !== undefined;
+  const windowResetAt = window?.resetsAt ?? null;
+  const windowResetMs =
+    windowResetAt !== null && Number.isFinite(Date.parse(windowResetAt))
+      ? Date.parse(windowResetAt)
+      : null;
+
+  let mapSpent = false;
+  let mapResetAt: string | null = null;
+  let mapResetMs: number | null = null;
+  if (spentInstances?.has(provider.instanceId)) {
+    const mark = normalizeSpentEntry(spentInstances.get(provider.instanceId) ?? null);
+    const untilMs = mark.until === null ? null : Date.parse(mark.until);
+    mapSpent = untilMs === null || !Number.isFinite(untilMs) || untilMs > now;
+    const resetMs = mark.resetAt === null ? Number.NaN : Date.parse(mark.resetAt);
+    if (mapSpent && Number.isFinite(resetMs) && resetMs > now) {
+      mapResetAt = mark.resetAt;
+      mapResetMs = resetMs;
+    }
+  }
+
+  if (!windowSpent && !mapSpent) {
+    return { spent: false, resetAt: null };
+  }
+  if (windowResetMs !== null && mapResetMs !== null) {
+    return {
+      spent: true,
+      resetAt: windowResetMs >= mapResetMs ? windowResetAt : mapResetAt,
+    };
+  }
+  return {
+    spent: true,
+    resetAt: mapResetAt ?? windowResetAt,
+  };
+}
+
+function remainingUsagePercent(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+): number | null {
+  const windows = (provider.usageLimits?.windows ?? []).filter(
+    (window) =>
+      (window.modelIds === undefined || window.modelIds.includes(model)) &&
+      (window.providerIds === undefined ||
+        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (!window.resetsAt ||
+        !Number.isFinite(Date.parse(window.resetsAt)) ||
+        Date.parse(window.resetsAt) > now),
+  );
+  if (windows.length === 0) return null;
+  const weekly = windows.filter((window) => window.kind === "weekly");
+  const relevant = weekly.length > 0 ? weekly : windows;
+  let minRemaining = Infinity;
+  for (const window of relevant) {
+    const remaining = Math.max(0, Math.min(100, 100 - (window.usedPercent ?? 0)));
+    if (remaining < minRemaining) minRemaining = remaining;
+  }
+  return Number.isFinite(minRemaining) ? minRemaining : null;
+}
+
+function orderOwnPoolMembers(
+  members: readonly ModelSelection[],
+  providerById: ReadonlyMap<ProviderInstanceId, ServerProvider>,
+  now: number,
+): readonly ModelSelection[] {
+  const knownSlots: number[] = [];
+  const knownEntries: Array<{
+    readonly member: ModelSelection;
+    readonly remaining: number;
+    readonly index: number;
+  }> = [];
+  for (let index = 0; index < members.length; index += 1) {
+    const member = members[index]!;
+    const provider = providerById.get(member.instanceId);
+    const remaining = provider ? remainingUsagePercent(provider, member.model, now) : null;
+    if (remaining !== null) {
+      knownSlots.push(index);
+      knownEntries.push({ member, remaining, index });
+    }
+  }
+  if (knownEntries.length < 2) return members;
+  knownEntries.sort((left, right) => right.remaining - left.remaining || left.index - right.index);
+  const ordered = [...members];
+  for (let i = 0; i < knownSlots.length; i += 1) {
+    ordered[knownSlots[i]!] = knownEntries[i]!.member;
+  }
+  return ordered;
+}
+
+export function resolveUsageLimitFailover(input: {
+  readonly pools: readonly UsageLimitFailoverPool[];
+  readonly failedInstanceId: ProviderInstanceId;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly spentInstances?: ReadonlyMap<ProviderInstanceId, UsageLimitSpentEntry>;
+  readonly settings?: ServerSettings;
+  readonly projectId?: ProjectId | null;
+}): UsageLimitFailoverDecision {
+  if (input.pools.length === 0) return { kind: "none" };
+  const providerById = new Map(input.providers.map((entry) => [entry.instanceId, entry]));
+  const ownPoolIndex = input.pools.findIndex((pool) =>
+    pool.members.some((member) => member.instanceId === input.failedInstanceId),
+  );
+  // An instance the user listed in no pool is not part of the rotation.
+  if (ownPoolIndex < 0) return { kind: "none" };
+  const poolIndices = Array.from(
+    { length: input.pools.length },
+    (_, offset) => (ownPoolIndex + offset) % input.pools.length,
+  );
+
+  let earliestWait: {
+    readonly selection: ModelSelection;
+    readonly resetAt: string;
+    readonly resetMs: number;
+  } | null = null;
+
+  for (const poolIndex of poolIndices) {
+    const pool = input.pools[poolIndex]!;
+    const members =
+      poolIndex === ownPoolIndex
+        ? orderOwnPoolMembers(pool.members, providerById, input.now)
+        : pool.members;
+    for (const member of members) {
+      const provider = providerById.get(member.instanceId);
+      if (!isProviderUsableForFailover(provider, input.settings, input.projectId)) continue;
+      const spent = activeSpentReset(provider, member.model, input.now, input.spentInstances);
+      if (member.instanceId !== input.failedInstanceId && !spent.spent) {
+        return { kind: "switch", selection: member, poolName: pool.name };
+      }
+      if (spent.resetAt !== null) {
+        const resetMs = Date.parse(spent.resetAt);
+        if (
+          Number.isFinite(resetMs) &&
+          resetMs > input.now &&
+          (earliestWait === null || resetMs < earliestWait.resetMs)
+        ) {
+          earliestWait = { selection: member, resetAt: spent.resetAt, resetMs };
+        }
+      }
+    }
+  }
+
+  return earliestWait === null
+    ? { kind: "none" }
+    : { kind: "wait", selection: earliestWait.selection, resetAt: earliestWait.resetAt };
+}
+
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
+
+const CREDIT_BALANCE_LOW_PATTERN = /\bcredit balance is too low\b/i;
+// Phrases a provider uses only for a spent allowance. A per-minute throttle ("rate limit",
+// "too many requests") is transient and is left out on purpose.
+const SPENT_QUOTA_PATTERN =
+  /\bcredit balance is too low\b|\binsufficient[_ ](?:credits?|quota)\b|\bout of credits\b|\bbilling[_ ]hard[_ ]limit\b|\bexceeded your current quota\b|\bresource_exhausted\b/i;
+const ACP_USAGE_LIMIT_PATTERN = new RegExp(
+  `${SPENT_QUOTA_PATTERN.source}|\\busage limit reached\\b|\\byou(?:'|’)ve hit your\\b[^\\n]{0,40}\\blimit\\b|\\bquota[_ -]?(?:exceeded|exhausted)\\b`,
+  "i",
+);
+
+export function isCreditBalanceLowMessage(text: string | null | undefined): boolean {
+  return typeof text === "string" && CREDIT_BALANCE_LOW_PATTERN.test(text);
+}
+
+/** A spent prepaid balance or quota: it comes back on a refill, with no reset to wait for. */
+export function isSpentQuotaMessage(text: string | null | undefined): boolean {
+  return typeof text === "string" && SPENT_QUOTA_PATTERN.test(text);
+}
+
+function recordField(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/**
+ * Whether an ACP request error says the account's allowance is spent. Reads the error's
+ * code, its message, and the named fields of its data; never process output, and never a
+ * search over stringified data, which would match field names and unrelated numbers.
+ */
+export function isAcpUsageLimitRequestError(error: {
+  readonly code: number;
+  readonly errorMessage: string;
+  readonly data?: unknown;
+}): boolean {
+  if (error.code === 429 || isAcpUsageLimitErrorMessage(error.errorMessage)) return true;
+  const data = error.data;
+  if (typeof data === "string") return isAcpUsageLimitErrorMessage(data);
+  const nested = recordField(data, "error");
+  for (const holder of [data, nested]) {
+    for (const key of ["status", "statusCode", "code"]) {
+      if (recordField(holder, key) === 429) return true;
+    }
+    for (const key of ["message", "detail", "details", "type", "code"]) {
+      const value = recordField(holder, key);
+      if (typeof value === "string" && isAcpUsageLimitErrorMessage(value)) return true;
+    }
+  }
+  return typeof nested === "string" && isAcpUsageLimitErrorMessage(nested);
+}
+
+/** For one provider-written message string. Prefer isAcpUsageLimitRequestError for an ACP error. */
+export function isAcpUsageLimitErrorMessage(text: string | null | undefined): boolean {
+  return typeof text === "string" && ACP_USAGE_LIMIT_PATTERN.test(text);
+}
 export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded";
 /** A ChatGPT Business admin caps plan use in other apps; only the admin can raise it. */
 export const CHATGPT_WORKSPACE_USAGE_LIMIT_CODE =
