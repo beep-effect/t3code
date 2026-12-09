@@ -83,6 +83,8 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
 import {
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -7484,7 +7486,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         const isUsageLimitPromptError = (cause: unknown): boolean => {
-          if (cause instanceof EffectAcpErrors.AcpRequestError) {
+          if (isAcpRequestError(cause)) {
             const dataText =
               typeof cause.data === "string"
                 ? cause.data

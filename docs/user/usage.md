@@ -74,3 +74,38 @@ Open **Settings → Providers → Usage providers → Add HTTP source** with a G
 ```
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.
+
+## Automatic failover across accounts
+
+When you have multiple provider instances (for example, several subscriptions or API accounts), you can configure the server to continue a usage-limited thread on the next available account automatically—even when no client is connected.
+
+Add `usageLimitFailover` to `<t3-home>/userdata/settings.json` (changes reload automatically):
+
+```json
+{
+  "usageLimitFailover": {
+    "enabled": true,
+    "waitForReset": true,
+    "pools": [
+      {
+        "name": "claude",
+        "members": [
+          { "instanceId": "claude-a", "model": "claude-sonnet-4-6" },
+          { "instanceId": "claude-b", "model": "claude-sonnet-4-6" }
+        ]
+      },
+      {
+        "name": "codex",
+        "members": [
+          { "instanceId": "codex-a", "model": "gpt-5.4" },
+          { "instanceId": "codex-b", "model": "gpt-5.4" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- **Selection order**: When a run hits a usage limit, the server tries other usable members of the same pool first (picking the one with the most remaining usage when known, otherwise listed order), then walks the remaining pools in circular order.
+- **Same-home resume and handoff**: Switching between instances that share a provider home resumes natively; switching across drivers hands off context automatically and releases any held queue.
+- **When every account is spent**: With `waitForReset: true` (the default), the server schedules the thread to resume on the account with the earliest known reset time and posts a notice on the thread timeline.
