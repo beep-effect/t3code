@@ -8624,6 +8624,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           threadId: string,
           codexInput: ReturnType<typeof toCodexInput>,
+          goalToResume?: OrchestrationV2ProviderGoal | null,
         ) {
           // Hold fast first turns until activation.
           const activation = {
@@ -8637,13 +8638,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* applyThreadName(threadId, turnInput.appThread.title);
             yield* startNativeTurn(turnInput, yield* codexInput);
             if (activation.stopped) return;
-            // A blocked update can land while the first turn starts; do not force active.
-            if (goalsByNativeThread.get(threadId)?.status === "blocked") return;
-            const { goal } = yield* client.request("thread/goal/set", {
-              threadId,
-              status: "active",
-            });
-            goalsByNativeThread.set(threadId, providerGoalFromCodex(goal));
+            // An explicit resume applies to the snapshot it read. A new block still wins.
+            const latestGoal = goalsByNativeThread.get(threadId);
+            if (latestGoal?.status === "blocked" && latestGoal !== goalToResume) return;
+            const activate = client.request("thread/goal/set", { threadId, status: "active" });
+            // Codex already owns a running turn even if it refuses to resume the blocked goal.
+            const response = yield* goalToResume?.status === "blocked"
+              ? activate.pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("orchestration-v2.codex-blocked-goal-resume-failed", {
+                      threadId,
+                      error,
+                    }).pipe(Effect.as(null)),
+                  ),
+                )
+              : activate;
+            if (response === null) {
+              yield* emitGoalUpdate(threadId);
+              return;
+            }
+            goalsByNativeThread.set(threadId, providerGoalFromCodex(response.goal));
             if (activation.stopped) {
               const paused = yield* client.request("thread/goal/set", {
                 threadId,
@@ -8752,6 +8766,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     },
                   })
                 : Effect.succeed([]),
+              command.type === "resume" ? current : undefined,
             );
           },
           (effect, turnInput) =>
