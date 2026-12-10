@@ -448,6 +448,29 @@ export function acpPerTurnPromptUsage(
   };
 }
 
+const INVALID_THINKING_SIGNATURE = "INVALID_THINKING_SIGNATURE";
+
+// A resumed ACP agent can wrap Anthropic's rejection in JSON-RPC "Internal error".
+// Only this specific signature mismatch establishes that replaying the history will fail.
+function conversationBindingFailure(cause: unknown) {
+  if (!isAcpRequestError(cause)) return undefined;
+  const mismatch =
+    /Invalid `?signature`? in `?thinking`? block\. The block is bound to a different conversation/i;
+  if (
+    ![cause.errorMessage, unknownRecord(cause.data)?.message].some(
+      (message) => typeof message === "string" && mismatch.test(message),
+    )
+  )
+    return undefined;
+  return makeProviderFailure({
+    class: "provider_error",
+    code: INVALID_THINKING_SIGNATURE,
+    message:
+      "The provider rejected a thinking block in its saved history. Your next message will continue in this thread with its context in a new provider session.",
+    retryable: true,
+  });
+}
+
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   readonly threadDisposition: "reusable" | "broken";
@@ -7496,6 +7519,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(error?.data === undefined ? {} : { data: error.data }),
           });
           return (
+            conversationBindingFailure(requestError) ??
             flavor.promptFailure?.(requestError) ??
             makeProviderFailure({
               message: error?.message,
@@ -10638,7 +10662,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
           const settledStatus = context.interrupted ? "interrupted" : status;
-          const threadDisposition = options?.threadDisposition ?? "reusable";
+          const threadDisposition =
+            options?.threadDisposition ??
+            (settledStatus === "failed" && failure?.code === INVALID_THINKING_SIGNATURE
+              ? "broken"
+              : "reusable");
           context.finalizedStatus = settledStatus;
           context.finalized = true;
           const watchdog = context.inactivityWatchdog;
@@ -11566,7 +11594,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* finalizeTurn(
                     context,
                     interrupted ? "interrupted" : "failed",
-                    flavor.promptFailure?.(failure) ??
+                    conversationBindingFailure(failure) ??
+                      flavor.promptFailure?.(failure) ??
                       makeProviderFailure({
                         cause: failure,
                         class: isUsageLimitPromptError(failure) ? "usage_limit" : "provider_error",
