@@ -932,6 +932,12 @@ const waitFlag = Flag.Boolean("wait").pipe(
   ),
   Flag.withDefault(false),
 );
+const steerFlag = Flag.Boolean("steer").pipe(
+  Flag.withDescription(
+    "Give a busy thread the message inside its running turn instead of queuing it as the next turn. An idle thread starts a turn as usual.",
+  ),
+  Flag.withDefault(false),
+);
 const outputSchemaFlag = Flag.String("output-schema").pipe(
   Flag.withDescription(
     "File holding a JSON Schema. The agent must return data matching it; --wait --json prints it as `output`.",
@@ -1150,11 +1156,12 @@ const threadSendCommand = Command.make("send", {
   thread: threadArgument,
   message: messageArgument,
   outputSchema: outputSchemaFlag,
+  steer: steerFlag,
   wait: waitFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. A busy thread gets it as its next turn, or inside its running turn with --steer; nothing is interrupted. A thread waiting on a question gets it as the answer.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1185,7 +1192,7 @@ const threadSendCommand = Command.make("send", {
           }
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            { threadId, message, mode: flags.steer ? "auto" : "queue", ...output },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
@@ -1198,7 +1205,13 @@ const threadSendCommand = Command.make("send", {
           }
           yield* flags.json
             ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+            : Console.log(
+                sent.delivery === "queued"
+                  ? "Queued."
+                  : sent.delivery === "steered"
+                    ? "Steered."
+                    : "Sent.",
+              );
         }),
       );
     }).pipe(reportThreadErrors),
