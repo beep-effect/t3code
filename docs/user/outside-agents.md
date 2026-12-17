@@ -57,3 +57,4 @@ t3 thread list
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
 - `t3 thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t3_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
 - `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn.
+- `t3 thread send` queues a message to a busy thread as its next turn. Add `--steer` to give it to the running turn instead, as `t3_thread_send` with `mode: "auto"` does; an idle thread starts a turn either way.
