@@ -293,6 +293,29 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
   );
 
   it.effect(
+    "resets the Android busy-host deadline on a late pong and closes at 35s of silence",
+    () => {
+      const host = Rpc.box("rpc-busy-android-host");
+      return Story.make({ name: "rpc-busy-android", hosts: [host] })(
+        Story.Host.configure(host, "suppress automatic Pong", (h) => {
+          h.endpointBehavior(h.httpBaseUrl).suppressPong = true;
+        }),
+        Rpc.openDirect(host, {
+          sessionOptions: { pingInterval: "10 seconds", busyHostTimeout: "35 seconds" },
+        }),
+        Story.advance("18 seconds"),
+        Rpc.expectDirectOpen(host),
+        Rpc.sendPong(host),
+        Story.advance("34999 millis"),
+        Rpc.expectDirectOpen(host),
+        Story.advance("1 millis"),
+        Rpc.expectDirectClosed(host, { tag: "ConnectionTransientError", reason: "transport" }),
+        Rpc.closeDirect(host),
+      );
+    },
+  );
+
+  it.effect(
     "probes instead of dropping after a throttled clock wakeup, then enforces ping timeout",
     () => {
       const host = Rpc.box("rpc-throttle-host");

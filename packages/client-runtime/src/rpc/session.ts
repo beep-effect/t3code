@@ -296,6 +296,8 @@ function withIdleOnlyClientPings(
 }
 
 export interface RpcSession {
+  /** A slow foreground RPC can outlive a successful HTTP health check. */
+  readonly busyHostTimeout?: Duration.Duration;
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
   readonly subscribeServerConfig: (
@@ -325,12 +327,13 @@ export interface RpcSessionOptions {
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
   readonly pingInterval?: Duration.Input;
+  readonly busyHostTimeout?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
 
 export type ServerConfigSubscriptionDefaults = Omit<
   RpcSessionOptions,
-  "pingInterval" | "onInitialConfig"
+  "pingInterval" | "busyHostTimeout" | "onInitialConfig"
 >;
 
 /** Config subscription options the connection's sessions were opened with. */
@@ -406,8 +409,6 @@ function serverConfigReplayEvents(
 }
 
 const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
-const PING_TIMEOUT_DURATION = Duration.fromInputUnsafe(PING_TIMEOUT);
-const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
 
 function mapSessionRpcError(
   error: InitialConfigError | ProbeError | ServerConfigSubscriptionError | ConnectionAttemptError,
@@ -503,6 +504,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     options.pingInterval === undefined
       ? DEFAULT_PING_INTERVAL
       : Duration.fromInputUnsafe(options.pingInterval);
+  const pingTimeout = Duration.fromInputUnsafe(options.busyHostTimeout ?? PING_TIMEOUT);
   const pingCohort: PingCohort = new Set();
   const withoutDeltaOptions = (
     input: ServerConfigSubscriptionInput,
@@ -552,7 +554,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             )
           : pingTimedOut
             ? translatableDetail(
-                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(PING_TIMEOUT_SECONDS) }}s.`,
+                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(Duration.toSeconds(pingTimeout)) }}s.`,
                 UNRESPONSIVE_HOST_HINT,
               )
             : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
@@ -593,7 +595,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
-          pingTimeout: PING_TIMEOUT_DURATION,
+          pingTimeout,
           onPingTimeout: () => {
             pingTimedOut = true;
           },
@@ -1110,6 +1112,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     );
 
     return {
+      ...(options.busyHostTimeout === undefined ? {} : { busyHostTimeout: pingTimeout }),
       client: protocolClient,
       initialConfig,
       subscribeServerConfig,

@@ -709,6 +709,8 @@ export interface ShellSnapshotOptions {
   readonly unsettledOnly?: boolean;
   /** Includes queued and silent runs. Check activityRunStatus on the resulting shells. */
   readonly activityCandidatesOnly?: boolean;
+  /** Prefilter only. The latest run and its failure still decide eligibility. */
+  readonly usageLimitFailedSince?: DateTime.Utc;
   /**
    * Only the threads sharing this thread's `lineage.rootThreadId`: the root, its forks, and their
    * subagent trees. The thread may be deleted: forks keep a deleted source's root.
@@ -12263,6 +12265,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         projectId,
         unsettledOnly = false,
         activityCandidatesOnly = false,
+        usageLimitFailedSince,
         familyOf,
         worktreePath,
         threadIds,
@@ -12453,6 +12456,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }${
               activityCandidatesOnly
                 ? sql` AND t.thread_id IN (${liveRunThreadIds} UNION ALL ${runlessWorkThreadIds})`
+                : sql``
+            }${
+              usageLimitFailedSince !== undefined
+                ? sql` AND t.thread_id IN (
+                    SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
+                    -- Match the partial index in 099_BackgroundRecoveryIndexes.
+                    WHERE failure.type = 'error' AND failure.status = 'failed'
+                      AND CASE WHEN json_valid(failure.payload_json) THEN
+                        json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+                        ELSE 0 END
+                      AND EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_runs recent
+                        WHERE recent.thread_id = failure.thread_id
+                          AND recent.status = 'failed'
+                          AND recent.completed_at >= ${DateTime.formatIso(usageLimitFailedSince)}
+                      )
+                  )`
                 : sql``
             }${
               location === "active"

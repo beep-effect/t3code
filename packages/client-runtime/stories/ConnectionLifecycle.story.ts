@@ -726,6 +726,36 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "keeps an Android thread open when HTTP beats a slow socket but retries a dead one",
+    () => {
+      const box = Story.Host.define("env-android-busy", {
+        label: "Android busy host",
+        httpBaseUrl: "https://busy.example.ts.net",
+      });
+      return Story.make({
+        name: "android-slow-thread",
+        hosts: [box],
+        connection: { pingInterval: "10 seconds", busyHostTimeout: "35 seconds" },
+      })(
+        Story.Client.registerBearer(box, { bearerToken: "busy-token" }),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.setEndpoint(box, { suppressPong: true }),
+        Story.Host.setProbeBehavior(box, { mode: "ok", delay: "18 seconds" }),
+        Connection.sendPendingRpc(box),
+        Story.advance("22 seconds"),
+        Story.Client.expectConnected(box, { generation: 1 }),
+        Story.Host.setProbeBehavior(box, { mode: "silent" }),
+        Connection.sendPendingRpc(box),
+        Story.advance("36 seconds"),
+        Story.Host.setProbeBehavior(box, { mode: "ok" }),
+        Connection.setEndpoint(box, { suppressPong: false }),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      );
+    },
+  );
+
+  it.effect(
     "keeps gen 1 when live probe beats mobile replacement, skips direct on credentials-changed, rescues timed-out probe, and detects silent-socket stalls",
     () => {
       const mobileBox = Story.Host.define("env-mobile-deep", {

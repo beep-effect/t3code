@@ -1326,7 +1326,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ) {
         yield* requestBetterRouteCheck(lease);
       }
-      const probeTimeout = probeTimeoutFor(next, routeKind);
+      // A lightweight HTTP request can finish while the thread snapshot is
+      // still queued on this socket. Keep resume and network probes independent.
+      const busyHostTimeout =
+        next._tag === "RequestUnanswered" ? lease.session.busyHostTimeout : undefined;
+      const probeTimeout = busyHostTimeout ?? probeTimeoutFor(next, routeKind);
       if (probeTimeout === undefined) {
         continue;
       }
@@ -1358,7 +1362,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
         yield* startSilentSocketCheck;
       });
-      yield* armSilentSocketCheck(next);
+      if (busyHostTimeout === undefined) yield* armSilentSocketCheck(next);
       let replacementDue: Fiber.Fiber<void> | undefined;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;

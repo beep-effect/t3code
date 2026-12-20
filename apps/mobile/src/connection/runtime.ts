@@ -60,9 +60,8 @@ const layerProvidedClientConnection = layerClientState.pipe(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
-      // Halves idle pings. The timeout is checked on ping ticks, after an unanswered ping
-      // and 15 s with no frame: within 25 s of the last frame (20 s at the 5 s default),
-      // and a host stalled for 10 s can lose the socket (15 s at the default).
+      // Allow a busy host to miss its 20s idle heartbeat while loading a thread.
+      ...(Platform.OS === "android" ? { busyHostTimeout: "35 seconds" as const } : {}),
       pingInterval: "10 seconds",
     }),
   ),

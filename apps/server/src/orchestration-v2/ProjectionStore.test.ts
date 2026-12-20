@@ -10389,7 +10389,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           type: "run.updated",
           threadId,
           occurredAt: now,
-          payload: { ...original, rootNodeId, status },
+          payload: {
+            ...original,
+            rootNodeId,
+            status,
+            completedAt: status === "failed" ? now : null,
+          },
         });
       const assertSummary = Effect.fnUntraced(function* (
         lastError: string | null,
@@ -10443,6 +10448,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       yield* applyRun("failed");
       yield* assertSummary("Plan limit reached.", "usage_limit");
+      const sweep = yield* store.getShellSnapshot({
+        location: "active",
+        usageLimitFailedSince: now,
+      });
+      assert.deepEqual(
+        sweep.threads.map((thread) => thread.id),
+        [threadId],
+      );
+      const expired = yield* store.getShellSnapshot({
+        location: "active",
+        usageLimitFailedSince: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 1),
+      });
+      assert.deepEqual(expired.threads, []);
       const queuedRunId = RunId.make("run:limit-shell:queued");
       yield* store.apply({
         id: EventId.make("event:limit-shell:queued"),

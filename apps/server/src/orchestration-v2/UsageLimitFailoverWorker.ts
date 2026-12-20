@@ -353,7 +353,10 @@ export const layer = Layer.effectDiscard(
       lastSweepMs = nowMs;
       const failover = (yield* settings.getSettings).usageLimitFailover;
       if (!failover.enabled || failover.pools.length === 0) return;
-      const { threads } = yield* projections.getShellSnapshot();
+      const { threads } = yield* projections.getShellSnapshot({
+        location: "active",
+        usageLimitFailedSince: DateTime.makeUnsafe(nowMs - FAILOVER_SWEEP_LOOKBACK_MS),
+      });
       for (const thread of threads) {
         if (
           thread.status !== "failed" ||
