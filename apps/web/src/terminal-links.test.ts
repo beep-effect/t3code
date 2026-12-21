@@ -101,6 +101,10 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(`see ${quote}${atText}${quote}.`)).toEqual([
       { kind: "path", text: atText, start: 5, end: 5 + atText.length },
     ]);
+    const copy = "C++/main.cpp copy.cpp";
+    expect(extractTerminalLinks(`${quote}${copy}${quote}`)).toEqual([
+      { kind: "path", text: copy, start: 1, end: 1 + copy.length },
+    ]);
   });
 
   it.each([
@@ -146,6 +150,21 @@ describe("extractTerminalLinks", () => {
         (link) => link.text,
       ),
     ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
+  });
+
+  it("keeps Nim's spaced position on a path under the terminal's spaced folder", () => {
+    const text = "/Users/jane/My App/t.nim(1, 14)";
+    expect(
+      extractTerminalLinks(`${text} Error: type mismatch: got 'string'`, "/Users/jane/My App"),
+    ).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: "/Users/jane/My App/t.nim:1:14", end: text.length },
+      },
+    ]);
   });
 
   it.each(["see README.md, Node.js v22 on 127.0.0.1:3000", "  notes.txt 3:10  saved"])(
@@ -265,7 +284,9 @@ describe("extractTerminalLinks", () => {
     ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
     ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
     ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
-  ])("opens the makefile of the GNU Make error %j at its line", (line, text) => {
+    ["Makefile:5: warning: overriding recipe for target 'all'", "Makefile:5"],
+    ["rules.mk:2: warning: ignoring old recipe for target 'build'", "rules.mk:2"],
+  ])("opens the makefile of the GNU Make diagnostic %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
     ]);
@@ -302,6 +323,62 @@ describe("extractTerminalLinks", () => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    [
+      "boom at /Users/dev/My Scripts/t.pl line 3.",
+      "/Users/dev/My Scripts/t.pl",
+      "/Users/dev/My Scripts/t.pl:3",
+    ],
+    [
+      "\tFoo::f() called at /Users/dev/My Scripts/c.pl line 3",
+      "/Users/dev/My Scripts/c.pl",
+      "/Users/dev/My Scripts/c.pl:3",
+    ],
+    [
+      'syntax error at /Users/dev/My Scripts/s.pl line 1, near "= ;"',
+      "/Users/dev/My Scripts/s.pl",
+      "/Users/dev/My Scripts/s.pl:1",
+    ],
+    ["Died at C:\\My Scripts\\t.pl line 3.", "C:\\My Scripts\\t.pl", "C:\\My Scripts\\t.pl:3"],
+  ])(
+    "opens the spaced absolute script of the Perl diagnostic %j at its line",
+    (line, path, text) => {
+      const start = line.indexOf(path);
+      expect(extractTerminalLinks(line)[0]).toMatchObject({
+        kind: "path",
+        text,
+        start,
+        end: start + path.length,
+      });
+    },
+  );
+
+  it("prefers a Perl script under a spaced working folder to the folder's own path", () => {
+    const line = "boom at /work/My Project/My Scripts/t.pl line 3.";
+    expect(extractTerminalLinks(line, "/work/My Project")[0]).toMatchObject({
+      text: "/work/My Project/My Scripts/t.pl:3",
+      start: 8,
+      end: 40,
+    });
+  });
+
+  it("keeps the path a Perl message names as a fallback for a spaced script", () => {
+    const line = "look at /etc/hosts then open app.pl line 3.";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      text: "/etc/hosts then open app.pl:3",
+      inner: [{ kind: "path", text: "/etc/hosts", start: 8, end: 18 }],
+    });
+  });
+
+  it("ends an absolute path a Perl message names before the script's ` at `", () => {
+    const line = "nothing listening at /var/run/app.sock at t.pl line 3.";
+    const start = line.indexOf("t.pl");
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "/var/run/app.sock", start: 21, end: 38 },
+      { kind: "path", text: "t.pl:3", start, end: start + 4 },
     ]);
   });
 
@@ -429,6 +506,21 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    [" --> my crate/m.rs:2:18", "my crate/m.rs:2:18", 5],
+    ["   --> crates/my crate/src/lib.rs:3:5", "crates/my crate/src/lib.rs:3:5", 7],
+    [" --> /Users/dev/My App/src/main.rs:2:18", "/Users/dev/My App/src/main.rs:2:18", 5],
+    [
+      " --> C:\\Users\\Jane Doe\\app\\src\\main.rs:2:18",
+      "C:\\Users\\Jane Doe\\app\\src\\main.rs:2:18",
+      5,
+    ],
+  ])("opens the spaced source of the rustc location %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
     expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
   });
@@ -529,6 +621,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["compilation error: file bad.xsl line 4 element bogus", "bad.xsl:4", 24, 31],
     ["runtime error: file bad.xsl line 3 element value-of", "bad.xsl:3", 20, 27],
+    ["compilation error: file my dir/bad.xsl line 4 element bogus", "my dir/bad.xsl:4", 24, 38],
   ])("opens the stylesheet of the xsltproc error %j at its line", (line, text, start, end) => {
     expect(extractTerminalLinks(line)).toEqual([{ kind: "path", text, start, end }]);
   });
@@ -565,6 +658,38 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["> /w/my dir/p.py(2)<module>()", "/w/my dir/p.py", 2],
+    ["> /w/my dir/q.py(2)C()->None", "/w/my dir/q.py", 2],
+    ["  /w/my script.py(4)<module>()", "/w/my script.py", 4],
+    ["> C:\\my dir\\w.pyw(3)main()", "C:\\my dir\\w.pyw", 3],
+  ])("opens the spaced script of the pdb frame %j at its line", (line, path, row) => {
+    const text = `${path}(${row})`;
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end, fallback }) => ({
+        text,
+        start,
+        end,
+        fallback: fallback?.text,
+      })),
+    ).toEqual([{ text, start: 2, end: 2 + text.length, fallback: `${path}:${row}` }]);
+  });
+
+  it.each([
+    [
+      '  /w/my dir/l.py:2:10 - error: Type "Literal[\'a\']" is not assignable to declared type "int"',
+      "/w/my dir/l.py:2:10",
+    ],
+    [
+      '  /w/my dir/l.py:1:8 - warning: Import "yaml" could not be resolved from source',
+      "/w/my dir/l.py:1:8",
+    ],
+  ])("opens the spaced file of the pyright diagnostic %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 2, end: 2 + text.length }]);
+  });
+
+  it.each([
     [
       "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
       "my dir/Dockerfile:1",
@@ -592,6 +717,25 @@ describe("extractTerminalLinks", () => {
       ).toEqual([[text, 0, inner]]);
     },
   );
+
+  it.each([
+    ["TestA#test_eq [t_test.rb:4]:", "t_test.rb:4", []],
+    ["TestA#test_eq [my dir/t_test.rb:4]:", "my dir/t_test.rb:4", ["dir/t_test.rb:4"]],
+    [
+      "TestA#test_eq [/tmp/my dir/t_test.rb:4]:",
+      "/tmp/my dir/t_test.rb:4",
+      ["/tmp/my", "dir/t_test.rb:4"],
+    ],
+    ["A#test_0001_adds one [my dir/a_test.rb:6]:", "my dir/a_test.rb:6", ["dir/a_test.rb:6"]],
+  ])("opens the Ruby test of the minitest failure %j at its line", (line, text, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, line.indexOf(text), inner]]);
+  });
 
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
@@ -666,6 +810,11 @@ describe("extractTerminalLinks", () => {
     ],
     ["Error 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.", "doc.tex"],
     ["Message 46 in doc.tex line 3: Use \\( ... \\) instead of $ ... $.", "doc.tex"],
+    [
+      "Warning 26 in my dir/doc.tex line 3: You ought to remove spaces in front of punctuation.",
+      "my dir/doc.tex",
+    ],
+    ["Warning 1 in /w/my dir/doc.tex line 4: Command terminated with space.", "/w/my dir/doc.tex"],
   ])("opens the LaTeX file of the ChkTeX message %j at its line", (line, path) => {
     const row = /line (\d+)/u.exec(line)?.[1];
     expect(extractTerminalLinks(line)).toEqual([
@@ -676,6 +825,15 @@ describe("extractTerminalLinks", () => {
         end: line.indexOf(path) + path.length,
       },
     ]);
+  });
+
+  it.each([
+    ["  from my dir/r.cr:2:3 in 'f'", "my dir/r.cr:2:3"],
+    ["  from /w/my dir/r.cr:2:3 in 'f'", "/w/my dir/r.cr:2:3"],
+  ])("opens the spaced source of the Crystal stack frame %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 7, end: 7 + text.length }]);
   });
 
   it.each([
@@ -723,6 +881,13 @@ describe("extractTerminalLinks", () => {
       "my dir/d_test.cpp:4: ERROR: CHECK( 1 == 2 ) is NOT correct!",
       "my dir/d_test.cpp:4",
       ["dir/d_test.cpp:4"],
+    ],
+    ["my tests/t.cpp:4: FAILED:", "my tests/t.cpp:4", ["tests/t.cpp:4"]],
+    ["/tmp/my tests/t.cpp:4: FAILED:", "/tmp/my tests/t.cpp:4", ["/tmp/my", "tests/t.cpp:4"]],
+    [
+      "/tmp/my tests/t.cpp:4: failed: x == 2 for: 1 == 2",
+      "/tmp/my tests/t.cpp:4",
+      ["/tmp/my", "tests/t.cpp:4"],
     ],
   ])(
     "opens the spaced source of the test failure %j, with its bare paths as fallbacks",
@@ -828,6 +993,24 @@ describe("extractTerminalLinks", () => {
   ])(
     "opens the spaced file of the SWIG message %j, with its bare paths as fallbacks",
     (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
+  it.each([
+    ["my dir/u.c:4:7", ["dir/u.c:4:7"]],
+    ["./my dir/u.c:4:7", ["./my", "dir/u.c:4:7"]],
+    ["/tmp/my dir/u.c:4:7", ["/tmp/my", "dir/u.c:4:7"]],
+  ])(
+    "opens the spaced source of the UBSan error %j, with its bare paths as fallbacks",
+    (text, inner) => {
+      const line = `${text}: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented`;
       expect(
         extractTerminalLinks(line).map((link) => [
           link.text,
@@ -1112,6 +1295,23 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["lua: my dir/t.lua:2: boom", "my dir/t.lua:2", ["dir/t.lua:2"]],
+    ["luac: my dir/s.lua:1: unexpected symbol near '='", "my dir/s.lua:1", ["dir/s.lua:1"]],
+    ["luajit: my dir/t.lua:2: boom", "my dir/t.lua:2", ["dir/t.lua:2"]],
+    ["lua: /tmp/my dir/t.lua:2: boom", "/tmp/my dir/t.lua:2", ["/tmp/my", "dir/t.lua:2"]],
+    ["\tmy dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
+    ["        my dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
+  ])("opens the spaced Lua script in %j, with its bare paths as fallbacks", (line, text, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, line.indexOf(text), inner]]);
+  });
+
+  it.each([
     ["Main.hx:3: characters 5-8 : Unknown identifier : foo", "Main.hx:3"],
     ["Main.hx:5: hello", "Main.hx:5"],
   ])("opens the Haxe file in %j at its line", (line, text) => {
@@ -1150,6 +1350,33 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
     ]);
+  });
+
+  it.each([
+    [
+      "m4:my dir/a.m4:3: cannot open `nope.m4': No such file or directory",
+      "my dir/a.m4:3",
+      ["dir/a.m4:3"],
+    ],
+    [
+      "m4:/tmp/my dir/a.m4:4: non-numeric argument to builtin `divert'",
+      "/tmp/my dir/a.m4:4",
+      ["/tmp/my", "dir/a.m4:4"],
+    ],
+  ])("opens the spaced m4 input in %j, with its bare paths as fallbacks", (line, text, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, line.indexOf(text), inner]]);
+  });
+
+  it("leaves m4's standard input unlinked", () => {
+    expect(extractTerminalLinks("m4:stdin:1: non-numeric argument to builtin `divert'")).toEqual(
+      [],
+    );
   });
 
   it.each([
@@ -1214,6 +1441,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     "Makefile:2: warning: overriding recipe",
+    "Makefile:2: warning: overriding recipe for target 'all",
     "see Makefile:2: *** missing separator",
     "make[1]: *** [Makefile:2: all] Error 1",
   ])("leaves the makefile in %j unlinked", (line) => {
@@ -1266,6 +1494,7 @@ describe("extractTerminalLinks", () => {
       [["Bad config, config/app.yaml:12 and src/a.ts", ["config/app.yaml:12", "src/a.ts"]]],
     ],
     ['sh -c "cd app && ./run.sh"', [["cd app && ./run.sh", ["./run.sh"]]]],
+    ['sh -c "$ cat src/a.ts"', [["$ cat src/a.ts", ["src/a.ts"]]]],
     [
       'echo "Bad config, a/b redis://host/0 src/a.ts"',
       [
@@ -1413,6 +1642,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    "file:///tmp/report.html#chapter:2",
+    "file:///tmp/asset.png?size=large:2",
+    "file:///tmp/asset.png?size=large",
+  ])("keeps an ordinary file URL's query and fragment in %s", (url) => {
+    const links = extractTerminalLinks(`open ${url}`);
+    expect(links).toEqual([{ kind: "path", text: url, start: 5, end: 5 + url.length }]);
+    expect(resolveTerminalLinkTarget(url, "/repo")).toBe(url);
+  });
+
+  it.each([
     [
       "    at load (/tmp/queue:old/source dir/index.js:14:6)",
       [
@@ -1534,6 +1773,21 @@ describe("extractTerminalLinks", () => {
       "web typecheck src/a.ts:3:7",
       ["src/a.ts:3:7"],
     ],
+    [
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5): error CS1002: ; expected`,
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5)`,
+      [String.raw`C:\Users\Jo`, String.raw`Ann\Program.cs(3,5)`],
+    ],
+    [
+      String.raw`    C:\Users\Jo Ann\Program.cs(3,5): error CS1002: ; expected`,
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5)`,
+      [String.raw`C:\Users\Jo`, String.raw`Ann\Program.cs(3,5)`],
+    ],
+    [
+      "src/my dir/foo.cpp(10): error C2065: 'x': undeclared identifier",
+      "src/my dir/foo.cpp(10)",
+      ["src/my", "dir/foo.cpp(10)"],
+    ],
     ["Found 1 error in src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
     [
       "Found 2 errors in the same file, starting at: src/my file.ts:3",
@@ -1542,7 +1796,7 @@ describe("extractTerminalLinks", () => {
     ],
     ["     2  src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
   ])(
-    "links the spaced tsc path in %j whole and keeps the paths inside it as fallbacks",
+    "links the spaced compiler path in %j whole and keeps the paths inside it as fallbacks",
     (line, text, inner) => {
       expect(
         extractTerminalLinks(line).map((link) => [
@@ -1687,6 +1941,28 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    [
+      "core.exception.ArrayIndexError@",
+      "app.d(3)",
+      ": index [3] is out of bounds for array of length 0",
+    ],
+    ["core.exception.AssertError@", "/home/dev/my app/source/app.d(2)", ": Assertion failure"],
+  ])("links the source of the uncaught D exception %s%s at its line", (name, text, rest) => {
+    expect(extractTerminalLinks(`${name}${text}${rest}`)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: name.length,
+        end: name.length + text.length,
+        fallback: {
+          text: text.replace(/\((\d+)\)$/u, ":$1"),
+          end: name.length + text.length,
+        },
+      },
+    ]);
+  });
 
   it.each([
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
@@ -1870,6 +2146,15 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
     ]);
+  });
+
+  it("opens the spaced module of a webpack error at its line", () => {
+    expect(
+      extractTerminalLinks("ERROR in ./src/my dir/a.js 5:0-30").map((link) => [
+        link.text,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([["./src/my dir/a.js:5", ["./src/my", "dir/a.js"]]]);
   });
 
   it("reads no webpack position from a row the viewport cuts off", () => {
