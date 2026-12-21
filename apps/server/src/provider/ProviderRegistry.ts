@@ -36,6 +36,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
+import { makeUsageSnapshotWriter } from "./UsageSnapshots.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
@@ -567,7 +568,8 @@ export const layer = Layer.effect(
       yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
     const manifestService = yield* ModelManifest.ModelManifest;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
-    const updateChecksEnabled = (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const updateChecksEnabled = serverSettings.getSettings.pipe(
       Effect.map((settings) => settings.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => false),
     );
@@ -1341,6 +1343,19 @@ export const layer = Layer.effect(
       Stream.fromSubscription(instanceChanges),
       () => syncLiveSourcesAndContinue,
     ).pipe(Effect.forkScoped);
+
+    const writeUsageSnapshots = yield* makeUsageSnapshotWriter(config.stateDir);
+    const providerUpdates = yield* PubSub.subscribe(changesPubSub);
+    const settingsUpdates = yield* serverSettings.subscribeChanges;
+    const syncUsage = Effect.gen(function* () {
+      const settings = yield* serverSettings.getSettings;
+      yield* writeUsageSnapshots(yield* Ref.get(providersRef), settings.providerInstances);
+    }).pipe(Effect.catch(() => Effect.logWarning("Could not read settings for usage snapshots")));
+    yield* syncUsage;
+    yield* Stream.merge(Stream.fromSubscription(providerUpdates), settingsUpdates).pipe(
+      Stream.runForEach(() => syncUsage),
+      Effect.forkScoped,
+    );
 
     const recoverRefreshFailure = Effect.fn("recoverRefreshFailure")(function* (
       cause: Cause.Cause<unknown>,
