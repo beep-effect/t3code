@@ -340,9 +340,12 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             ),
           );
           yield* Effect.promise(async () => {
-            await handle.truncate(0);
-            await handle.write('{"server":"rotated"}');
-            await handle.close();
+            try {
+              await handle.truncate(0);
+              await handle.write('{"server":"rotated"}');
+            } finally {
+              await handle.close();
+            }
           });
           expect(yield* fileSystem.readFileString(sharedCredentials)).toBe('{"server":"rotated"}');
           const leftovers = (yield* fileSystem.readDirectory(shadowHome)).filter((name) =>
@@ -374,6 +377,44 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           fileSystem.stat(path.join(shadowHome, ".credentials.json")),
         ]);
         expect(shadow.ino).toEqual(shared.ino);
+      }),
+    );
+
+    it.effect("keeps shadow-only credentials in place when hard links are refused", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+        const shadowHome = path.join(shadowRoot, "shadow");
+        yield* writeTextFile(path.join(shadowHome, ".credentials.json"), '{"server":"shadow"}');
+        const refusingFileSystem = FileSystem.FileSystem.of({
+          ...fileSystem,
+          link: (_from, to) =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "FileSystem",
+                method: "link",
+                pathOrDescriptor: to,
+                cause: Object.assign(new Error("EXDEV: cross-device link not permitted"), {
+                  code: "EXDEV",
+                }),
+              }),
+            ),
+        });
+
+        const layout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+        );
+        yield* materializeCodexShadowHome(layout).pipe(
+          Effect.provideService(FileSystem.FileSystem, refusingFileSystem),
+        );
+
+        expect(yield* fileSystem.readFileString(path.join(shadowHome, ".credentials.json"))).toBe(
+          '{"server":"shadow"}',
+        );
+        expect(yield* fileSystem.exists(path.join(sharedHome, ".credentials.json"))).toBe(false);
       }),
     );
 

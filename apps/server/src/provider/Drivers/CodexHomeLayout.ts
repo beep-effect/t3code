@@ -471,11 +471,23 @@ const ensureHardLink = Effect.fn("CodexHomeLayout.ensureHardLink")(function* (in
     });
   }
 
+  // Another volume or a filesystem without hard links: Codex keeps its own copy instead.
+  const tryLink = (from: string, to: string, operation: string) =>
+    input.fileSystem.link(from, to).pipe(
+      Effect.as(true),
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          Effect.logWarning("Codex shadow home cannot share MCP credentials.", {
+            path: link,
+            operation,
+            reason: cause.reason._tag,
+          }).pipe(Effect.as(false)),
+      }),
+    );
+
   if (Option.isNone(shared)) {
     if (Option.isSome(local) && local.value.type === "File") {
-      yield* input.fileSystem
-        .link(link, target)
-        .pipe(Effect.mapError((cause) => fail("link", cause, target)));
+      yield* tryLink(link, target, "adopt");
     } else if (Option.isSome(local)) {
       yield* input.fileSystem.remove(link).pipe(Effect.mapError((cause) => fail("remove", cause)));
     }
@@ -490,36 +502,29 @@ const ensureHardLink = Effect.fn("CodexHomeLayout.ensureHardLink")(function* (in
   yield* input.fileSystem
     .remove(staging, { force: true })
     .pipe(Effect.mapError((cause) => fail("remove", cause)));
-  const linked = yield* input.fileSystem.link(target, staging).pipe(
-    Effect.as(true),
-    // Another volume or a filesystem without hard links: Codex keeps its own copy instead.
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        Effect.logWarning("Codex shadow home cannot share MCP credentials.", {
-          path: link,
-          detail: cause.message,
-        }).pipe(Effect.as(false)),
-    }),
-  );
-  if (!linked) {
+  if (!(yield* tryLink(target, staging, "share"))) {
     if (Option.isSome(local) && local.value.type === "SymbolicLink") {
       yield* input.fileSystem.remove(link).pipe(Effect.mapError((cause) => fail("remove", cause)));
     }
     return;
   }
-  if (diverged) {
-    // Both homes saved tokens separately. Keep the shadow copy beside the shared file.
-    const keptPath = `${link}.unshared-${yield* Clock.currentTimeMillis}`;
+  // Both homes saved tokens separately. Keep the shadow copy under a second name; the entry
+  // itself stays in place until the shared file replaces it.
+  const keptPath = diverged ? `${link}.unshared-${yield* Clock.currentTimeMillis}` : undefined;
+  if (keptPath !== undefined && !(yield* tryLink(link, keptPath, "keep"))) {
     yield* input.fileSystem
-      .rename(link, keptPath)
-      .pipe(Effect.mapError((cause) => fail("rename", cause, keptPath)));
-    yield* Effect.logWarning("Codex shadow home kept its own MCP credentials aside.", {
-      path: keptPath,
-    });
+      .remove(staging, { force: true })
+      .pipe(Effect.mapError((cause) => fail("remove", cause)));
+    return;
   }
   yield* input.fileSystem
     .rename(staging, link)
     .pipe(Effect.mapError((cause) => fail("rename", cause, staging)));
+  if (keptPath !== undefined) {
+    yield* Effect.logWarning("Codex shadow home kept its own MCP credentials aside.", {
+      path: keptPath,
+    });
+  }
 });
 
 const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsPrivate")(
