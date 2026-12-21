@@ -3685,6 +3685,39 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["rpc", "idle", "unrelated"] as const)(
+    "recovers a conversation-bound thinking block on the next turn (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const detail =
+          mode === "unrelated"
+            ? "invalid_request_error: invalid tool arguments"
+            : "invalid_request_error: messages.257.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.";
+        const error = {
+          code: -32603,
+          message: "Internal error",
+          data: { http_status: 400, message: detail },
+        };
+        const acp = yield* openInactivityHarness({
+          runtime: () => ({
+            onPrompt: () =>
+              mode === "idle"
+                ? Effect.succeed({ stopReason: "error", error })
+                : Effect.fail(
+                    EffectAcpErrors.AcpRequestError.internalError(error.message, error.data),
+                  ),
+          }),
+        });
+        const { terminal } = yield* acp.thread.turn("turn 1");
+        if (terminal?.status !== "failed") return assert.fail("Expected a failed turn");
+        assert.equal(terminal.threadDisposition, mode === "unrelated" ? "reusable" : "broken");
+        if (mode !== "unrelated") {
+          assert.equal(terminal.failure.code, "INVALID_THINKING_SIGNATURE");
+          assert.include(terminal.failure.message, "next message");
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("delivers a follow-up the agent rejects while it is still processing", () =>
     Effect.gen(function* () {
       let promptCalls = 0;
