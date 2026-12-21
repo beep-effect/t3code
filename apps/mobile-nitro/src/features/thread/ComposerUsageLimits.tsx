@@ -1,3 +1,4 @@
+import { prepaidCreditRows } from "@t3tools/client-runtime/state/usage";
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -183,6 +184,11 @@ function AccountLimits(props: {
           <WindowRow key={window.id} window={window} color={color} now={now} />
         ))
       )}
+      {prepaidCreditRows(account.limits, now, m).map((row) => (
+        <Text fontSize={14} color={theme.secondary} numberOfLines={0} key={row.id}>
+          {row.summary}
+        </Text>
+      ))}
       {account.limits.externalUsage ? (
         <OpenLink url={account.limits.externalUsage.url} label={m(msg("Manage usage"))} />
       ) : null}

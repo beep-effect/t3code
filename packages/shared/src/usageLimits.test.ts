@@ -262,6 +262,40 @@ describe("pools", () => {
   };
   const laptop = { entry: { target: { label: "Laptop" } } };
 
+  it("keeps prepaid balances without resettable windows and replaces stale balances on denial", () => {
+    const balance = provider({
+      auth: { status: "authenticated", email: "same@example.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+        prepaidCredits: [
+          { id: "balance", label: "Prepaid credits", unit: "credits", remaining: 42 },
+        ],
+      },
+    });
+    const input = new Map([
+      [EnvironmentId.make("a"), { ...laptop, serverConfig: { providers: [balance] } }],
+    ]);
+    expect(collectLimitAccounts(input)[0]?.limits.prepaidCredits?.[0]?.remaining).toBe(42);
+    const creditStatus = { unavailable: { message: "No access" } };
+    input.set(EnvironmentId.make("b"), {
+      ...laptop,
+      serverConfig: {
+        providers: [
+          {
+            ...balance,
+            usageLimits: { checkedAt: "2026-09-03T11:30:00.000Z", windows: [window], creditStatus },
+          },
+        ],
+      },
+    });
+    const [account] = collectLimitAccounts(input);
+    expect(account?.limits.creditStatus).toEqual(creditStatus);
+    expect(account?.limits.prepaidCredits).toBeUndefined();
+    expect(account?.limits.windows).toEqual([window]);
+  });
+
   it("merges one account reported natively on two environments and by a hub into one entry", () => {
     const native = provider({
       driver: claude,
@@ -396,6 +430,7 @@ describe("pools", () => {
       usageLimits: {
         checkedAt,
         windows: [{ ...window, usedPercent: 40 }],
+        prepaidCredits: [{ id: "balance", label: "Prepaid credits", unit: "usd", remaining: 0 }],
         resetCredits: { availableCount: 2 },
       },
     });
@@ -428,6 +463,7 @@ describe("pools", () => {
     ]);
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.windows[0]?.usedPercent).toBe(55);
+    expect(account?.limits.prepaidCredits?.[0]?.remaining).toBe(0);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
     expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);

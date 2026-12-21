@@ -718,8 +718,15 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
+function pooledLimits(limits: ServerProviderUsageLimits | undefined) {
+  if (!limits || limitsNotice(limits) === null) return limits;
+  if (!limits.prepaidCredits?.length && !limits.creditStatus) return undefined;
+  return { ...limits, windows: [] };
+}
+
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
+  const prepaidSources = new Map<string, ServerProviderUsageLimits>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
@@ -732,6 +739,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       (!previousHub || Date.parse(next.limits.checkedAt) > Date.parse(previousHub.limits.checkedAt))
     ) {
       hubRedeems.set(key, next);
+    }
+    const prepaid = prepaidSources.get(key);
+    if (
+      (next.limits.prepaidCredits || next.limits.creditStatus) &&
+      (!prepaid || Date.parse(next.limits.checkedAt) > Date.parse(prepaid.checkedAt))
+    ) {
+      prepaidSources.set(key, next.limits);
     }
     const previousCredit = creditSources.get(key);
     if (
@@ -762,7 +776,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           !previous.environments.some((seen) => seen.environmentId === candidate.environmentId),
       ),
     ];
-    const winner = fresher ? next : previous;
+    const nextHasWindows = next.limits.windows.length > 0;
+    const sameCoverage = nextHasWindows === previous.limits.windows.length > 0;
+    const winner = (sameCoverage ? fresher : nextHasWindows) ? next : previous;
+    const prepaidSource = prepaidSources.get(key);
     const creditSource = creditSources.get(key);
     // A hub e-mail names the account better than the driver's default instance name.
     const hubEmail = [previous, next].some(
@@ -786,6 +803,12 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
       limits: {
         ...winner.limits,
+        ...(prepaidSource
+          ? {
+              prepaidCredits: prepaidSource.prepaidCredits,
+              creditStatus: prepaidSource.creditStatus,
+            }
+          : {}),
         ...(creditSource?.limits.resetCredits
           ? { resetCredits: creditSource.limits.resetCredits }
           : { resetCredits: undefined }),
@@ -796,7 +819,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
-      if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
+      const limits = pooledLimits(provider.usageLimits);
+      if (!limits) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
@@ -807,7 +831,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
-        limits: provider.usageLimits,
+        limits,
       });
     }
   }
@@ -818,7 +842,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
       for (const account of source.accounts) {
-        if (limitsNotice(account.usageLimits) !== null) continue;
+        const limits = pooledLimits(account.usageLimits);
+        if (!limits) continue;
         const resolved = resolveKey(account);
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
@@ -842,7 +867,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
                 },
               }
             : null,
-          limits: account.usageLimits,
+          limits,
         });
       }
     }
@@ -1224,7 +1249,9 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? "Could not read limits.";
   }
-  return limits.windows.length === 0 ? "No limits reported." : null;
+  return limits.windows.length === 0 && !limits.prepaidCredits?.length && !limits.creditStatus
+    ? "No limits reported."
+    : null;
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {

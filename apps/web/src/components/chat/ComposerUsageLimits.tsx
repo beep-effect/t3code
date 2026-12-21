@@ -1,3 +1,4 @@
+import { prepaidCreditRows } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -165,6 +166,11 @@ function UsageLimitsBannerBody({
                   now={now}
                 />
               )}
+              {prepaidCreditRows(account.limits, now, messages).map((row) => (
+                <span className="text-xs text-muted-foreground tabular-nums" key={row.id}>
+                  {row.summary}
+                </span>
+              ))}
               {externalUsage ? (
                 <Button
                   size="sm"

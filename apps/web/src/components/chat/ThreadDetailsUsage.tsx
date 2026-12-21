@@ -1,3 +1,4 @@
+import { prepaidCreditRows } from "@t3tools/client-runtime/state/usage";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
@@ -187,6 +188,18 @@ export function ThreadDetailsUsage({
             opensUsage
           />
         ) : null}
+        {limits &&
+          prepaidCreditRows(limits, now, m).map((row) => (
+            <UsageRow
+              key={row.id}
+              label={row.label}
+              fill={null}
+              tone={null}
+              value={row.count}
+              tooltip={<span>{row.summary}</span>}
+              opensUsage
+            />
+          ))}
         {groups.map(({ key, group, limits, weeklyLimits }) => {
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;

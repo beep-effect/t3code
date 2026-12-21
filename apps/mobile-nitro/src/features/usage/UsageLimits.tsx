@@ -1,3 +1,4 @@
+import { prepaidCreditRows } from "@t3tools/client-runtime/state/usage";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
@@ -436,6 +437,18 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
         style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
       >
         {inlineHeading ? null : <View layout={{ flexDirection: "row" }}>{heading}</View>}
+        {pool.accounts.map((member) =>
+          prepaidCreditRows(member.limits, now, m).map((row) => (
+            <Text
+              fontSize={14}
+              color={theme.secondary}
+              numberOfLines={0}
+              key={JSON.stringify([member.key, row.id])}
+            >
+              {single ? row.summary : `${accountName(member, m)} · ${row.summary}`}
+            </Text>
+          )),
+        )}
         {rows.map(({ window, details }) => (
           <PoolWindowRow
             key={`${window.kind}:${window.id}`}
