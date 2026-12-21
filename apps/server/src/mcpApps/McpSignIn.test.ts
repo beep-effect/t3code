@@ -566,6 +566,14 @@ const withToolsHarness = <A, E, R = never>(
         enabled: true,
         transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
       },
+      keyed: {
+        enabled: true,
+        transport: {
+          type: "http",
+          url: "https://keyed.example/mcp",
+          headers: [{ name: "authorization", value: "Bearer header-secret", sensitive: true }],
+        },
+      },
       old: {
         enabled: false,
         transport: { type: "http", url: "https://old.example/mcp", headers: [] },
@@ -696,6 +704,8 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
             unavailable: "runs-locally",
             signIn: "no-sign-in",
           },
+          // It advertises OAuth like `logs`, but its own header already signs it in.
+          { name: "keyed", summary: "https://keyed.example/mcp", signIn: "no-sign-in" },
           { name: "logs", summary: "https://logs.example/mcp", signIn: "signed-out" },
           {
             name: "old",

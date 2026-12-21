@@ -342,27 +342,29 @@ const handlerFor = (
   options: { readonly enabled: boolean; readonly servers: ReadonlyArray<ResolvedMcpServer> },
 ) =>
   Effect.acquireRelease(
-    Effect.sync(() => {
+    Effect.gen(function* () {
       const layerServices = Layer.succeedContext(services);
-      return HttpRouter.toWebHandler(
+      const settings = yield* Layer.build(
+        ServerSettings.ServerSettingsService.layerTest({
+          mcpGatewayEnabled: options.enabled,
+          mcpServers: Object.fromEntries(
+            options.servers.map((server) => [
+              server.name,
+              { enabled: true, transport: server.transport },
+            ]),
+          ),
+        }),
+      );
+      const web = HttpRouter.toWebHandler(
         McpGatewayHttp.layer.pipe(
           Layer.provide(layerServices),
           Layer.provide(registry),
           Layer.provide(McpSignInNotices.layer.pipe(Layer.provide(layerServices))),
-          Layer.provide(
-            ServerSettings.ServerSettingsService.layerTest({
-              mcpGatewayEnabled: options.enabled,
-              mcpServers: Object.fromEntries(
-                options.servers.map((server) => [
-                  server.name,
-                  { enabled: true, transport: server.transport },
-                ]),
-              ),
-            }),
-          ),
+          Layer.provide(Layer.succeedContext(settings)),
         ),
         { disableLogger: true },
       );
+      return { ...web, settings: Context.get(settings, ServerSettings.ServerSettingsService) };
     }),
     ({ dispose }) => Effect.promise(dispose),
   );
@@ -672,7 +674,15 @@ it.live("ends open streams when the credential is revoked or settings change", (
   Effect.gen(function* () {
     const { route, services, gateway, servers } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    let policyChanges = 0;
+    const counted = Context.add(services, McpGateway.McpGateway, {
+      ...gateway,
+      policyChanged: Effect.suspend(() => {
+        policyChanges += 1;
+        return gateway.policyChanged;
+      }),
+    });
+    const { handler, settings } = yield* handlerFor(counted, { enabled: true, servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
 
     const revoked = yield* openHeldStream(handler);
@@ -683,8 +693,11 @@ it.live("ends open streams when the credential is revoked or settings change", (
     yield* route();
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     const changed = yield* openHeldStream(handler);
-    yield* gateway.policyChanged;
+    // Settings the gateway doesn't read leave relays open: ending one breaks an agent mid-start.
+    yield* settings.updateSettings({ disabledSkills: ["review"] });
+    yield* settings.updateSettings({ mcpServers: { files: null } });
     assert.isTrue((yield* Effect.promise(() => changed.reader.read())).done);
+    assert.strictEqual(policyChanges, 1);
 
     // A sign-out ends only that server's relays.
     const kept = yield* openHeldStream(handler);

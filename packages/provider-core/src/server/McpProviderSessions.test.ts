@@ -4,39 +4,63 @@ import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
 
-it.effect("a healthy server cannot clear a different project’s same-named MCP failure", () =>
-  Effect.gen(function* () {
-    const sessions = yield* McpProviderSessions.McpProviderSessions;
-    const instance = ProviderInstanceId.make("codex");
-    const name = "docs";
-    const a = ThreadId.make("a");
-    const b = ThreadId.make("b");
-    for (const threadId of [a, b]) {
+it.effect(
+  "a healthy server clears its MCP failure in every project that shares it, and no other",
+  () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const instance = ProviderInstanceId.make("codex");
+      const name = "docs";
+      const a = ThreadId.make("a");
+      const b = ThreadId.make("b");
+      for (const threadId of [a, b]) {
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("env"),
+          threadId,
+          providerSessionId: threadId,
+          providerInstanceId: instance,
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer token",
+          browserToolsAvailable: false,
+          mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set([name]) },
+          tools: {
+            servers: [{ name, transport: { type: "stdio", command: "docs", args: [], env: [] } }],
+            disabledSkills: [],
+            fingerprint: threadId,
+          },
+        });
+      }
+      yield* sessions.reportStartup(a, instance, name, { canDisable: true });
+      yield* sessions.reportStartup(b, instance, name, null);
+      assert.deepEqual(
+        (yield* sessions.startupFailures).map(({ definedBy, projectId }) => [definedBy, projectId]),
+        [["project", ProjectId.make("project-a")]],
+      );
+      // A delegated task's failure isn't listed, but its healthy server proves recovery.
+      const child = ThreadId.make("child");
       yield* sessions.set({
-        environmentId: EnvironmentId.make("env"),
-        threadId,
-        providerSessionId: threadId,
-        providerInstanceId: instance,
-        endpoint: "http://127.0.0.1/mcp",
-        authorizationHeader: "Bearer token",
-        browserToolsAvailable: false,
-        mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set([name]) },
-        tools: {
-          servers: [{ name, transport: { type: "stdio", command: "docs", args: [], env: [] } }],
-          disabledSkills: [],
-          fingerprint: threadId,
-        },
+        ...(yield* sessions.read(a))!,
+        threadId: child,
+        providerSessionId: child,
+        subagent: true,
       });
-    }
-    yield* sessions.reportStartup(a, instance, name, { canDisable: true });
-    yield* sessions.reportStartup(b, instance, name, null);
-    assert.deepEqual(
-      (yield* sessions.startupFailures).map(({ definedBy, projectId }) => [definedBy, projectId]),
-      [["project", ProjectId.make("project-a")]],
-    );
-    yield* sessions.reportStartup(a, instance, name, null);
-    assert.deepEqual(yield* sessions.startupFailures, []);
-  }).pipe(Effect.provide(McpProviderSessions.layer)),
+      yield* sessions.reportStartup(child, instance, "other", { canDisable: true });
+      assert.lengthOf(yield* sessions.startupFailures, 1);
+      yield* sessions.reportStartup(child, instance, name, null);
+      assert.deepEqual(yield* sessions.startupFailures, []);
+
+      // The agent's user config gives every project the same server, so any project clears it.
+      const shared = { userLevel: true };
+      for (const threadId of [a, b])
+        yield* sessions.reportStartup(threadId, instance, "own", { canDisable: true }, shared);
+      yield* sessions.reportStartup(a, instance, "repo", { canDisable: true });
+      yield* sessions.reportStartup(b, instance, "own", null, shared);
+      yield* sessions.reportStartup(b, instance, "repo", null);
+      assert.deepEqual(
+        (yield* sessions.startupFailures).map((failure) => [failure.name, failure.projectId]),
+        [["repo", ProjectId.make("project-a")]],
+      );
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 
 describe("McpProviderSessions tool results", () => {

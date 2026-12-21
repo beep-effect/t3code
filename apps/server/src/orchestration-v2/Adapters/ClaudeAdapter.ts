@@ -10366,24 +10366,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             liveQuery.checkMcpStartup = statuses.some((status) => status.status === "pending");
             for (const status of statuses) {
               if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
+              const options = { userLevel: status.scope === "user" };
               if (status.status === "connected")
                 yield* mcpSessions.reportStartup(
                   context.input.threadId,
                   adapterOptions.instanceId,
                   status.name,
                   null,
+                  options,
                 );
               if (status.status !== "needs-auth" && status.status !== "failed") continue;
               const threadId = context.input.threadId;
               const signIn =
                 status.status === "needs-auth" ||
                 (yield* gatewaySignInRequired(threadId, status.name));
-              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, status.name, {
-                canDisable: true,
-                ...(signIn
-                  ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
-                  : {}),
-              });
+              yield* mcpSessions.reportStartup(
+                threadId,
+                adapterOptions.instanceId,
+                status.name,
+                {
+                  canDisable: true,
+                  ...(signIn
+                    ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
+                    : {}),
+                },
+                options,
+              );
             }
           },
         );
@@ -16091,15 +16099,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         );
                       }
                     }
+                    const failures = yield* mcpSessions.startupFailures;
                     // Recorded frames from older CLIs can omit the list.
                     context.checkMcpStartup = (message.mcp_servers ?? []).some(
                       (server) =>
-                        (server.status === "pending" ||
+                        // Only the status says a server is user-level, so clears every project's row.
+                        (server.status === "connected" &&
+                          failures.some(
+                            (failure) =>
+                              failure.instanceId === adapterOptions.instanceId &&
+                              failure.name === server.name &&
+                              failure.definedBy === "agent" &&
+                              failure.projectId === null,
+                          )) ||
+                        ((server.status === "pending" ||
                           server.status === "needs-auth" ||
                           // A server T3 relays fails when T3 must sign it in again.
                           server.status === "failed") &&
-                        // claude.ai connectors the user never connected need a sign-in too.
-                        !server.name.startsWith("claude.ai "),
+                          // claude.ai connectors the user never connected need a sign-in too.
+                          !server.name.startsWith("claude.ai ")),
                     );
                   }
                   if (

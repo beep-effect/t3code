@@ -1873,6 +1873,8 @@ interface CodexMcpServerNames {
   readonly browsers?: ReadonlyMap<string, number | undefined>;
   /** Every server, the ones a per-name override can reach. */
   readonly all: ReadonlyArray<string>;
+  /** Servers only the user's own config defines, so every project gets the same one. */
+  readonly userLevel: ReadonlySet<string>;
   /**
    * The config was read and leaves `model_auto_compact_token_limit` unset. Codex stops the turn
    * to compact at that limit, so a background start above it would never run.
@@ -1883,13 +1885,21 @@ interface CodexMcpServerNames {
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
   all: [],
+  userLevel: new Set(),
   defaultCompactLimit: false,
 };
 
 /** Names of the MCP servers in a `config/read` config. */
-function codexMcpServerNames(config: {
-  readonly mcp_servers?: unknown;
-  readonly model_auto_compact_token_limit?: number | null;
+function codexMcpServerNames({
+  config,
+  origins,
+}: {
+  readonly config: {
+    readonly mcp_servers?: unknown;
+    readonly model_auto_compact_token_limit?: number | null;
+  };
+  /** The config layer each dotted key's value comes from. */
+  readonly origins: CodexSchema.V2ConfigReadResponse["origins"];
 }): CodexMcpServerNames {
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
   const mcpServers = config.mcp_servers;
@@ -1899,7 +1909,13 @@ function codexMcpServerNames(config: {
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
   );
+  const layers = Object.entries(origins);
+  const isUserLevel = (name: string) => {
+    const own = layers.filter(([key]) => key.startsWith(`mcp_servers.${name}.`));
+    return own.length > 0 && own.every(([, layer]) => layer.name.type === "user");
+  };
   return {
+    userLevel: new Set(entries.map(([name]) => name).filter(isUserLevel)),
     stdio: entries
       .filter(([, server]) => typeof Reflect.get(server, "command") === "string")
       .map(([name]) => name),
@@ -2721,7 +2737,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexMcpServerNames(response.config)),
+            Effect.map(codexMcpServerNames),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
                 Effect.as(NO_CODEX_MCP_SERVER_NAMES),
@@ -2816,6 +2832,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
         >();
+        // By native thread. Startup reports can arrive while its load request is still open.
+        const userLevelMcpServers = new Map<string, ReadonlySet<string>>();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
         const recordLoad = (
@@ -2824,6 +2842,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           backgroundCompaction: boolean,
           hasT3Mcp: boolean,
         ) => {
+          userLevelMcpServers.set(id, names.userLevel);
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
@@ -3246,19 +3265,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
           for (const [name, needsAuth] of failures) {
+            const options = { userLevel: userLevelMcpServers.get(nativeThreadId)?.has(name) };
             if (needsAuth === null) {
-              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null);
+              yield* mcpSessions.reportStartup(
+                threadId,
+                adapterOptions.instanceId,
+                name,
+                null,
+                options,
+              );
               continue;
             }
             const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
             const providerThreadId =
               root?.id ??
               idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
-            yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, {
-              // Codex splits config override keys on every dot.
-              canDisable: !name.includes("."),
-              ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
-            });
+            yield* mcpSessions.reportStartup(
+              threadId,
+              adapterOptions.instanceId,
+              name,
+              {
+                // Codex splits config override keys on every dot.
+                canDisable: !name.includes("."),
+                ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
+              },
+              options,
+            );
           }
         });
 
@@ -6607,6 +6639,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
+            userLevelMcpServers.delete(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -9107,6 +9140,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           mcpServerNames: CodexMcpServerNames,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
+          userLevelMcpServers.set(threadId, mcpServerNames.userLevel);
           const resume = Effect.acquireUseRelease(
             Effect.sync(() => nativeResumesInFlight++),
             () => client.raw.request("thread/resume", { threadId, ...params }),
@@ -9231,17 +9265,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-            const config = yield* client
+            const configRead = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
               .pipe(
-                Effect.map((response) => response.config),
                 Effect.catch(() =>
                   Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
                 ),
                 withAppServerDeadline("config/read"),
               );
-            const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
-            const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
+            const configuredReasoningSummary =
+              configRead?.config.model_reasoning_summary ?? undefined;
+            const mcpServerNames =
+              configRead === undefined ? undefined : codexMcpServerNames(configRead);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.

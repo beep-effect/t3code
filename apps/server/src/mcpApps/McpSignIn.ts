@@ -494,6 +494,10 @@ const make = Effect.gen(function* () {
         : `${server} isn't one of this project's servers.`,
     );
 
+  const sendsAuthorizationHeader = ({ transport }: ResolvedMcpServer) =>
+    transport.type === "http" &&
+    transport.headers.some(({ name }) => name.toLowerCase() === "authorization");
+
   const unavailableReason = (
     enabled: boolean,
     switchedOn: ReadonlySet<string>,
@@ -578,6 +582,10 @@ const make = Effect.gen(function* () {
                   Effect.timeoutOption(GATEWAY_STATUS_WAIT),
                   // Too slow to answer reads the same as no answer.
                   Effect.map(Option.getOrElse(() => "unreachable" as const)),
+                  // Its own Authorization header signs it in, whatever the server advertises.
+                  Effect.map((status) =>
+                    status === "signedOut" && sendsAuthorizationHeader(server) ? undefined : status,
+                  ),
                 );
           const icon = yield* iconOf(server, holds);
           // The icon's token refresh can find the grant revoked and drop it.

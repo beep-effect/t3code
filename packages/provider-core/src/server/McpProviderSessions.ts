@@ -89,6 +89,10 @@ export class McpProviderSessions extends Context.Service<
       instanceId: ProviderInstanceId,
       name: string,
       failure: Pick<McpStartupFailure, "canDisable" | "signIn"> | null,
+      options?: {
+        /** The agent's own server comes from its user config, so every project shares it. */
+        readonly userLevel?: boolean | undefined;
+      },
     ) => Effect.Effect<void>;
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
@@ -316,17 +320,19 @@ const make = Effect.gen(function* () {
     startupFailures: SubscriptionRef.get(failures),
     startupFailureChanges: SubscriptionRef.changes(failures),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
-      function* (threadId, instanceId, name, status) {
+      function* (threadId, instanceId, name, status, options) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const session = (yield* Ref.get(store)).sessions.get(threadId);
-        if (session?.subagent) return;
+        // A subagent has no session to sign in from, but its healthy server proves recovery.
+        if (session?.subagent && status !== null) return;
         const supplied = session?.tools?.servers.some((server) => server.name === name);
         const definedBy = !supplied
           ? "agent"
           : session?.mcpProject?.servers.has(name)
             ? "project"
             : "settings";
-        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+        const shared = definedBy === "settings" || (definedBy === "agent" && options?.userLevel);
+        const projectId = shared ? null : (session?.mcpProject?.id ?? null);
         yield* SubscriptionRef.updateSome(failures, (current) => {
           const index = current.findIndex(
             (entry) =>

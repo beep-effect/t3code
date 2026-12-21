@@ -20,7 +20,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
-import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { isMcpStartupFailureObsolete } from "@t3tools/shared/agentTools";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -858,9 +858,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         Stream.runForEach((current) => {
           const before = previous;
           previous = current;
-          return sessions.clearStartupFailures(({ name, definedBy, projectId }) => {
-            if (definedBy === "agent") return isAgentMcpServerOff(current, name);
-            if (before === undefined) return false;
+          return sessions.clearStartupFailures((failure) => {
+            const { name, definedBy, projectId } = failure;
+            if (isMcpStartupFailureObsolete(current, failure)) return true;
+            if (definedBy === "agent" || before === undefined) return false;
             const config = (value: typeof current) =>
               projectId === null
                 ? value.mcpServers[name]
@@ -868,6 +869,21 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
             return JSON.stringify(config(before)) !== JSON.stringify(config(current));
           });
         }),
+        Effect.forkScoped,
+      );
+      // A session started before the change can still report the server it was given.
+      yield* sessions.startupFailureChanges.pipe(
+        Stream.filter((failures) => failures.length > 0),
+        Stream.runForEach(() =>
+          settings.getSettings.pipe(
+            Effect.flatMap((current) =>
+              sessions.clearStartupFailures((failure) =>
+                isMcpStartupFailureObsolete(current, failure),
+              ),
+            ),
+            Effect.ignore,
+          ),
+        ),
         Effect.forkScoped,
       );
     }),

@@ -2,7 +2,11 @@
 // Only the bytes pass through, never T3's schemas, so foreign payloads and SSE reach the agent
 // as the upstream sent them. The session's T3 bearer stops here; the upstream's own token is
 // added here and goes nowhere else.
-import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
+import {
+  mcpServerVariableRecord,
+  type ServerSettings as ServerSettingsValue,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -313,13 +317,42 @@ const makeHandler = Effect.gen(function* () {
   );
 });
 
-/** Settings changes end open relays; their next request is checked against the new settings. */
+/** The settings `gatewayStillAllows` reads, secrets included. */
+const gatewayPolicy = ({
+  mcpGatewayEnabled,
+  mcpServers,
+  projectSettingsOverrides,
+}: ServerSettingsValue) =>
+  JSON.stringify([
+    mcpGatewayEnabled,
+    mcpServers,
+    Object.entries(projectSettingsOverrides).flatMap(([projectId, overrides]) =>
+      overrides.mcpServers === undefined ? [] : [[projectId, overrides.mcpServers]],
+    ),
+  ]);
+
+/**
+ * Changed server settings end open relays; their next request is checked against the new ones.
+ * Other changes must not: a relay ended while an agent starts up fails that server for the session.
+ */
 const layerPolicyWatch = Layer.effectDiscard(
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const gateway = yield* McpGateway.McpGateway;
-    yield* settings.streamChanges.pipe(
-      Stream.runForEach(() => gateway.policyChanged),
+    const changes = yield* settings.subscribeChanges;
+    let policy = yield* settings.getSettings.pipe(
+      Effect.map(gatewayPolicy),
+      Effect.orElseSucceed(() => undefined),
+    );
+    yield* changes.pipe(
+      Stream.runForEach((current) =>
+        Effect.suspend(() => {
+          const next = gatewayPolicy(current);
+          if (next === policy) return Effect.void;
+          policy = next;
+          return gateway.policyChanged;
+        }),
+      ),
       Effect.forkScoped,
     );
   }),
