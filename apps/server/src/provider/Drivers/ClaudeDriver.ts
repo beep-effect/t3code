@@ -1,4 +1,9 @@
-import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import {
+  ClaudeSettings,
+  ProviderDriverKind,
+  type ServerProvider,
+  type ServerProviderUsageLimits,
+} from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -14,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
@@ -230,11 +236,65 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelRoutes.route,
     );
 
-    // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
+    const instanceEnv = yield* mergeProviderInstanceEnvironment(environment, {});
+    const setupToken = instanceEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
     const readOrganizationId = usageAccess.pipe(
       Effect.flatMap((allowed) =>
-        allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
+        !allowed
+          ? Effect.undefined
+          : setupToken
+            ? Effect.succeed(instanceEnv.CLAUDE_CODE_ORGANIZATION_UUID?.trim() || undefined)
+            : ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath),
       ),
+    );
+    const setupOrganizations = yield* Cache.makeWith(
+      (version: string) =>
+        setupToken
+          ? ClaudeResetCredits.readSetupOrganization(setupToken, version).pipe(
+              Effect.provideService(HttpClient.HttpClient, httpClient),
+            )
+          : Effect.undefined,
+      { capacity: 1, timeToLive: () => CAPABILITIES_PROBE_TTL },
+    );
+    const resetRetryAt = yield* Ref.make(0);
+    const resolveCredits = Effect.fn("ClaudeDriver.resolveCredits")(
+      function* (
+        version: string,
+        capabilities: ClaudeCapabilitiesProbe,
+        limits: ServerProviderUsageLimits,
+      ) {
+        if (
+          !(yield* usageAccess) ||
+          (!setupToken &&
+            (!capabilities.subscriptionType ||
+              capabilities.apiKeySource ||
+              processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim()))
+        )
+          return undefined;
+        const organization =
+          (yield* readOrganizationId) ??
+          (setupToken ? yield* Cache.get(setupOrganizations, version) : undefined);
+        const { windows, ...credits } = yield* ClaudeResetCredits.readClaudeCredits(
+          configDir,
+          version,
+          setupToken,
+          organization,
+          resetRetryAt,
+        );
+        const missing = windows.filter(
+          (window) => !limits.windows.some((existing) => existing.id === window.id),
+        );
+        if (!missing.length) return credits;
+        const scoped = missing.find((window) => window.id.startsWith("seven_day_"));
+        if (scoped)
+          yield* Ref.update(scopedLimitNames, (names) => ({
+            overageIncluded: names.overageIncluded ?? scoped.label,
+          }));
+        return { ...credits, windows: [...limits.windows, ...missing], unavailable: undefined };
+      },
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
@@ -310,18 +370,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               stateDir,
               catalog,
               scopedLimitNames,
-              // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-              (version) =>
-                usageAccess.pipe(
-                  Effect.flatMap((allowed) =>
-                    allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
-                      : Effect.undefined,
-                  ),
-                  Effect.provideService(HttpClient.HttpClient, httpClient),
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                ),
+              resolveCredits,
             ),
           ),
           Effect.tap((provider) =>
@@ -359,7 +408,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         Boolean(capabilities.subscriptionType) &&
         !capabilities.apiKeySource &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-      const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
+      const workspaceId = usesSavedOAuth || setupToken ? yield* readOrganizationId : undefined;
       const auth =
         capabilities.email || workspaceId
           ? {
@@ -378,23 +427,17 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         yield* Ref.set(lastGoodCapabilities, undefined);
         yield* Cache.invalidateAll(capabilitiesProbeCache);
       }
-      if (!capabilities.usage) {
-        return {
-          usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" }),
-          ...(auth ? { auth } : {}),
-        };
-      }
-      const usageLimits = yield* recordClaudeUsageResponse(scopedLimitNames, {
-        response: capabilities.usage,
-        checkedAt: capabilities.usageCheckedAt ?? checkedAt,
-      });
-      // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-      const resetCredits =
-        usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
-          : undefined;
+      const usageLimits = capabilities.usage
+        ? yield* recordClaudeUsageResponse(scopedLimitNames, {
+            response: capabilities.usage,
+            checkedAt: capabilities.usageCheckedAt ?? checkedAt,
+          })
+        : makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
+      const credits = version
+        ? yield* resolveCredits(version, capabilities, usageLimits)
+        : undefined;
       return {
-        usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+        usageLimits: { ...usageLimits, ...credits },
         ...(auth ? { auth } : {}),
       };
     }).pipe(
@@ -464,6 +507,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       "ClaudeDriver.consumeResetCredit",
     )(
       function* (creditId) {
+        if (!(yield* usageAccess)) return "noCredit" as const;
         const current = yield* snapshot.getSnapshot;
         const credits = current.usageLimits?.resetCredits;
         const grantId =
@@ -474,13 +518,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               : undefined;
         if (!grantId || !current.version) return "noCredit" as const;
         const version = current.version;
+        const organization = setupToken
+          ? ((yield* readOrganizationId) ?? (yield* Cache.get(setupOrganizations, version)))
+          : undefined;
+        if (setupToken && !organization) return "noCredit" as const;
         return yield* resetCreditCoordinator.redeem(
-          configDir,
+          setupToken ? "claude:org:" + organization : configDir,
           (requestId) =>
             ClaudeResetCredits.consumeClaudeResetCredit({
               configDir,
               accountConfigPath,
               version,
+              ...(setupToken && organization ? { setup: { token: setupToken, organization } } : {}),
               grantId,
               requestId,
             }),

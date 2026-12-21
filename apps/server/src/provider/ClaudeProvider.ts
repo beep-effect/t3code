@@ -5,7 +5,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
-  type ServerProviderResetCredits,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -773,7 +773,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-  resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
+  resolveCredits?: (
+    version: string,
+    capabilities: ClaudeCapabilitiesProbe,
+    limits: ServerProviderUsageLimits,
+  ) => Effect.Effect<Partial<ServerProviderUsageLimits> | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -985,12 +989,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
           response: capabilities.usage,
           checkedAt: usageCheckedAt,
         }).limits;
-  const resetCredits =
-    resolveResetCredits &&
-    capabilities.subscriptionType &&
-    !usageLimits.unavailable &&
-    parsedVersion
-      ? yield* resolveResetCredits(parsedVersion)
+  const credits =
+    resolveCredits && !customApiEndpoint && parsedVersion
+      ? yield* resolveCredits(parsedVersion, capabilities, usageLimits)
       : undefined;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
@@ -1011,7 +1012,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(authMetadata ? authMetadata : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
-      usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+      usageLimits: credits ? { ...usageLimits, ...credits } : usageLimits,
     },
   });
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and

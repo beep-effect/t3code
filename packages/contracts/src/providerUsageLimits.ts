@@ -51,6 +51,21 @@ export const ServerProviderUsageLimits = Schema.Struct({
   zeroSpendCap: Schema.optional(Schema.Boolean),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
+  creditStatus: Schema.optional(
+    Schema.Struct({ unavailable: Schema.Struct({ message: TrimmedNonEmptyString }) }),
+  ),
+  prepaidCredits: Schema.optional(
+    ForwardCompatibleArray(
+      Schema.Struct({
+        id: TrimmedNonEmptyString,
+        label: TrimmedNonEmptyString,
+        unit: Schema.Literals(["usd", "credits"]),
+        remaining: Schema.Finite,
+        limit: Schema.optional(Schema.Finite),
+        expiresAt: Schema.optional(IsoDateTime),
+      }),
+    ),
+  ),
   externalUsage: Schema.optional(
     Schema.Struct({
       label: TrimmedNonEmptyString,
