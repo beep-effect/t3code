@@ -1,5 +1,9 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
-import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import {
+  environmentIdsKey,
+  prepaidCreditRows,
+  resetCreditFailureText,
+} from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -233,6 +237,11 @@ export function AccountLimits(props: {
           ))}
         </View>
       )}
+      {prepaidCreditRows(limits, now, m).map((row) => (
+        <Text className="text-sm text-foreground-muted tabular-nums" key={row.id}>
+          {row.summary}
+        </Text>
+      ))}
       {externalUsage ? (
         <Pressable
           accessibilityRole="link"

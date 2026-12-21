@@ -1,3 +1,4 @@
+import { makeUsageSnapshotWriter } from "./UsageSnapshots.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -619,6 +620,88 @@ const layerTestNodeServices = Layer.mergeAll(
 it.layer(
   Layer.mergeAll(layerTestNodeServices, ServerSettingsModule.layerTest(), layerTestHttpClient),
 )("ProviderRegistry", (it) => {
+  it.effect(
+    "persists only consented usage, replaces updates privately and removes stale snapshots",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const dir = path.join(root, "usage", "instances");
+        yield* fs.makeDirectory(dir, { recursive: true });
+        const file = path.join(dir, "codex.json");
+        yield* fs.writeFileString(path.join(dir, "removed.json"), "stale");
+        yield* fs.writeFileString(file, "stale", { mode: 0o644 });
+        const write = yield* makeUsageSnapshotWriter(root);
+        const base = codexUpdateSnapshot("current");
+        const account = {
+          email: "example@example.org",
+          label: "Pro",
+          workspaceId: "org",
+          profileId: "private",
+        };
+        const provider = (usedPercent: number) => ({
+          ...base,
+          auth: { ...base.auth, ...account },
+          usageLimits: {
+            checkedAt: base.checkedAt,
+            credentialFingerprint: "private",
+            raw: "private",
+            windows: [{ id: "session", kind: "session" as const, label: "Session", usedPercent }],
+          },
+        });
+        const config = { enabled: true, driver: base.driver, usageAccess: "allowed" as const };
+        const instances = { [base.instanceId]: config };
+        yield* write([provider(15)], instances);
+        assert.deepEqual(yield* fs.readDirectory(dir), ["codex.json"]);
+        const first = yield* fs.readFileString(file);
+        assert.isFalse(first.includes("private"));
+        assert.deepInclude(JSON.parse(first), {
+          schemaVersion: "t3-usage-snapshot/v1",
+          account: { email: account.email, plan: "Pro", organizationId: "org" },
+          prepaidCredits: [],
+        });
+        assert.include(first, '"usedPercent":15');
+        if ((yield* HostProcess.Platform) !== "win32") {
+          assert.equal((yield* fs.stat(dir)).mode & 0o777, 0o700);
+          assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
+        }
+        const credit = { id: "balance", label: "Balance", unit: "usd" as const, remaining: 12.75 };
+        const previous = path.join(root, "old-snapshot.json");
+        yield* fs.link(file, previous);
+        const next = provider(36);
+        yield* write(
+          [
+            {
+              ...next,
+              usageLimits: {
+                ...next.usageLimits,
+                prepaidCheckedAt: base.checkedAt,
+                prepaidCredits: [credit],
+              },
+            },
+          ],
+          instances,
+        );
+        const updated = yield* fs.readFileString(file);
+        assert.equal(yield* fs.readFileString(previous), first);
+        assert.include(updated, '"usedPercent":36');
+        assert.deepInclude(JSON.parse(updated), {
+          prepaidCredits: [credit],
+          usage: {
+            checkedAt: base.checkedAt,
+            windows: next.usageLimits.windows,
+          },
+        });
+
+        yield* write([provider(36)], { [base.instanceId]: { ...config, usageAccess: "denied" } });
+        assert.deepEqual(yield* fs.readDirectory(dir), []);
+        yield* write([provider(36)], instances);
+        yield* write([], instances);
+        assert.deepEqual(yield* fs.readDirectory(dir), []);
+      }),
+  );
+
   describe("checkCodexProviderStatus", () => {
     it.effect("uses the app-server account and model list for provider status", () =>
       Effect.gen(function* () {

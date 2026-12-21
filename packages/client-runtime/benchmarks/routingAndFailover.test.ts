@@ -634,18 +634,22 @@ const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMe
 );
 
 describe("client multi-route failover, anti-flapping & connection hygiene benchmark", () => {
-  it.effect("measures routing failover, anti-flapping, resume, and disposal ceilings", () =>
+  const checkMetrics = (metrics: ReadonlyArray<RoutingBenchmarkMetric>) => {
+    process.stdout.write(`${renderMarkdownReport(metrics)}\n`);
+
+    const violations = metrics
+      .filter((m) => m.observed > m.ceiling)
+      .map(
+        (m) =>
+          `${m.id}: observed ${formatValue(m.observed, m.unit)} > ceiling ${formatValue(m.ceiling, m.unit)}`,
+      );
+    expect(violations).toEqual([]);
+  };
+
+  it.effect("measures three-tier failover", () =>
     Effect.gen(function* () {
       const tier3 = yield* measureThreeTierFailover();
-      const flappingDrops = yield* measureFlappingLanOver10m();
-      const refusedLanHttp = yield* measureRefusedLanProbesIn30m();
-      const silentDirectProbes = yield* measureSilentDirectProbesIn30m();
-      const relayRefused = yield* measureRelayRefusedDeadDirectAttempt();
-      const mobileResume = yield* measureMobileLongResumeDeadSocket();
-      const coldStart = yield* measureColdStartRouteMemory();
-      const disposal = yield* measureDisposalHygiene();
-
-      const metrics: ReadonlyArray<RoutingBenchmarkMetric> = [
+      checkMetrics([
         {
           id: "failover-lan-to-tailnet-ms",
           label: "LAN -> Tailnet failover time on blackhole + network-changed",
@@ -667,6 +671,13 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: tier3.maxOpenSockets,
           ceiling: ROUTING_CEILINGS["failover-open-sockets"],
         },
+      ]);
+    }),
+  );
+  it.effect("measures flapping LAN", () =>
+    Effect.gen(function* () {
+      const flappingDrops = yield* measureFlappingLanOver10m();
+      checkMetrics([
         {
           id: "flapping-lan-drops-in-10m",
           label: "Flapping LAN connect/drop cycles over 10m (with healthy Relay)",
@@ -674,6 +685,13 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: flappingDrops,
           ceiling: ROUTING_CEILINGS["flapping-lan-drops-in-10m"],
         },
+      ]);
+    }),
+  );
+  it.effect("measures refused LAN probes", () =>
+    Effect.gen(function* () {
+      const refusedLanHttp = yield* measureRefusedLanProbesIn30m();
+      checkMetrics([
         {
           id: "refused-lan-http-requests-in-30m",
           label: "HTTP requests sent to 401-refused LAN over 30m Relay session",
@@ -681,6 +699,13 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: refusedLanHttp,
           ceiling: ROUTING_CEILINGS["refused-lan-http-requests-in-30m"],
         },
+      ]);
+    }),
+  );
+  it.effect("measures silent direct probes", () =>
+    Effect.gen(function* () {
+      const silentDirectProbes = yield* measureSilentDirectProbesIn30m();
+      checkMetrics([
         {
           id: "silent-lan-tailnet-http-probes-in-30m",
           label: "HTTP probes sent to silent LAN + Tailnet over 30m Relay session",
@@ -688,6 +713,13 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: silentDirectProbes,
           ceiling: ROUTING_CEILINGS["silent-lan-tailnet-http-probes-in-30m"],
         },
+      ]);
+    }),
+  );
+  it.effect("measures relay refusal", () =>
+    Effect.gen(function* () {
+      const relayRefused = yield* measureRelayRefusedDeadDirectAttempt();
+      checkMetrics([
         {
           id: "relay-refused-dead-direct-attempt-ms",
           label: "Outage attempt duration (silent LAN+Tailnet, Relay refused)",
@@ -702,6 +734,13 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: relayRefused.directHttpProbes,
           ceiling: ROUTING_CEILINGS["relay-refused-dead-direct-http-probes"],
         },
+      ]);
+    }),
+  );
+  it.effect("measures mobile resume", () =>
+    Effect.gen(function* () {
+      const mobileResume = yield* measureMobileLongResumeDeadSocket();
+      checkMetrics([
         {
           id: "mobile-long-resume-dead-socket-ms",
           label: "Mobile long-resume recovery time against silently dead socket",
@@ -716,6 +755,13 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: mobileResume.openSocketsAfter,
           ceiling: ROUTING_CEILINGS["mobile-long-resume-open-sockets"],
         },
+      ]);
+    }),
+  );
+  it.effect("measures cold-start route memory", () =>
+    Effect.gen(function* () {
+      const coldStart = yield* measureColdStartRouteMemory();
+      checkMetrics([
         {
           id: "cold-start-remembered-route-ms",
           label: "Cold-start connect latency at home with remembered Relay (dead work LAN)",
@@ -730,6 +776,13 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: coldStart.dualLanColdStartMs,
           ceiling: ROUTING_CEILINGS["cold-start-dual-lan-same-tier-ms"],
         },
+      ]);
+    }),
+  );
+  it.effect("measures disposal", () =>
+    Effect.gen(function* () {
+      const disposal = yield* measureDisposalHygiene();
+      checkMetrics([
         {
           id: "disposal-open-sockets-after-disable",
           label: "Open sockets remaining after 3x toggle + disable",
@@ -744,17 +797,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: disposal.idleRequestsIn5m,
           ceiling: ROUTING_CEILINGS["disposal-idle-requests-in-5m"],
         },
-      ];
-
-      process.stdout.write(`${renderMarkdownReport(metrics)}\n`);
-
-      const violations = metrics
-        .filter((m) => m.observed > m.ceiling)
-        .map(
-          (m) =>
-            `${m.id}: observed ${formatValue(m.observed, m.unit)} > ceiling ${formatValue(m.ceiling, m.unit)}`,
-        );
-      expect(violations).toEqual([]);
+      ]);
     }),
   );
 });

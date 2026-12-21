@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import { prepaidCreditRows, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
   AuthProvidersManageScope,
   EnvironmentId,
@@ -285,6 +285,11 @@ export function UsageAccountScreen() {
               </Text>
             )}
           </Card>
+          {prepaidCreditRows(account.limits, now, m).map((row) => (
+            <Text fontSize={14} color={theme.secondary} numberOfLines={0} key={row.id}>
+              {row.summary}
+            </Text>
+          ))}
           {account.redeem && account.limits.resetCredits ? (
             <Card>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>

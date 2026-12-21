@@ -1,3 +1,4 @@
+import { prepaidCreditRows } from "@t3tools/client-runtime/state/usage";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -211,6 +212,11 @@ function SegmentPopover({
         >
           {displayed}%
         </Row>
+        {prepaidCreditRows(account.limits, now, m).map((row) => (
+          <Row key={row.id} label={row.label}>
+            {row.count}
+          </Row>
+        ))}
         {window.resetsAt ? (
           <Row label={gt({ context: "when the usage window resets" })`Resets`}>
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
@@ -782,6 +788,17 @@ function PoolSection({
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
         ))}
       </div>
+      {pool.accounts.map((member) =>
+        prepaidCreditRows(member.limits, now, m).map((row) => (
+          <div
+            className="flex flex-wrap items-center gap-2 text-sm tabular-nums"
+            key={JSON.stringify([member.key, row.id])}
+          >
+            <AccountName account={member} />
+            {row.summary}
+          </div>
+        )),
+      )}
       {windows.map((window) => {
         const details =
           pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;

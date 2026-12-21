@@ -1,3 +1,4 @@
+import { prepaidCreditRows } from "@t3tools/client-runtime/state/usage";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -645,6 +646,17 @@ export function UsageLimitsSection({
             className="gap-4 rounded-[24px] border-continuous bg-grouped-card p-4"
           >
             {inlineHeading ? null : heading}
+            {pool.accounts.map((member) =>
+              prepaidCreditRows(member.limits, now, m).map((row) => (
+                <Text
+                  className="text-sm text-foreground-muted tabular-nums"
+                  key={JSON.stringify([member.key, row.id])}
+                >
+                  {single ? null : `${accountName(member, m)} · `}
+                  {row.summary}
+                </Text>
+              )),
+            )}
             {rows.map(({ window, details }) => (
               <PoolWindowRow
                 key={`${window.kind}:${window.id}`}
@@ -726,6 +738,7 @@ type AccountScreenProps = StaticScreenProps<{
 }>;
 
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
+  const m = useMessages();
   const insets = useSafeAreaInsets();
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -850,6 +863,11 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 <Text className="text-sm text-foreground-muted">{account.sourceLabel}</Text>
               )}
             </View>
+            {prepaidCreditRows(account.limits, now, m).map((row) => (
+              <Text className="text-sm text-foreground-muted tabular-nums" key={row.id}>
+                {row.summary}
+              </Text>
+            ))}
             {account.redeem && account.limits.resetCredits ? (
               <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
                 <Text className="text-sm font-t3-medium text-foreground">

@@ -112,6 +112,49 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("removes usage before acknowledging account replacement, denial or deletion", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const instanceId = ProviderInstanceId.make("private_account");
+      const dir = path.join(config.stateDir, "usage", "instances");
+      const file = path.join(dir, instanceId + ".json");
+      yield* fs.makeDirectory(dir, { recursive: true });
+      const set = (home: string, usageAccess: "allowed" | "denied") =>
+        service.updateProviderInstance({
+          operation: "upsert",
+          instanceId,
+          instance: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: home },
+            usageAccess,
+          },
+        });
+      yield* set("first", "allowed");
+      yield* fs.writeFileString(file, "old");
+      yield* set("second", "allowed");
+      assert.isFalse(yield* fs.exists(file));
+      yield* fs.makeDirectory(file);
+      yield* fs.writeFileString(path.join(file, "obstruction"), "occupied");
+      const failure = yield* Effect.flip(set("second", "denied"));
+      assert.equal(failure.operation, "write-file");
+      assert.equal(
+        (yield* service.getSettings).providerInstances[instanceId]?.usageAccess,
+        "allowed",
+      );
+      yield* fs.remove(file, { recursive: true });
+      yield* fs.writeFileString(file, "current");
+      yield* set("second", "denied");
+      assert.isFalse(yield* fs.exists(file));
+      yield* set("second", "allowed");
+      yield* fs.writeFileString(file, "current");
+      yield* service.updateProviderInstance({ operation: "remove", instanceId });
+      assert.isFalse(yield* fs.exists(file));
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and revokes one Codex tool approval without losing another", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

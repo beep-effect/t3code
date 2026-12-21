@@ -1,3 +1,4 @@
+import { prepaidCreditRows } from "@t3tools/client-runtime/state/usage";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
@@ -112,6 +113,12 @@ export function ThreadDetailsUsage({
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
+  const creditAccounts =
+    resolved?.kind === "pool"
+      ? resolved.accounts
+      : limits
+        ? [{ key: providerInstanceId, limits, displayName: null }]
+        : [];
   const windows =
     resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
   const rows = [
@@ -187,6 +194,19 @@ export function ThreadDetailsUsage({
             opensUsage
           />
         ) : null}
+        {creditAccounts.map((account) =>
+          prepaidCreditRows(account.limits, now, m).map((row) => (
+            <UsageRow
+              key={JSON.stringify([account.key, row.id])}
+              label={account.displayName ? `${account.displayName} · ${row.label}` : row.label}
+              fill={null}
+              tone={null}
+              value={row.count}
+              tooltip={<span>{row.summary}</span>}
+              opensUsage
+            />
+          )),
+        )}
         {groups.map(({ key, group, limits, weeklyLimits }) => {
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;

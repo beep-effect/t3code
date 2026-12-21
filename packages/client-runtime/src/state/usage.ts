@@ -1,10 +1,12 @@
 import {
   UsageProviderKind,
   type EnvironmentId,
+  type ServerProviderUsageLimits,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { Atom, AtomRegistry } from "effect/reactivity";
@@ -177,4 +179,35 @@ export async function refreshUsage({
       });
     }),
   );
+}
+
+export function prepaidCreditRows(limits: ServerProviderUsageLimits, now: number, resolve: M) {
+  const rows = (limits.prepaidCredits ?? []).map((credit) => {
+    const formatter = new Intl.NumberFormat(
+      undefined,
+      credit.unit === "usd"
+        ? { style: "currency", currency: "USD", maximumFractionDigits: 4 }
+        : { maximumFractionDigits: 4 },
+    );
+    const remaining = formatter.format(credit.remaining);
+    const count =
+      credit.limit === undefined ? remaining : `${remaining} / ${formatter.format(credit.limit)}`;
+    const label = credit.label;
+    const expires = credit.expiresAt
+      ? formatDuration(Date.parse(credit.expiresAt) - now, resolve)
+      : null;
+    const summary = expires
+      ? resolve(msg`${{ label }} · ${{ count }} left · expires in ${{ expires }}`)
+      : resolve(msg`${{ label }} · ${{ count }} left`);
+    return { id: credit.id, label, count, summary };
+  });
+  const message = limits.creditStatus?.unavailable.message;
+  if (message)
+    rows.push({
+      id: "credit-status",
+      label: message,
+      count: resolve(msg("Unavailable")),
+      summary: message,
+    });
+  return rows;
 }
