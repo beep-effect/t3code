@@ -36,6 +36,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
+import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
 import { makeUsageSnapshotWriter } from "./UsageSnapshots.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1347,12 +1348,22 @@ export const layer = Layer.effect(
     const writeUsageSnapshots = yield* makeUsageSnapshotWriter(config.stateDir);
     const providerUpdates = yield* PubSub.subscribe(changesPubSub);
     const settingsUpdates = yield* serverSettings.subscribeChanges;
-    const syncUsage = Effect.gen(function* () {
-      const settings = yield* serverSettings.getSettings;
-      yield* writeUsageSnapshots(yield* Ref.get(providersRef), settings.providerInstances);
-    }).pipe(Effect.catch(() => Effect.logWarning("Could not read settings for usage snapshots")));
+    const generationUpdates = yield* instanceRegistry.subscribeChanges;
+    // The same lock covers snapshot replacement and removal before a settings save.
+    const syncUsage = serverSettings
+      .withSettingsSnapshot((settings) =>
+        Effect.gen(function* () {
+          const providers = yield* (
+            instanceRegistry.usageSnapshots?.(deriveProviderInstanceConfigMap(settings)) ??
+            Effect.succeed([])
+          );
+          yield* writeUsageSnapshots(providers, settings.providerInstances);
+        }),
+      )
+      .pipe(Effect.catch(() => Effect.logWarning("Could not read settings for usage snapshots")));
     yield* syncUsage;
     yield* Stream.merge(Stream.fromSubscription(providerUpdates), settingsUpdates).pipe(
+      Stream.merge(Stream.fromSubscription(generationUpdates)),
       Stream.runForEach(() => syncUsage),
       Effect.forkScoped,
     );

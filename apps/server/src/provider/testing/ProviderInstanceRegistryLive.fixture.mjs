@@ -117,7 +117,12 @@ lines.on("line", (line) => {
           available_output_styles: ["default"],
           account: signedOut
             ? { tokenSource: "none", apiProvider: "firstParty" }
-            : { email: "test@example.com", subscriptionType: "pro", tokenSource: "oauth" },
+            : {
+                email: "test@example.com",
+                subscriptionType: "pro",
+                tokenSource: "oauth",
+                apiKeySource: "none",
+              },
         },
       },
     }) + "\n",

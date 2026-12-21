@@ -180,7 +180,7 @@ function formatClaudeSubscriptionAuthLabel(subscriptionType: string): string {
   return `Claude ${subscriptionLabel} Subscription`;
 }
 
-function hasApiKey(apiKeySource: string | undefined): boolean {
+export function hasClaudeApiKey(apiKeySource: string | undefined): boolean {
   return Boolean(apiKeySource) && apiKeySource !== "none";
 }
 
@@ -189,7 +189,10 @@ function claudeAuthMetadata(input: {
   readonly authMethod: string | undefined;
   readonly apiKeySource: string | undefined;
 }): { readonly type: string; readonly label: string } | undefined {
-  if (normalizeClaudeAuthMethod(input.authMethod) === "apiKey" || hasApiKey(input.apiKeySource)) {
+  if (
+    normalizeClaudeAuthMethod(input.authMethod) === "apiKey" ||
+    hasClaudeApiKey(input.apiKeySource)
+  ) {
     return {
       type: "apiKey",
       label: "Claude API Key",
@@ -224,7 +227,9 @@ function claudeAuthStatus(
   }
   if (capabilities.tokenSource !== "none") return "authenticated";
   // API keys can authenticate with tokenSource: none; also check key and account fields.
-  return hasApiKey(capabilities.apiKeySource) || capabilities.email || capabilities.subscriptionType
+  return hasClaudeApiKey(capabilities.apiKeySource) ||
+    capabilities.email ||
+    capabilities.subscriptionType
     ? "authenticated"
     : "unauthenticated";
 }
@@ -763,6 +768,21 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   };
 });
 
+export const claudeCustomEndpoint = Effect.fn("claudeCustomEndpoint")(function* (
+  capabilities: ClaudeCapabilitiesProbe,
+  claudeSettings: ClaudeSettings,
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+) {
+  const baseUrl =
+    capabilities.settingsBaseUrl ??
+    (yield* readClaudeSettingsEnv(claudeSettings, cwd, environment)).ANTHROPIC_BASE_URL ??
+    environment.ANTHROPIC_BASE_URL;
+  return customClaudeApiEndpointHost(baseUrl) !== undefined
+    ? URL.parse(baseUrl?.trim() ?? "")?.origin
+    : undefined;
+});
+
 export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(function* (
   claudeSettings: ClaudeSettings,
   resolveCapabilities?: (
@@ -777,7 +797,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     version: string,
     capabilities: ClaudeCapabilitiesProbe,
     limits: ServerProviderUsageLimits,
-  ) => Effect.Effect<Partial<ServerProviderUsageLimits> | undefined>,
+  ) => Effect.Effect<
+    | { readonly workspaceId: string | undefined; readonly usageLimits: ServerProviderUsageLimits }
+    | undefined
+  >,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -935,12 +958,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   // First-party account fields cannot verify custom endpoint credentials.
-  const baseUrl =
-    capabilities.settingsBaseUrl ??
-    (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
-    resolvedEnvironment.ANTHROPIC_BASE_URL;
-  const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
-  const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
+  const endpoint = yield* claudeCustomEndpoint(
+    capabilities,
+    claudeSettings,
+    cwd,
+    resolvedEnvironment,
+  );
+  const customApiEndpoint = endpoint !== undefined;
   if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
     const path = yield* Path.Path;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
@@ -993,6 +1017,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     resolveCredits && !customApiEndpoint && parsedVersion
       ? yield* resolveCredits(parsedVersion, capabilities, usageLimits)
       : undefined;
+  const workspaceId = credits?.workspaceId ?? capabilities.workspaceId;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
@@ -1008,11 +1033,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       auth: {
         status: "authenticated",
         ...(capabilities.email ? { email: capabilities.email } : {}),
-        ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         ...(authMetadata ? authMetadata : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
-      usageLimits: credits ? { ...usageLimits, ...credits } : usageLimits,
+      usageLimits: credits?.usageLimits ?? usageLimits,
     },
   });
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and

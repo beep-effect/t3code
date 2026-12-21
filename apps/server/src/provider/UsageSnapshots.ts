@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -14,6 +15,24 @@ import * as Schema from "effect/Schema";
 const stringify = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeLimits = Schema.encodeEffect(ServerProviderUsageLimits);
 const validId = Schema.is(ProviderInstanceId);
+
+export const removeChangedUsageSnapshots = Effect.fn("UsageSnapshots.removeChanged")(function* (
+  stateDir: string,
+  previous: ServerSettings,
+  next: ServerSettings,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const [id, entry] of Object.entries(previous.providerInstances)) {
+    if (
+      !validId(id) ||
+      entry.usageAccess !== "allowed" ||
+      Equal.equals(entry, next.providerInstances[id])
+    )
+      continue;
+    yield* fs.remove(path.join(stateDir, "usage", "instances", id + ".json"), { force: true });
+  }
+});
 
 export const makeUsageSnapshotWriter = Effect.fn("UsageSnapshots.make")(function* (
   stateDir: string,
@@ -66,6 +85,7 @@ export const makeUsageSnapshotWriter = Effect.fn("UsageSnapshots.make")(function
         if (!usageLimits) return;
         const {
           credentialFingerprint: _fingerprint,
+          prepaidCheckedAt: _prepaidCheckedAt,
           prepaidCredits = [],
           ...usage
         } = yield* encodeLimits(usageLimits);
@@ -79,7 +99,7 @@ export const makeUsageSnapshotWriter = Effect.fn("UsageSnapshots.make")(function
           prepaidCredits,
         };
         const key = yield* stringify(snapshot);
-        if (saved.get(name) === key) return;
+        if (saved.get(name) === key && (yield* fs.exists(path.join(directory, name)))) return;
         const contents = yield* stringify({
           ...snapshot,
           writtenAt: DateTime.formatIso(yield* DateTime.now),

@@ -266,7 +266,8 @@ describe("pools", () => {
     const balance = provider({
       auth: { status: "authenticated", email: "same@example.com" },
       usageLimits: {
-        checkedAt,
+        checkedAt: "2026-09-03T11:45:00.000Z",
+        prepaidCheckedAt: checkedAt,
         windows: [],
         unavailable: { reason: "unsupported" },
         prepaidCredits: [

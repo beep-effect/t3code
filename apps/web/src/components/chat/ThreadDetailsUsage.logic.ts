@@ -13,13 +13,18 @@ import {
   hubRoutes,
   instanceHubs,
   sortUsageWindows,
+  type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
-  | { readonly kind: "pool"; readonly windows: readonly LimitPoolWindow[] };
+  | {
+      readonly kind: "pool";
+      readonly accounts: readonly LimitAccount[];
+      readonly windows: readonly LimitPoolWindow[];
+    };
 
 // collectLimitAccounts keys its input by environment; the card reads one, so any id serves.
 const CARD_ENVIRONMENT = EnvironmentId.make("thread-details");
@@ -93,7 +98,12 @@ function hubPool(
   }));
   const readable = routed
     .flatMap((source) => source.accounts)
-    .filter((account) => limitsNotice(account.usageLimits) === null);
+    .filter(
+      ({ usageLimits }) =>
+        limitsNotice(usageLimits) === null ||
+        usageLimits.prepaidCredits?.length ||
+        usageLimits.creditStatus,
+    );
   if (readable.length === 0) return null;
   // A signed-in login joins the pool only as a fresher reading of an account the hub routes to.
   const signedIn = providers.filter((provider) =>
@@ -114,8 +124,11 @@ function hubPool(
       },
     ],
   ]);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
+  const accounts = collectLimitAccounts(presentations);
+  const pools = collectLimitPools(accounts, now);
+  return pools.length > 0
+    ? { kind: "pool", accounts, windows: pools.flatMap(displayLimitWindows) }
+    : null;
 }
 
 export function poolSources(window: Pick<LimitPoolWindow, "members">) {

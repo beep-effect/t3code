@@ -134,6 +134,19 @@ const RESET_KINDS = {
 } as const;
 type ResetKind = keyof typeof RESET_KINDS;
 
+export function resetWindowIds(option: ServerProviderResetCreditOption | undefined) {
+  switch (option?.label) {
+    case RESET_KINDS.session.label:
+      return ["five_hour"];
+    case RESET_KINDS.weekly.label:
+      return ["seven_day"];
+    case RESET_KINDS.fable.label:
+      return ["seven_day", "seven_day_fable"];
+    default:
+      return ["five_hour", "seven_day"];
+  }
+}
+
 const grantKind = (grant: typeof Grant.Type): ResetKind => {
   if (grant.gives_back_weekly) return "fable";
   if (grant.type === "session" || grant.type === "weekly" || grant.type === "full") {

@@ -724,6 +724,10 @@ function pooledLimits(limits: ServerProviderUsageLimits | undefined) {
   return { ...limits, windows: [] };
 }
 
+function prepaidTime(limits: ServerProviderUsageLimits) {
+  return Date.parse(limits.prepaidCheckedAt ?? limits.checkedAt);
+}
+
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const prepaidSources = new Map<string, ServerProviderUsageLimits>();
@@ -743,7 +747,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const prepaid = prepaidSources.get(key);
     if (
       (next.limits.prepaidCredits || next.limits.creditStatus) &&
-      (!prepaid || Date.parse(next.limits.checkedAt) > Date.parse(prepaid.checkedAt))
+      (!prepaid || prepaidTime(next.limits) > prepaidTime(prepaid))
     ) {
       prepaidSources.set(key, next.limits);
     }
@@ -805,6 +809,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         ...winner.limits,
         ...(prepaidSource
           ? {
+              prepaidCheckedAt: prepaidSource.prepaidCheckedAt ?? prepaidSource.checkedAt,
               prepaidCredits: prepaidSource.prepaidCredits,
               creditStatus: prepaidSource.creditStatus,
             }

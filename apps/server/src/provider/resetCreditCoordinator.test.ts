@@ -34,6 +34,47 @@ describe("ResetCreditCoordinator", () => {
     }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
   );
 
+  it.effect("keeps an unanswered claim separate and checks consent inside the lock", () =>
+    Effect.gen(function* () {
+      const { redeem } = yield* ResetCreditCoordinator.ResetCreditCoordinator;
+      const keys: string[] = [];
+      const gate = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
+      const allowed = yield* Ref.make(true);
+      const first = { key: "one:weekly", allowed: Effect.succeed(true) };
+      const second = { key: "two:session", allowed: Ref.get(allowed) };
+      const send = (key: string) =>
+        Effect.sync(() => {
+          keys.push(key);
+          return "reset" as const;
+        });
+      const initial = yield* redeem(
+        "org",
+        (key) =>
+          Effect.gen(function* () {
+            keys.push(key);
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(gate);
+            return yield* Effect.fail("timeout");
+          }),
+        undefined,
+        first,
+      ).pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.await(started);
+      const queued = yield* redeem("org", send, undefined, second).pipe(Effect.forkChild);
+      yield* Ref.set(allowed, false);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(initial);
+      assert.strictEqual(yield* Fiber.join(queued), "noCredit");
+      yield* Ref.set(allowed, true);
+      yield* redeem("org", send, undefined, second);
+      yield* redeem("org", send, undefined, first);
+      assert.strictEqual(keys.length, 3);
+      assert.notStrictEqual(keys[0], keys[1]);
+      assert.strictEqual(keys[0], keys[2]);
+    }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
+  );
+
   it.effect("starts a fresh attempt after a settled failure", () =>
     Effect.gen(function* () {
       const { redeem } = yield* ResetCreditCoordinator.ResetCreditCoordinator;
@@ -82,7 +123,7 @@ describe("ResetCreditCoordinator", () => {
   it.effect("re-probes after a reset until the limits are fresh, then gives up", () =>
     Effect.gen(function* () {
       const stale = { usageLimits: { checkedAt: "t0", windows: [] } };
-      const run = (freshFrom: number) =>
+      const run = (freshFrom: number, requiredWindows: readonly string[] = []) =>
         Effect.gen(function* () {
           const probes = yield* Ref.make(0);
           const refresh = Ref.updateAndGet(probes, (n) => n + 1).pipe(
@@ -92,6 +133,7 @@ describe("ResetCreditCoordinator", () => {
           );
           const fiber = yield* ResetCreditCoordinator.refreshAfterRedemption({
             outcome: "reset",
+            requiredWindows,
             getSnapshot: Effect.succeed(stale),
             refresh,
           }).pipe(Effect.forkChild);
@@ -99,6 +141,7 @@ describe("ResetCreditCoordinator", () => {
           return { confirmed: yield* Fiber.join(fiber), probes: yield* Ref.get(probes) };
         });
 
+      assert.deepStrictEqual(yield* run(1, ["seven_day_fable"]), { confirmed: false, probes: 4 });
       assert.deepStrictEqual(yield* run(3), { confirmed: true, probes: 3 });
       assert.deepStrictEqual(yield* run(Infinity), { confirmed: false, probes: 4 });
     }),

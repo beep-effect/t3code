@@ -94,6 +94,12 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   return reports;
 }
 
+function prepaidReadTime(limits: ServerProviderUsageLimits | undefined) {
+  return limits?.prepaidCredits || limits?.creditStatus
+    ? { prepaidCheckedAt: limits.prepaidCheckedAt ?? limits.checkedAt }
+    : {};
+}
+
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
@@ -134,6 +140,7 @@ export function applyUsageLimitsUpdate(input: {
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
     ...limits,
+    ...prepaidReadTime(previous),
     ...(previous?.prepaidCredits ? { prepaidCredits: previous.prepaidCredits } : {}),
     ...(previous?.creditStatus ? { creditStatus: previous.creditStatus } : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
@@ -200,9 +207,14 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return { ...probed, ...prepaidReadTime(probed), checkedAt: published.checkedAt, windows };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return {
+      ...probed,
+      ...prepaidReadTime(probed),
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+    };
   }
   return probed;
 }

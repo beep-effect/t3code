@@ -42,6 +42,8 @@ import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkClaudeProviderStatus,
+  claudeCustomEndpoint,
+  hasClaudeApiKey,
   makePendingClaudeProvider,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
@@ -267,7 +269,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           !(yield* usageAccess) ||
           (!setupToken &&
             (!capabilities.subscriptionType ||
-              capabilities.apiKeySource ||
+              hasClaudeApiKey(capabilities.apiKeySource) ||
               processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim()))
         )
           return undefined;
@@ -284,13 +286,22 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         const missing = windows.filter(
           (window) => !limits.windows.some((existing) => existing.id === window.id),
         );
-        if (!missing.length) return credits;
+        if (!missing.length)
+          return { workspaceId: organization, usageLimits: { ...limits, ...credits } };
         const scoped = missing.find((window) => window.id.startsWith("seven_day_"));
         if (scoped)
           yield* Ref.update(scopedLimitNames, (names) => ({
             overageIncluded: names.overageIncluded ?? scoped.label,
           }));
-        return { ...credits, windows: [...limits.windows, ...missing], unavailable: undefined };
+        return {
+          workspaceId: organization,
+          usageLimits: {
+            ...limits,
+            ...credits,
+            windows: [...limits.windows, ...missing],
+            unavailable: undefined,
+          },
+        };
       },
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -404,11 +415,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
       }
       const capabilities = probed.success;
-      const usesSavedOAuth =
-        Boolean(capabilities.subscriptionType) &&
-        !capabilities.apiKeySource &&
-        !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-      const workspaceId = usesSavedOAuth || setupToken ? yield* readOrganizationId : undefined;
+      const usageLimits = capabilities.usage
+        ? yield* recordClaudeUsageResponse(scopedLimitNames, {
+            response: capabilities.usage,
+            checkedAt: capabilities.usageCheckedAt ?? checkedAt,
+          })
+        : makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
+      const credits =
+        version &&
+        !(yield* claudeCustomEndpoint(capabilities, effectiveConfig, stateDir, processEnv))
+          ? yield* resolveCredits(version, capabilities, usageLimits)
+          : undefined;
+      const workspaceId = credits?.workspaceId;
       const auth =
         capabilities.email || workspaceId
           ? {
@@ -427,17 +445,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         yield* Ref.set(lastGoodCapabilities, undefined);
         yield* Cache.invalidateAll(capabilitiesProbeCache);
       }
-      const usageLimits = capabilities.usage
-        ? yield* recordClaudeUsageResponse(scopedLimitNames, {
-            response: capabilities.usage,
-            checkedAt: capabilities.usageCheckedAt ?? checkedAt,
-          })
-        : makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
-      const credits = version
-        ? yield* resolveCredits(version, capabilities, usageLimits)
-        : undefined;
       return {
-        usageLimits: { ...usageLimits, ...credits },
+        usageLimits: credits?.usageLimits ?? usageLimits,
         ...(auth ? { auth } : {}),
       };
     }).pipe(
@@ -500,9 +509,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       ),
     });
 
-    // Same rules as Codex: serialised on the config directory that holds the
-    // login, one request id kept until Claude answers (a cooldown or rate
-    // limit is an answer), then a re-probe.
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = Effect.fn(
       "ClaudeDriver.consumeResetCredit",
     )(
@@ -522,54 +528,74 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ? ((yield* readOrganizationId) ?? (yield* Cache.get(setupOrganizations, version)))
           : undefined;
         if (setupToken && !organization) return "noCredit" as const;
-        return yield* resetCreditCoordinator.redeem(
-          setupToken ? "claude:org:" + organization : configDir,
-          (requestId) =>
-            ClaudeResetCredits.consumeClaudeResetCredit({
-              configDir,
-              accountConfigPath,
-              version,
-              ...(setupToken && organization ? { setup: { token: setupToken, organization } } : {}),
-              grantId,
-              requestId,
-            }),
-          ClaudeResetCredits.isSettledClaudeResetCreditFailure,
-        );
+        return yield* resetCreditCoordinator
+          .redeem(
+            setupToken ? "claude:org:" + organization : configDir,
+            (requestId) =>
+              ClaudeResetCredits.consumeClaudeResetCredit({
+                configDir,
+                accountConfigPath,
+                version,
+                ...(setupToken && organization
+                  ? { setup: { token: setupToken, organization } }
+                  : {}),
+                grantId,
+                requestId,
+              }),
+            ClaudeResetCredits.isSettledClaudeResetCreditFailure,
+            {
+              key: instanceId + ":" + grantId,
+              allowed: Effect.gen(function* () {
+                if (!(yield* usageAccess)) return false;
+                const latest = (yield* snapshot.getSnapshot).usageLimits?.resetCredits;
+                return (
+                  latest?.nextCreditId === grantId ||
+                  latest?.options?.some((option) => option.creditId === grantId) === true
+                );
+              }),
+            },
+          )
+          .pipe(
+            Effect.tap((outcome) =>
+              ResetCreditCoordinator.refreshAfterRedemption({
+                outcome,
+                requiredWindows: ClaudeResetCredits.resetWindowIds(
+                  credits?.options?.find((option) => option.creditId === grantId),
+                ),
+                getSnapshot: snapshot.getSnapshot,
+                refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+                  Effect.andThen(snapshot.refresh),
+                ),
+              }).pipe(
+                Effect.filterOrFail(
+                  (confirmed) => confirmed,
+                  () =>
+                    new ProviderDriverError({
+                      driver: DRIVER_KIND,
+                      instanceId,
+                      detail:
+                        "The reset was applied, but Claude could not confirm the new limits. Refresh to check.",
+                    }),
+                ),
+              ),
+            ),
+          );
       },
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail:
-              cause._tag === "ClaudeResetCreditError"
-                ? cause.message
-                : "Claude could not redeem the reset.",
-            cause,
-          }),
-      ),
-      Effect.tap((outcome) =>
-        ResetCreditCoordinator.refreshAfterRedemption({
-          outcome,
-          getSnapshot: snapshot.getSnapshot,
-          refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
-            Effect.andThen(snapshot.refresh),
-          ),
-        }).pipe(
-          Effect.filterOrFail(
-            (confirmed) => confirmed,
-            () =>
-              new ProviderDriverError({
-                driver: DRIVER_KIND,
-                instanceId,
-                detail:
-                  "The reset was applied, but Claude could not confirm the new limits. Refresh to check.",
-              }),
-          ),
-        ),
+      Effect.mapError((cause) =>
+        cause._tag === "ProviderDriverError"
+          ? cause
+          : new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail:
+                cause._tag === "ClaudeResetCreditError"
+                  ? cause.message
+                  : "Claude could not redeem the reset.",
+              cause,
+            }),
       ),
     );
 

@@ -41,6 +41,9 @@ export class ProviderInstanceRegistry extends Context.Service<
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<ProviderInstance | undefined>;
     readonly listInstances: Effect.Effect<ReadonlyArray<ProviderInstance>>;
+    readonly usageSnapshots?: (
+      expected: ProviderInstanceConfigMap,
+    ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
     readonly listUnavailable: Effect.Effect<ReadonlyArray<ServerProvider>>;
     /** streamChanges subscribes on consumption; use subscribeChanges before forking to avoid missing the next publish. */
     readonly streamChanges: Stream.Stream<void>;
@@ -497,6 +500,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       setPresentation: setLiveEntry,
       drain: (onClosed) =>
         Effect.suspend(() => {
+          usageAccess = false;
           onDrained = onClosed;
           return Deferred.succeed(superseded, undefined).pipe(Effect.as(sessions !== 0));
         }),
@@ -884,6 +888,18 @@ export const makeProviderInstanceRegistry = Effect.fn(
           Array.from(map.values(), (live) => live.instance) as ReadonlyArray<ProviderInstance>,
       ),
     ),
+    // Published providers can still belong to the previous account during a rebuild.
+    usageSnapshots: Effect.fn("ProviderInstanceRegistry.usageSnapshots")(function* (expected) {
+      const snapshots: ServerProvider[] = [];
+      for (const [id, { entry, instance }] of yield* Ref.get(entries)) {
+        const config = expected[id];
+        if (config?.usageAccess !== "allowed" || !entryEqual(entry, config)) continue;
+        const snapshot = yield* instance.snapshot.getSnapshot;
+        if (snapshot.instanceId === id && snapshot.driver === entry.driver)
+          snapshots.push(snapshot);
+      }
+      return snapshots;
+    }),
     listUnavailable: Ref.get(unavailable).pipe(
       Effect.map((map) => Array.from(map.values()) as ReadonlyArray<ServerProvider>),
     ),

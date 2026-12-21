@@ -671,7 +671,16 @@ it.layer(
         yield* fs.link(file, previous);
         const next = provider(36);
         yield* write(
-          [{ ...next, usageLimits: { ...next.usageLimits, prepaidCredits: [credit] } }],
+          [
+            {
+              ...next,
+              usageLimits: {
+                ...next.usageLimits,
+                prepaidCheckedAt: base.checkedAt,
+                prepaidCredits: [credit],
+              },
+            },
+          ],
           instances,
         );
         const updated = yield* fs.readFileString(file);
