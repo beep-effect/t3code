@@ -2,8 +2,10 @@
 import * as NodeFSP from "node:fs/promises";
 
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
@@ -54,6 +56,12 @@ const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
   "thread-writer-locks",
   ".sqlite-maintenance.lock",
 ]);
+
+// Codex keeps MCP OAuth tokens here and opens it for writing with O_NOFOLLOW (a reparse-point
+// open on Windows), so a symlink makes every token save fail after the server has already
+// rotated the refresh token. Codex rewrites the file in place, so a hard link shares it.
+const HARD_LINKED_SHARED_FILES = [".credentials.json"] as const;
+const HARD_LINKED_SHARED_FILE_NAMES: ReadonlySet<string> = new Set(HARD_LINKED_SHARED_FILES);
 
 function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
   const expanded =
@@ -120,7 +128,16 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
   "CodexShadowHomeFileSystemError",
   {
     ...CodexShadowHomeContext,
-    operation: Schema.Literals(["readLink", "makeDirectory", "readDirectory", "remove", "symlink"]),
+    operation: Schema.Literals([
+      "readLink",
+      "makeDirectory",
+      "readDirectory",
+      "remove",
+      "symlink",
+      "stat",
+      "link",
+      "rename",
+    ]),
     path: Schema.String,
     targetPath: Schema.optional(Schema.String),
     entryName: Schema.optional(Schema.String),
@@ -379,6 +396,132 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   }
 });
 
+const statIfPresent = Effect.fn("CodexHomeLayout.statIfPresent")(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly entryName: string;
+  readonly path: string;
+  readonly followLinks: boolean;
+}): Effect.fn.Return<Option.Option<FileSystem.File.Info>, CodexShadowHomeError> {
+  const stat = input.followLinks ? input.fileSystem.stat : input.fileSystem.lstat;
+  return yield* stat(input.path).pipe(
+    Effect.asSome,
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        cause.reason._tag === "NotFound"
+          ? Effect.succeed(Option.none<FileSystem.File.Info>())
+          : new CodexShadowHomeFileSystemError({
+              sharedHomePath: input.sharedHomePath,
+              effectiveHomePath: input.effectiveHomePath,
+              operation: "stat",
+              path: input.path,
+              entryName: input.entryName,
+              cause,
+            }),
+    }),
+  );
+});
+
+function isSameFile(left: FileSystem.File.Info, right: FileSystem.File.Info): boolean {
+  if (left.dev !== right.dev) return false;
+  if (Option.isSome(left.ino) && Option.isSome(right.ino) && left.ino.value !== 0n) {
+    return left.ino.value === right.ino.value;
+  }
+  // Without inode numbers, a file with more than one name is taken to be the shared one.
+  return Option.getOrElse(left.nlink, () => 1n) > 1n;
+}
+
+/**
+ * Shares a file Codex rewrites in place through a hard link, so both homes see one file.
+ * A copy Codex made in the shadow home before the shared file existed becomes the shared file.
+ */
+const ensureHardLink = Effect.fn("CodexHomeLayout.ensureHardLink")(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly entryName: string;
+}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const target = path.join(input.sharedHomePath, input.entryName);
+  const link = path.join(input.effectiveHomePath, input.entryName);
+  const fail = (operation: "link" | "rename" | "remove", cause: unknown, targetPath?: string) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation,
+      path: link,
+      targetPath,
+      entryName: input.entryName,
+      cause,
+    });
+
+  const [shared, local] = yield* Effect.all([
+    statIfPresent({ ...input, path: target, followLinks: true }),
+    statIfPresent({ ...input, path: link, followLinks: false }),
+  ]);
+
+  if (Option.isSome(local) && local.value.type !== "File" && local.value.type !== "SymbolicLink") {
+    return yield* new CodexShadowHomeEntryConflictError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      entryName: input.entryName,
+      linkPath: link,
+      targetPath: target,
+    });
+  }
+
+  if (Option.isNone(shared)) {
+    if (Option.isSome(local) && local.value.type === "File") {
+      yield* input.fileSystem
+        .link(link, target)
+        .pipe(Effect.mapError((cause) => fail("link", cause, target)));
+    } else if (Option.isSome(local)) {
+      yield* input.fileSystem.remove(link).pipe(Effect.mapError((cause) => fail("remove", cause)));
+    }
+    return;
+  }
+
+  const diverged = Option.isSome(local) && local.value.type === "File";
+  if (diverged && isSameFile(local.value, shared.value)) return;
+
+  // Link beside the entry, then rename over it, so a running Codex never finds it missing.
+  const staging = `${link}.t3-link`;
+  yield* input.fileSystem
+    .remove(staging, { force: true })
+    .pipe(Effect.mapError((cause) => fail("remove", cause)));
+  const linked = yield* input.fileSystem.link(target, staging).pipe(
+    Effect.as(true),
+    // Another volume or a filesystem without hard links: Codex keeps its own copy instead.
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        Effect.logWarning("Codex shadow home cannot share MCP credentials.", {
+          path: link,
+          detail: cause.message,
+        }).pipe(Effect.as(false)),
+    }),
+  );
+  if (!linked) {
+    if (Option.isSome(local) && local.value.type === "SymbolicLink") {
+      yield* input.fileSystem.remove(link).pipe(Effect.mapError((cause) => fail("remove", cause)));
+    }
+    return;
+  }
+  if (diverged) {
+    // Both homes saved tokens separately. Keep the shadow copy beside the shared file.
+    const keptPath = `${link}.unshared-${yield* Clock.currentTimeMillis}`;
+    yield* input.fileSystem
+      .rename(link, keptPath)
+      .pipe(Effect.mapError((cause) => fail("rename", cause, keptPath)));
+    yield* Effect.logWarning("Codex shadow home kept its own MCP credentials aside.", {
+      path: keptPath,
+    });
+  }
+  yield* input.fileSystem
+    .rename(staging, link)
+    .pipe(Effect.mapError((cause) => fail("rename", cause, staging)));
+});
+
 const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsPrivate")(
   function* (input: {
     readonly fileSystem: FileSystem.FileSystem;
@@ -467,6 +610,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   for (const entryName of sharedEntryNames) {
     if (
       !isPrivateEntryName(entryName) &&
+      !HARD_LINKED_SHARED_FILE_NAMES.has(entryName) &&
       !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
       !SQLITE_ENTRY_PATTERN.test(entryName)
     ) {
@@ -486,6 +630,18 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
             entryName,
           })
         : Effect.void,
+    { discard: true },
+  );
+
+  yield* Effect.forEach(
+    HARD_LINKED_SHARED_FILES,
+    (entryName) =>
+      ensureHardLink({
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        entryName,
+      }),
     { discard: true },
   );
 
