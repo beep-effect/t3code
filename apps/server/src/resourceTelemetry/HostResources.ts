@@ -35,6 +35,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Config from "../config.ts";
+import * as HostPressureMetrics from "./HostPressureMetrics.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
@@ -1080,6 +1081,8 @@ const make = Effect.fn("makeHostResources")(function* () {
     return { hasLimit, availableShare: lowestShare };
   });
 
+  let recordLatest: Effect.Effect<void> = Effect.void;
+
   // Untraced: it runs every few seconds while a client listens.
   const samplePressure = Effect.fnUntraced(function* () {
     const linux = platform === "linux";
@@ -1303,13 +1306,28 @@ const make = Effect.fn("makeHostResources")(function* () {
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
       severeSince: since,
     };
-    return {
+    const result = {
       ...pressure,
       heaviestAgents: heaviestAgents(agentUsage, hostPressureRanking(pressure)),
     } satisfies HostPressure;
+    if (config.otlpMetricsUrl !== undefined) {
+      const swapFree = /^SwapFree:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+      recordLatest = Effect.gen(function* () {
+        const resources = yield* sampleCpuMemory();
+        yield* HostPressureMetrics.recordGauges(next, unread, {
+          ...sample,
+          ...resources,
+          cpuCount: resources.cpuCount || null,
+          load: platform === "win32" ? null : (probes.loadavg()[0] ?? null),
+          swapFreeBytes: swapFree === undefined ? null : Number(swapFree) * 1024,
+        });
+      });
+      yield* HostPressureMetrics.recordChanges(previous, result, sample);
+    }
+    return result;
   });
 
-  const sample = Effect.fn("HostResources.sample")(function* () {
+  const sampleCpuMemory = Effect.fnUntraced(function* () {
     const cgroup = yield* serverCgroup;
     const previousCpu = yield* readServerCpu(cgroup);
     yield* Effect.sleep("200 millis");
@@ -1378,13 +1396,20 @@ const make = Effect.fn("makeHostResources")(function* () {
         memoryMax - (memoryCurrent - reclaimable),
       );
     }
-    const { disk, disks } = yield* sampleDisks;
     return {
-      sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,
       availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
       totalMemoryBytes,
+    };
+  });
+
+  const sample = Effect.fn("HostResources.sample")(function* () {
+    const resources = yield* sampleCpuMemory();
+    const { disk, disks } = yield* sampleDisks;
+    return {
+      sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
+      ...resources,
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
       ...(disks.length > 0 ? { disks } : {}),
@@ -1403,6 +1428,15 @@ const make = Effect.fn("makeHostResources")(function* () {
     Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
     Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
   );
+  if (config.otlpMetricsUrl !== undefined) {
+    yield* HostPressureMetrics.registerEpisodes;
+    yield* Effect.forkScoped(Stream.runDrain(pressure));
+    yield* Effect.sleep("1 minute").pipe(
+      Effect.andThen(Effect.suspend(() => recordLatest)),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+  }
   const readPressure = Stream.runHead(pressure).pipe(
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );

@@ -9,6 +9,9 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as References from "effect/References";
+import * as Metric from "effect/Metric";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
@@ -134,6 +137,7 @@ const unlimitedCgroup = {
 const linuxHost = (
   files: Record<string, ReadonlyArray<string>>,
   probes: ReturnType<typeof makeHostProbes> = makeHostProbes(),
+  config = layerConfig,
 ) => {
   const reads = new Map<string, number>();
   return HostResources.layer.pipe(
@@ -160,7 +164,7 @@ const linuxHost = (
         Layer.succeed(HostProcess.Platform, "linux"),
         probes.layer,
         NativeTelemetryClient.layerTest(),
-        layerConfig,
+        config,
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => Effect.die("HostResources spawned on linux")),
@@ -178,6 +182,74 @@ const read = Effect.gen(function* () {
 });
 
 describe("HostResources.layer", () => {
+  it.effect("leaves idle pressure sampling off without OTLP metrics", () => {
+    const probes = makeHostProbes();
+    return Effect.gen(function* () {
+      yield* TestClock.adjust("65 seconds");
+      expect(probes.statfsCalls()).toBe(0);
+    }).pipe(Effect.provide(linuxHost({}, probes)));
+  });
+
+  it.effect("counts short pressure rises without clients and omits unread gauges", () => {
+    const meminfo = ["SwapFree: 4 kB\n"];
+    const changes: Array<Readonly<Record<string, unknown>>> = [];
+    const logger = Logger.make(({ fiber, logLevel }) => {
+      const fields = fiber.getRef(References.CurrentLogAnnotations);
+      if (logLevel === "Info" && fields["kind"] === "io") changes.push(fields);
+    });
+    const config = Layer.effect(
+      Config.ServerConfig,
+      Effect.map(Config.ServerConfig, (base) => ({
+        ...base,
+        otlpMetricsUrl: "http://localhost:4318/v1/metrics",
+      })),
+    ).pipe(Layer.provide(layerConfig));
+    return Effect.gen(function* () {
+      yield* TestClock.adjust("25 seconds");
+      expect(changes).toMatchObject([
+        { previousLevel: "none", level: "elevated", ioFull: 12 },
+        { previousLevel: "elevated", level: "severe", ioFull: 35 },
+        { previousLevel: "elevated", level: "none", ioFull: 0 },
+      ]);
+      const episodes = (yield* Metric.snapshot).filter(
+        (m) => m.id === "t3_host_pressure_episodes_total",
+      );
+      expect(episodes).toHaveLength(8);
+      expect(episodes.filter((m) => m.type === "Counter" && m.state.count > 0)).toMatchObject([
+        { attributes: { kind: "io", level: "elevated" }, state: { count: 1 } },
+        { attributes: { kind: "io", level: "severe" }, state: { count: 1 } },
+      ]);
+      expect((yield* Metric.snapshot).some((m) => m.id === "t3_host_pressure_level")).toBe(false);
+      yield* TestClock.adjust("36 seconds");
+      const metrics = yield* Metric.snapshot;
+      expect(metrics.filter((m) => m.id === "t3_host_pressure_level")).toMatchObject([
+        { attributes: { kind: "disk" }, state: { value: 0 } },
+        { attributes: { kind: "cpu" }, state: { value: 0 } },
+        { attributes: { kind: "io" }, state: { value: 0 } },
+      ]);
+      expect(metrics.find((m) => m.id === "t3_host_swap_free_bytes")?.state).toMatchObject({
+        value: 4096,
+      });
+      expect(metrics.some((m) => m.id === "t3_host_psi_memory_full_avg10_percent")).toBe(false);
+      meminfo[0] = "";
+      yield* TestClock.adjust("1 minute");
+      expect((yield* Metric.snapshot).some((m) => m.id === "t3_host_swap_free_bytes")).toBe(false);
+    }).pipe(
+      Effect.provide(
+        linuxHost(
+          {
+            "/proc/pressure/io": [12, 35, 15, 31, 8, 0].map((n) => `full avg60=${n}\n`),
+            "/proc/pressure/cpu": ["some avg60=0\n"],
+            "/proc/meminfo": meminfo,
+          },
+          makeHostProbes(),
+          config,
+        ).pipe(Layer.provide(Logger.layer([logger]))),
+      ),
+      Effect.provideService(Metric.MetricRegistry, new Map()),
+    );
+  });
+
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>
     Effect.gen(function* () {
       const snapshot = yield* read;
