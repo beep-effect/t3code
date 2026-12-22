@@ -494,20 +494,16 @@ const make = Effect.gen(function* () {
         : `${server} isn't one of this project's servers.`,
     );
 
-  /** A header whose stored secret is missing is never sent, so it signs nothing in. */
+  /** An empty header, as one whose stored secret is missing reads, signs nothing in. */
   const sendsAuthorizationHeader = ({ transport }: ResolvedMcpServer) =>
     transport.type === "http" &&
-    Object.keys(mcpServerVariableRecord(transport.headers)).some(
-      (name) => name.toLowerCase() === "authorization",
+    transport.headers.some(
+      ({ name, value }) => value.length > 0 && name.toLowerCase() === "authorization",
     );
 
   /** A session still relayed through T3 needs T3's sign-in: the relay drops the server's header. */
-  const relayed = Effect.fn("McpSignIn.relayed")(function* (name: string) {
-    if (Option.isNone(gateway)) return false;
-    for (const threadId of yield* gateway.value.threadsOffering(name))
-      if (yield* gateway.value.routes(threadId, name)) return true;
-    return false;
-  });
+  const relayed = (server: ResolvedMcpServer) =>
+    Option.isSome(gateway) ? gateway.value.relays(server) : Effect.succeed(false);
 
   const unavailableReason = (
     enabled: boolean,
@@ -597,9 +593,7 @@ const make = Effect.gen(function* () {
                   Effect.filterOrElse(
                     (status) => status !== "signedOut" || !sendsAuthorizationHeader(server),
                     (status) =>
-                      relayed(server.name).pipe(
-                        Effect.map((waits) => (waits ? status : undefined)),
-                      ),
+                      relayed(server).pipe(Effect.map((waits) => (waits ? status : undefined))),
                   ),
                 );
           const icon = yield* iconOf(server, holds);

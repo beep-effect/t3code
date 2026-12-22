@@ -322,7 +322,8 @@ const make = Effect.gen(function* () {
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
       function* (threadId, instanceId, name, status, options) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
-        const session = (yield* Ref.get(store)).sessions.get(threadId);
+        const { sessions } = yield* Ref.get(store);
+        const session = sessions.get(threadId);
         // A subagent has no session to sign in from, but its healthy server proves recovery.
         if (session?.subagent && status !== null) return;
         const supplied = session?.tools?.servers.some((server) => server.name === name);
@@ -346,11 +347,13 @@ const make = Effect.gen(function* () {
           const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
           if (index < 0) return Option.some([...current, failure]);
           const previous = current[index]!;
-          // Another thread's plain failure must not take away the sign-in one still waits on.
+          // Another thread's plain failure must not take away the sign-in a live session waits on.
+          // An ended session reports its own again if it comes back.
           if (
             failure.signIn === undefined &&
             previous.signIn !== undefined &&
-            previous.signIn.threadId !== threadId
+            previous.signIn.threadId !== threadId &&
+            sessions.has(previous.signIn.threadId)
           )
             return Option.none();
           return previous.canDisable === failure.canDisable &&

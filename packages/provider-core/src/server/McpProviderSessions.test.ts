@@ -71,11 +71,16 @@ it.effect(
       const signIn = { threadId: a, providerThreadId: ProviderThreadId.make("provider-a") };
       yield* sessions.reportStartup(a, instance, "own", { canDisable: true, signIn }, shared);
       yield* sessions.reportStartup(b, instance, "own", { canDisable: true }, shared);
-      const own = (yield* sessions.startupFailures).filter((failure) => failure.name === "own");
-      assert.deepEqual(
-        own.map((failure) => failure.signIn),
-        [signIn],
+      const ownSignIns = sessions.startupFailures.pipe(
+        Effect.map((failures) =>
+          failures.filter((failure) => failure.name === "own").map((failure) => failure.signIn),
+        ),
       );
+      assert.deepEqual(yield* ownSignIns, [signIn]);
+      // Once that session is gone, the row says what the next one ran into.
+      yield* sessions.clear(a);
+      yield* sessions.reportStartup(b, instance, "own", { canDisable: true }, shared);
+      assert.deepEqual(yield* ownSignIns, [undefined]);
     }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 
