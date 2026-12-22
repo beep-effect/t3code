@@ -6638,6 +6638,10 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
           },
         });
         yield* thread.turn("Spawn.");
+        const parentStillWorks = harness.session.hasPendingBackgroundWorkForThread!(
+          thread.currentProviderThread(),
+        );
+        assert.isTrue(yield* parentStillWorks);
         const rootTurn = makeSourceTurn({
           id: "provider-turn-root",
           ordinal: 1,
@@ -6665,6 +6669,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
             e.providerTurn.status === "interrupted",
         );
         assert.equal(interruptedChild.providerTurn.status, "interrupted");
+        assert.isFalse(yield* parentStillWorks);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
