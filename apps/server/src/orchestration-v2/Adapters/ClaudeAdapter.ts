@@ -2363,12 +2363,15 @@ export const makeClaudeQueryRunner = (
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
             const statuses = await queryRuntime.mcpServerStatus();
-            // Claude can still reach the HTTP route after the underlying command failed to start.
             if (!stdio) return statuses;
             const failed = failedStdio();
-            return statuses.map((status) =>
-              failed.includes(status.name) ? { ...status, status: "failed" as const } : status,
-            );
+            return statuses.map((status) => ({
+              ...status,
+              // Claude can still reach the HTTP route after the underlying command failed to start.
+              ...(failed.includes(status.name) && { status: "failed" as const }),
+              // It calls a server we registered "dynamic", even one from the user's own config.
+              ...(stdio.userServers.includes(status.name) && { scope: "user" }),
+            }));
           },
           catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
         }),

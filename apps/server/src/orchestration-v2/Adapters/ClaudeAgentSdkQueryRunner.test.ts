@@ -493,6 +493,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           NodeFS.rmSync(dir, { recursive: true, force: true });
         }),
       );
+      NodeFS.writeFileSync(
+        NodePath.join(dir, ".claude.json"),
+        JSON.stringify({ mcpServers: { notes: { command: "notes" } } }),
+      );
       const threadId = ThreadId.make("thread-helper");
       const config = ServerConfig.layerTest(dir, dir);
       const gateway = yield* Gateway.McpGateway.pipe(
@@ -534,6 +538,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
               return {
                 initializationResult: async () => ({}),
                 setMcpServers: async () => ({ errors: {} }),
+                mcpServerStatus: async () =>
+                  ["files", "notes"].map((name) => ({
+                    name,
+                    status: "connected",
+                    scope: "dynamic",
+                  })),
                 close: () => child.stdin.end(),
               } as unknown as ClaudeSdk.Query;
             },
@@ -594,6 +604,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           mcpServers: { files: { command, args } },
         },
       });
+      // A server from the user's Claude config stays user-level when the gateway runs it.
+      assert.deepEqual(
+        (yield* session.mcpServerStatus).map(({ name, scope }) => [name, scope]),
+        [
+          ["files", "dynamic"],
+          ["notes", "user"],
+        ],
+      );
       const [route] = routes.values();
       assert.isDefined(route);
       yield* route.handle("POST", undefined, Buffer.from('{"method":"initialize","id":1}'));
