@@ -99,6 +99,8 @@ export class McpGateway extends Context.Service<
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /** Whether the thread's current route sends this server through the gateway. */
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
+    /** Whether any thread's current route sends this server, as configured here, through T3. */
+    readonly relays: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
     /** Ends open HTTP relays and stops commands the thread can no longer use. */
@@ -308,6 +310,14 @@ const make = Effect.gen(function* () {
     }),
     routes: Effect.fn("McpGateway.routes")(function* (threadId: ThreadId, name: string) {
       return (yield* Ref.get(bindings)).get(threadId)?.routed.has(name) === true;
+    }),
+    relays: Effect.fn("McpGateway.relays")(function* (server: ResolvedMcpServer) {
+      return [...(yield* Ref.get(bindings)).values()].some(
+        ({ candidates, routed }) =>
+          routed.has(server.name) &&
+          JSON.stringify(candidates.get(server.name)?.transport) ===
+            JSON.stringify(server.transport),
+      );
     }),
     forgetThread: Effect.fn("McpGateway.forgetThread")(function* (threadId: ThreadId) {
       yield* removeWhere((candidate) => candidate === threadId);

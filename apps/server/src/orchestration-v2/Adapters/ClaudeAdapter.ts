@@ -2363,12 +2363,15 @@ export const makeClaudeQueryRunner = (
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
             const statuses = await queryRuntime.mcpServerStatus();
-            // Claude can still reach the HTTP route after the underlying command failed to start.
             if (!stdio) return statuses;
             const failed = failedStdio();
-            return statuses.map((status) =>
-              failed.includes(status.name) ? { ...status, status: "failed" as const } : status,
-            );
+            return statuses.map((status) => ({
+              ...status,
+              // Claude can still reach the HTTP route after the underlying command failed to start.
+              ...(failed.includes(status.name) && { status: "failed" as const }),
+              // It calls a server we registered "dynamic", even one from the user's own config.
+              ...(stdio.userServers.includes(status.name) && { scope: "user" }),
+            }));
           },
           catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
         }),
@@ -10563,24 +10566,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 )
                   stalledMcpServers.set(key, (yield* Clock.currentTimeMillis) + 15 * 60_000);
               }
+              const options = { userLevel: status.scope === "user" };
               if (status.status === "connected")
                 yield* mcpSessions.reportStartup(
                   context.input.threadId,
                   adapterOptions.instanceId,
                   status.name,
                   null,
+                  options,
                 );
               if (status.status !== "needs-auth" && status.status !== "failed") continue;
               const threadId = context.input.threadId;
               const signIn =
                 status.status === "needs-auth" ||
                 (yield* gatewaySignInRequired(threadId, status.name));
-              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, status.name, {
-                canDisable: true,
-                ...(signIn
-                  ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
-                  : {}),
-              });
+              yield* mcpSessions.reportStartup(
+                threadId,
+                adapterOptions.instanceId,
+                status.name,
+                {
+                  canDisable: true,
+                  ...(signIn
+                    ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
+                    : {}),
+                },
+                options,
+              );
             }
           },
         );
@@ -16318,15 +16329,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         );
                       }
                     }
+                    const failures = yield* mcpSessions.startupFailures;
                     // Recorded frames from older CLIs can omit the list.
                     context.checkMcpStartup = (message.mcp_servers ?? []).some(
                       (server) =>
-                        (server.status === "pending" ||
+                        // Only the status says a server is user-level, so clears every project's row.
+                        (server.status === "connected" &&
+                          failures.some(
+                            (failure) =>
+                              failure.instanceId === adapterOptions.instanceId &&
+                              failure.name === server.name &&
+                              failure.definedBy === "agent" &&
+                              failure.projectId === null,
+                          )) ||
+                        ((server.status === "pending" ||
                           server.status === "needs-auth" ||
                           // A server T3 relays fails when T3 must sign it in again.
                           server.status === "failed") &&
-                        // claude.ai connectors the user never connected need a sign-in too.
-                        !server.name.startsWith("claude.ai "),
+                          // claude.ai connectors the user never connected need a sign-in too.
+                          !server.name.startsWith("claude.ai ")),
                     );
                   }
                   if (

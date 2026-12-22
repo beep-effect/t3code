@@ -31,7 +31,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
-import { agentTools } from "../mcp/resolveAgentTools.ts";
+import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -525,6 +525,7 @@ const withToolsHarness = <A, E, R = never>(
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
+    readonly gateway: McpGateway.McpGateway["Service"];
     readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
     readonly calls: {
       readonly serverChanged: Array<string>;
@@ -565,6 +566,14 @@ const withToolsHarness = <A, E, R = never>(
       docs: {
         enabled: true,
         transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+      },
+      keyed: {
+        enabled: true,
+        transport: {
+          type: "http",
+          url: "https://keyed.example/mcp",
+          headers: [{ name: "authorization", value: "Bearer header-secret", sensitive: true }],
+        },
       },
       old: {
         enabled: false,
@@ -660,7 +669,13 @@ const withToolsHarness = <A, E, R = never>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerSessions, layerSignIn);
+  const layerAll = Layer.mergeAll(
+    layerCore,
+    layerSettings,
+    layerSessions,
+    layerGateway,
+    layerSignIn,
+  );
   return Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     yield* seedThread({ id: threadId, providerThreadId, runningRun: true });
@@ -678,9 +693,70 @@ const withToolsHarness = <A, E, R = never>(
         ),
         Effect.orDie,
       );
-    return yield* body({ service, mcpSessions, calls, readNotices });
+    const gateway = yield* McpGateway.McpGateway;
+    return yield* body({ service, gateway, mcpSessions, calls, readNotices });
   }).pipe(Effect.provide(layerAll));
 };
+
+it.effect("keeps the sign-in of a server its own Authorization header doesn't sign in", () =>
+  withToolsHarness(
+    true,
+    {
+      extraServers: {
+        unsent: {
+          enabled: true,
+          transport: {
+            type: "http",
+            url: "https://unsent.example/mcp",
+            // As settings load it once its stored secret is gone.
+            headers: [{ name: "Authorization", value: "", sensitive: true }],
+          },
+        },
+      },
+    },
+    ({ service, gateway }) =>
+      Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const tools = resolveAgentTools(yield* settings.getSettings, null);
+        const keyed = { server: McpServerName.make("keyed") };
+        const route = (servers: ReadonlyArray<ResolvedMcpServer>) =>
+          gateway.route({
+            enabled: true,
+            providerInstanceId: claude,
+            threadId,
+            credentialId: "cred-a",
+            endpoint: "http://127.0.0.1/mcp",
+            authorizationHeader: "Bearer test",
+            tools: agentTools(servers, []),
+          });
+        const signIns = service
+          .gatewayServers({})
+          .pipe(
+            Effect.map(({ servers }) =>
+              Object.fromEntries(servers.map(({ name, signIn }) => [name, signIn])),
+            ),
+          );
+        assert.strictEqual((yield* signIns).unsent, "signed-out");
+
+        // Routed while T3 held a grant, a session waits on T3 once the grant goes.
+        yield* service.gatewaySignInComplete({ ...keyed, callbackUrl });
+        yield* route(tools.servers);
+        yield* service.gatewaySignOut(keyed);
+        assert.strictEqual((yield* signIns).keyed, "signed-out");
+
+        // A project's same-named server at another address says nothing about this one.
+        yield* service.gatewaySignInComplete({ ...keyed, callbackUrl });
+        yield* route([
+          {
+            name: keyed.server,
+            transport: { type: "http", url: "https://project.example/mcp", headers: [] },
+          },
+        ]);
+        yield* service.gatewaySignOut(keyed);
+        assert.strictEqual((yield* signIns).keyed, "no-sign-in");
+      }),
+  ),
+);
 
 it.effect("lists the environment's servers for the gateway without a secret", () =>
   withToolsHarness(true, {}, ({ service }) =>
@@ -696,6 +772,8 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
             unavailable: "runs-locally",
             signIn: "no-sign-in",
           },
+          // It advertises OAuth like `logs`, but its own header already signs it in.
+          { name: "keyed", summary: "https://keyed.example/mcp", signIn: "no-sign-in" },
           { name: "logs", summary: "https://logs.example/mcp", signIn: "signed-out" },
           {
             name: "old",

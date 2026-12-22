@@ -1,4 +1,4 @@
-import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+import type { McpStartupFailure, ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
@@ -34,6 +34,25 @@ export function isAgentMcpServerOff(
   name: string,
 ): boolean {
   return settings.disabledAgentMcpServers.includes(name) && !isT3McpServer(settings, name);
+}
+
+/**
+ * Whether settings no longer give any session the server a failure names. One only switched off
+ * can still be on for a thread, so it is not obsolete.
+ */
+export function isMcpStartupFailureObsolete(
+  settings: Pick<
+    ServerSettings,
+    "disabledAgentMcpServers" | "mcpServers" | "projectSettingsOverrides"
+  >,
+  { name, definedBy, projectId }: Pick<McpStartupFailure, "name" | "definedBy" | "projectId">,
+): boolean {
+  if (definedBy === "agent") return isAgentMcpServerOff(settings, name);
+  if (definedBy === "settings") return settings.mcpServers[name] === undefined;
+  return (
+    projectId !== null &&
+    settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport === undefined
+  );
 }
 
 function switchesEqual(

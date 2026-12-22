@@ -89,6 +89,10 @@ export class McpProviderSessions extends Context.Service<
       instanceId: ProviderInstanceId,
       name: string,
       failure: Pick<McpStartupFailure, "canDisable" | "signIn"> | null,
+      options?: {
+        /** The agent's own server comes from its user config, so every project shares it. */
+        readonly userLevel?: boolean | undefined;
+      },
     ) => Effect.Effect<void>;
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
@@ -316,17 +320,20 @@ const make = Effect.gen(function* () {
     startupFailures: SubscriptionRef.get(failures),
     startupFailureChanges: SubscriptionRef.changes(failures),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
-      function* (threadId, instanceId, name, status) {
+      function* (threadId, instanceId, name, status, options) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
-        const session = (yield* Ref.get(store)).sessions.get(threadId);
-        if (session?.subagent) return;
+        const { sessions } = yield* Ref.get(store);
+        const session = sessions.get(threadId);
+        // A subagent has no session to sign in from, but its healthy server proves recovery.
+        if (session?.subagent && status !== null) return;
         const supplied = session?.tools?.servers.some((server) => server.name === name);
         const definedBy = !supplied
           ? "agent"
           : session?.mcpProject?.servers.has(name)
             ? "project"
             : "settings";
-        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+        const shared = definedBy === "settings" || (definedBy === "agent" && options?.userLevel);
+        const projectId = shared ? null : (session?.mcpProject?.id ?? null);
         yield* SubscriptionRef.updateSome(failures, (current) => {
           const index = current.findIndex(
             (entry) =>
@@ -340,6 +347,15 @@ const make = Effect.gen(function* () {
           const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
           if (index < 0) return Option.some([...current, failure]);
           const previous = current[index]!;
+          // Another thread's plain failure must not take away the sign-in a live session waits on.
+          // An ended session reports its own again if it comes back.
+          if (
+            failure.signIn === undefined &&
+            previous.signIn !== undefined &&
+            previous.signIn.threadId !== threadId &&
+            sessions.has(previous.signIn.threadId)
+          )
+            return Option.none();
           return previous.canDisable === failure.canDisable &&
             previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
             ? Option.none()

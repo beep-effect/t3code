@@ -306,6 +306,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     const denied: NonNullable<Settings["deniedMcpServers"]> = [];
     const late: Record<string, McpServerConfig> = {};
     const owned = new StdioRoutes();
+    const userServers: string[] = [];
     const user = source.servers.filter(
       (s) =>
         !Object.hasOwn(servers, s.name) &&
@@ -471,7 +472,10 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         !catalog || age >= catalogTtl(catalog),
       );
       owned.set(id, route);
-      if (fromClaude) denied.push({ serverCommand: [transport.command, ...transport.args] });
+      if (fromClaude) {
+        denied.push({ serverCommand: [transport.command, ...transport.args] });
+        userServers.push(name);
+      }
       const target =
         fromClaude && !catalog && !options.resume && environment.MCP_CONNECTION_NONBLOCKING !== "0"
           ? late
@@ -513,6 +517,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     return {
       servers,
       late: Object.keys(late).length ? late : undefined,
+      userServers,
       settings: settingsFile ?? options.settings,
       lostStdioRoute: () => Array.from(owned.keys()).some((id) => !routes.has(id)),
       closeRoutes,
