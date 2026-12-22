@@ -518,6 +518,8 @@ const withToolsHarness = <A, E, R = never>(
   enabled: boolean,
   options: {
     readonly signOutFails?: boolean;
+    /** A server the thread's session still reaches through T3's gateway. */
+    readonly relayed?: string;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
@@ -639,6 +641,12 @@ const withToolsHarness = <A, E, R = never>(
     Effect.map(McpGateway.McpGateway, (real) =>
       McpGateway.McpGateway.of({
         ...real,
+        ...(options.relayed === undefined
+          ? {}
+          : {
+              threadsOffering: () => Effect.succeed([threadId]),
+              routes: (_, name) => Effect.succeed(name === options.relayed),
+            }),
         serverChanged: (name) =>
           Effect.sync(() => void calls.serverChanged.push(name)).pipe(
             Effect.andThen(real.serverChanged(name)),
@@ -689,6 +697,33 @@ const withToolsHarness = <A, E, R = never>(
     return yield* body({ service, mcpSessions, calls, readNotices });
   }).pipe(Effect.provide(layerAll));
 };
+
+it.effect("keeps the sign-in of a server its own Authorization header doesn't sign in", () =>
+  withToolsHarness(
+    true,
+    {
+      relayed: "keyed",
+      extraServers: {
+        unsent: {
+          enabled: true,
+          transport: {
+            type: "http",
+            url: "https://unsent.example/mcp",
+            // Its stored secret is gone, so nothing is sent.
+            headers: [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }],
+          },
+        },
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const { servers } = yield* service.gatewayServers({});
+        const signIns = Object.fromEntries(servers.map(({ name, signIn }) => [name, signIn]));
+        assert.strictEqual(signIns.unsent, "signed-out");
+        assert.strictEqual(signIns.keyed, "signed-out");
+      }),
+  ),
+);
 
 it.effect("lists the environment's servers for the gateway without a secret", () =>
   withToolsHarness(true, {}, ({ service }) =>

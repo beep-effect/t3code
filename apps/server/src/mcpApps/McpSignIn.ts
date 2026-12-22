@@ -494,9 +494,20 @@ const make = Effect.gen(function* () {
         : `${server} isn't one of this project's servers.`,
     );
 
+  /** A header whose stored secret is missing is never sent, so it signs nothing in. */
   const sendsAuthorizationHeader = ({ transport }: ResolvedMcpServer) =>
     transport.type === "http" &&
-    transport.headers.some(({ name }) => name.toLowerCase() === "authorization");
+    Object.keys(mcpServerVariableRecord(transport.headers)).some(
+      (name) => name.toLowerCase() === "authorization",
+    );
+
+  /** A session still relayed through T3 needs T3's sign-in: the relay drops the server's header. */
+  const relayed = Effect.fn("McpSignIn.relayed")(function* (name: string) {
+    if (Option.isNone(gateway)) return false;
+    for (const threadId of yield* gateway.value.threadsOffering(name))
+      if (yield* gateway.value.routes(threadId, name)) return true;
+    return false;
+  });
 
   const unavailableReason = (
     enabled: boolean,
@@ -583,8 +594,12 @@ const make = Effect.gen(function* () {
                   // Too slow to answer reads the same as no answer.
                   Effect.map(Option.getOrElse(() => "unreachable" as const)),
                   // Its own Authorization header signs it in, whatever the server advertises.
-                  Effect.map((status) =>
-                    status === "signedOut" && sendsAuthorizationHeader(server) ? undefined : status,
+                  Effect.filterOrElse(
+                    (status) => status !== "signedOut" || !sendsAuthorizationHeader(server),
+                    (status) =>
+                      relayed(server.name).pipe(
+                        Effect.map((waits) => (waits ? status : undefined)),
+                      ),
                   ),
                 );
           const icon = yield* iconOf(server, holds);

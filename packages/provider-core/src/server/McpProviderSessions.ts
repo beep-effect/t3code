@@ -346,6 +346,13 @@ const make = Effect.gen(function* () {
           const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
           if (index < 0) return Option.some([...current, failure]);
           const previous = current[index]!;
+          // Another thread's plain failure must not take away the sign-in one still waits on.
+          if (
+            failure.signIn === undefined &&
+            previous.signIn !== undefined &&
+            previous.signIn.threadId !== threadId
+          )
+            return Option.none();
           return previous.canDisable === failure.canDisable &&
             previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
             ? Option.none()

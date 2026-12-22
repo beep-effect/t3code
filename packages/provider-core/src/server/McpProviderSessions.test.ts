@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
@@ -59,6 +65,16 @@ it.effect(
       assert.deepEqual(
         (yield* sessions.startupFailures).map((failure) => [failure.name, failure.projectId]),
         [["repo", ProjectId.make("project-a")]],
+      );
+
+      // Another project's plain failure leaves the sign-in a session still waits on.
+      const signIn = { threadId: a, providerThreadId: ProviderThreadId.make("provider-a") };
+      yield* sessions.reportStartup(a, instance, "own", { canDisable: true, signIn }, shared);
+      yield* sessions.reportStartup(b, instance, "own", { canDisable: true }, shared);
+      const own = (yield* sessions.startupFailures).filter((failure) => failure.name === "own");
+      assert.deepEqual(
+        own.map((failure) => failure.signIn),
+        [signIn],
       );
     }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
