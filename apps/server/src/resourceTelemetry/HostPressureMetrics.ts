@@ -25,6 +25,15 @@ const gauges = {
   agentsMemoryFull: percent("t3_host_psi_agents_memory_full_avg10_percent"),
 };
 
+// `increase()` misses a counter's first event unless the series already exists at zero.
+export const registerEpisodes = Effect.gen(function* () {
+  for (const kind of HOST_PRESSURE_KINDS) {
+    for (const level of ["elevated", "severe"]) {
+      yield* increment(episodes, { kind, level }, 0);
+    }
+  }
+});
+
 export const recordGauges = Effect.fnUntraced(function* (
   levels: PressureLevels,
   unread: Record<HostPressureKind, number>,

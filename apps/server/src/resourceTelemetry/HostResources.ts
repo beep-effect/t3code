@@ -1429,6 +1429,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
   );
   if (config.otlpMetricsUrl !== undefined) {
+    yield* HostPressureMetrics.registerEpisodes;
     yield* Effect.forkScoped(Stream.runDrain(pressure));
     yield* Effect.sleep("1 minute").pipe(
       Effect.andThen(Effect.suspend(() => recordLatest)),

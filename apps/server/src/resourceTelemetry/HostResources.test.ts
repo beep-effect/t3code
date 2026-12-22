@@ -214,7 +214,8 @@ describe("HostResources.layer", () => {
       const episodes = (yield* Metric.snapshot).filter(
         (m) => m.id === "t3_host_pressure_episodes_total",
       );
-      expect(episodes).toMatchObject([
+      expect(episodes).toHaveLength(8);
+      expect(episodes.filter((m) => m.type === "Counter" && m.state.count > 0)).toMatchObject([
         { attributes: { kind: "io", level: "elevated" }, state: { count: 1 } },
         { attributes: { kind: "io", level: "severe" }, state: { count: 1 } },
       ]);
