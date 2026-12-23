@@ -95,7 +95,8 @@ An OpenCode 2 server set by URL starts command servers itself, with every sessio
 them itself when an administrator manages its settings.
 
 Servers an agent loads from its own config start as that agent starts them; add one to T3 Code to
-start it on demand. Claude also handles startup for T3 Code's servers if an administrator manages MCP servers,
+start it on demand. If Codex's own config has a server of the same name that is set up differently, such as a
+command instead of a URL, T3 Code's server replaces it in the thread and Codex shows it as `T3-<name>`. Claude also handles startup for T3 Code's servers if an administrator manages MCP servers,
 your settings allow or deny specific servers, your project sets `env` in Claude settings, or launch
 flags change which servers or settings Claude loads.
 
