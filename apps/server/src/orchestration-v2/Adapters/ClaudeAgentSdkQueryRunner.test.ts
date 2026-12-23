@@ -8,7 +8,8 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -25,7 +26,7 @@ import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEven
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Gateway from "../../mcp/McpGateway.ts";
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -579,10 +580,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           NodeFS.rmSync(dir, { recursive: true, force: true });
         }),
       );
-      NodeFS.writeFileSync(
-        NodePath.join(dir, ".claude.json"),
-        JSON.stringify({ mcpServers: { notes: { command: "notes" } } }),
-      );
       const threadId = ThreadId.make("thread-helper");
       const config = ServerConfig.layerTest(dir, dir);
       const gateway = yield* Gateway.McpGateway.pipe(
@@ -624,12 +621,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
               return {
                 initializationResult: async () => ({}),
                 setMcpServers: async () => ({ errors: {} }),
-                mcpServerStatus: async () =>
-                  ["files", "notes"].map((name) => ({
-                    name,
-                    status: "connected",
-                    scope: "dynamic",
-                  })),
                 close: () => child.stdin.end(),
               } as unknown as ClaudeSdk.Query;
             },
@@ -647,7 +638,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
                       unit: missingScope ? "t3code-missing.scope" : undefined,
                     }),
                 }),
-                ServerSettingsService.layerTest({ mcpGatewayEnabled: true }),
+                ServerSettingsService.layerTest(),
                 config,
               ),
             ),
@@ -690,14 +681,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           mcpServers: { files: { command, args } },
         },
       });
-      // A server from the user's Claude config stays user-level when the gateway runs it.
-      assert.deepEqual(
-        (yield* session.mcpServerStatus).map(({ name, scope }) => [name, scope]),
-        [
-          ["files", "dynamic"],
-          ["notes", "user"],
-        ],
-      );
       const [route] = routes.values();
       assert.isDefined(route);
       yield* route.handle("POST", undefined, Buffer.from('{"method":"initialize","id":1}'));

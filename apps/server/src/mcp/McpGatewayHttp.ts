@@ -1,23 +1,19 @@
 // HTTP routes relay bytes verbatim and add the upstream token on the last hop.
 // Claude command routes use the same session check before bridging JSON-RPC to stdio.
-import {
-  mcpServerVariableRecord,
-  type ServerSettings as ServerSettingsValue,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -330,15 +326,8 @@ const makeHandler = Effect.gen(function* () {
 });
 
 /** The settings `gatewayStillAllows` reads, secrets included. */
-const gatewayPolicy = ({
-  disabledAgentMcpServers,
-  mcpGatewayEnabled,
-  mcpServers,
-  projectSettingsOverrides,
-}: ServerSettingsValue) =>
+const gatewayPolicy = ({ mcpServers, projectSettingsOverrides }: ServerSettingsValue) =>
   JSON.stringify([
-    disabledAgentMcpServers,
-    mcpGatewayEnabled,
     mcpServers,
     Object.entries(projectSettingsOverrides).flatMap(([projectId, overrides]) =>
       overrides.mcpServers === undefined ? [] : [[projectId, overrides.mcpServers]],

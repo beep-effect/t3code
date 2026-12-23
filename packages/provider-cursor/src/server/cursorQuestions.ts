@@ -1,8 +1,6 @@
-import {
-  TrimmedNonEmptyString,
-  type OrchestrationV2UserInputQuestion,
-  type ProviderUserInputAnswers,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

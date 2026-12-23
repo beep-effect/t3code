@@ -1,4 +1,8 @@
-import { HOST_PRESSURE_KINDS, type HostPressure, type HostPressureKind } from "@t3tools/contracts";
+import {
+  HOST_PRESSURE_KINDS,
+  type HostPressure,
+  type HostPressureKind,
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Effect from "effect/Effect";
 import * as Metric from "effect/Metric";
 
