@@ -35,7 +35,8 @@ const claude1 = ProviderInstanceId.make("claude_1");
 const claude2 = ProviderInstanceId.make("claude_2");
 const codex1 = ProviderInstanceId.make("codex_1");
 const threadId = ThreadId.make("thread:failover");
-const runId = RunId.make("run:limited-1");
+const limitedRunId = RunId.make("run:limited-1");
+const runId = limitedRunId;
 const rootNodeId = NodeId.make("node:root-1");
 const projectId = ProjectId.make("project:1");
 
@@ -72,8 +73,10 @@ function makeProjection(overrides?: {
   readonly subagent?: boolean;
   readonly heldQueue?: boolean;
   readonly failureMessage?: string;
+  readonly failedRunId?: RunId;
 }): OrchestrationV2ThreadProjection {
   const now = DateTime.makeUnsafe(NOW_MS);
+  const runId = overrides?.failedRunId ?? limitedRunId;
   const runs: Array<OrchestrationV2ThreadProjection["runs"][number]> = [
     {
       id: runId,
@@ -172,8 +175,8 @@ function makeProjection(overrides?: {
 
 function makeHarness(input: {
   readonly settings: ServerSettings;
-  readonly providers: readonly ServerProvider[];
-  readonly projection: OrchestrationV2ThreadProjection;
+  providers: readonly ServerProvider[];
+  projection: OrchestrationV2ThreadProjection;
 }) {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   const armed: Array<
@@ -188,10 +191,10 @@ function makeHarness(input: {
       streamChanges: Stream.never,
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed(input.providers),
+      getProviders: Effect.sync(() => input.providers),
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadProjection: () => Effect.succeed(input.projection),
+      getThreadProjection: () => Effect.sync(() => input.projection),
       autoArmLimitRecovery: (armInput) =>
         Effect.sync(() => {
           armed.push(armInput);
@@ -296,6 +299,7 @@ describe("UsageLimitFailoverWorker", () => {
         assert.deepEqual(handler.spentInstances.get(claude1), {
           until: "2026-12-09T19:00:00.000Z",
           resetAt: null,
+          failedAtMs: NOW_MS,
         });
         assert.equal(harness.writtenNotices.length, 1);
         assert.include(harness.writtenNotices[0]!.message, "Claude One");
@@ -404,6 +408,107 @@ describe("UsageLimitFailoverWorker", () => {
           assert.equal(harness.armed.length, 0);
           assert.equal(harness.writtenNotices.length, 0);
         }
+      }),
+  );
+
+  const reading = (checkedAtMs: number, ...usedPercents: ReadonlyArray<number>) => ({
+    usageLimits: {
+      checkedAt: DateTime.formatIso(DateTime.makeUnsafe(checkedAtMs)),
+      windows: usedPercents.map((usedPercent, index) => ({
+        id: ["five_hour", "seven_day"][index]!,
+        kind: (["session", "weekly"] as const)[index]!,
+        label: "Window",
+        usedPercent,
+        resetsAt: "2026-12-10T12:00:00.000Z",
+      })),
+    },
+  });
+  const FAILED_AT = NOW_MS - 60 * 60_000;
+  const LATER = "2026-12-09T23:00:00.000Z";
+
+  it.effect.each([
+    {
+      name: "returns once its reset passes",
+      mark: { until: NOW_ISO, resetAt: NOW_ISO, failedAtMs: FAILED_AT },
+      usage: {},
+      back: true,
+    },
+    {
+      name: "returns when a later reading shows headroom",
+      mark: { until: LATER, resetAt: LATER, failedAtMs: FAILED_AT },
+      usage: reading(FAILED_AT + 1, 3, 40),
+      back: true,
+    },
+    {
+      name: "stays out on a reading from before it failed",
+      mark: { until: LATER, resetAt: LATER, failedAtMs: FAILED_AT },
+      usage: reading(FAILED_AT - 1, 3, 40),
+      back: false,
+    },
+    {
+      name: "stays out while another window is spent",
+      mark: { until: LATER, resetAt: LATER, failedAtMs: FAILED_AT },
+      usage: reading(FAILED_AT + 1, 3, 100),
+      back: false,
+    },
+    {
+      name: "stays out on a spent balance, which windows don't show",
+      mark: { until: LATER, resetAt: null },
+      usage: reading(FAILED_AT + 1, 3, 40),
+      back: false,
+    },
+  ])("a spent account $name", ({ mark, usage, back }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const harness = makeHarness({
+        settings: baseSettings,
+        providers: [
+          makeProvider(claude1, "Claude One"),
+          makeProvider(claude2, "Claude Two", "claudeAgent", usage),
+          makeProvider(codex1, "Codex One", "codex"),
+        ],
+        projection: makeProjection(),
+      });
+      const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+      handler.spentInstances.set(claude2, mark);
+      yield* handler.handleFailedRun(threadId, runId);
+
+      const [command] = harness.dispatched;
+      assert.equal(
+        command?.type === "message.dispatch" ? command.modelSelection?.instanceId : undefined,
+        back ? claude2 : codex1,
+      );
+      assert.equal(handler.spentInstances.has(claude2), !back);
+    }),
+  );
+
+  it.effect(
+    "doesn't trust readings again for an account that failed right after one cleared it",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const input = {
+          settings: baseSettings,
+          providers: [makeProvider(claude1, "Claude One"), makeProvider(claude2, "Claude Two")],
+          projection: makeProjection(),
+        };
+        const harness = makeHarness(input);
+        const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+        yield* handler.handleFailedRun(threadId, runId);
+        assert.equal(handler.spentInstances.get(claude1)?.failedAtMs, NOW_MS);
+
+        yield* TestClock.setTime(NOW_MS + 10 * 60_000);
+        input.providers = [
+          makeProvider(claude1, "Claude One", "claudeAgent", reading(NOW_MS + 5 * 60_000, 97)),
+          makeProvider(claude2, "Claude Two"),
+        ];
+        const failedRunId = RunId.make("run:limited-2");
+        input.projection = makeProjection({ failedRunId });
+        yield* handler.handleFailedRun(threadId, failedRunId);
+        assert.deepEqual(handler.spentInstances.get(claude1), {
+          until: "2026-12-09T19:10:00.000Z",
+          resetAt: null,
+        });
       }),
   );
 

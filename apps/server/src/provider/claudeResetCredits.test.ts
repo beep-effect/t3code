@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -7,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
 import { describe, expect, it } from "vite-plus/test";
@@ -187,6 +190,57 @@ effectIt.layer(NodeServices.layer)("consumeClaudeResetCredit", (it) => {
             false,
           );
         }
+      }
+    }),
+  );
+});
+
+effectIt.layer(NodeServices.layer)("reset credit failures", (it) => {
+  it.effect("say what went wrong without the login or the account", () =>
+    Effect.gen(function* () {
+      const offline = HttpClient.make((request) =>
+        Effect.fail(
+          new HttpClientError.HttpClientError({
+            reason: new HttpClientError.TransportError({
+              request,
+              cause: new TypeError("fetch failed for org-1", {
+                cause: Object.assign(new Error("connect org-1"), { code: "ECONNREFUSED" }),
+              }),
+            }),
+          }),
+        ),
+      );
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const login = yield* writeLogin;
+      const badLogin = ClaudeResetCredits.consumeClaudeResetCredit({
+        ...login,
+        version: "2.1.0",
+        grantId: "grant_a",
+        requestId: "r-1",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HttpClient.HttpClient, offline),
+        Effect.result,
+      );
+      yield* fs.writeFileString(
+        path.join(login.configDir, ".credentials.json"),
+        '{"claudeAiOauth":{"accessToken":["oauth-token"]}}',
+      );
+      for (const [attempt, message] of [
+        [consume(respond(500, { org: "org-1" })), "Claude could not redeem the reset (HTTP 500)."],
+        [
+          consume(respond(200, { result: "org-1" })),
+          "Claude could not redeem the reset (SchemaError).",
+        ],
+        [consume(offline), "Claude could not redeem the reset (ECONNREFUSED)."],
+        [badLogin, "Claude could not read its login (SchemaError)."],
+      ] as const) {
+        const result = yield* attempt;
+        if (result._tag !== "Failure") return expect(result._tag).toBe("Failure");
+        expect(result.failure.message).toBe(message);
+        const everything = NodeUtil.inspect(result.failure, { depth: Infinity, showHidden: true });
+        expect(everything).not.toMatch(/oauth-token|org-1/);
       }
     }),
   );
