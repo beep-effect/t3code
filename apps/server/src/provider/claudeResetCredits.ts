@@ -11,9 +11,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
@@ -92,17 +95,63 @@ const RESET_CREDIT_FAILURES = {
   requestFailed: "Claude could not redeem the reset.",
 } as const;
 
+/** Names a failure without the original, whose request, path or value can hold the login or account. */
+function summarizeFailure(cause: unknown): string {
+  if (HttpClientError.isHttpClientError(cause)) {
+    const status = cause.response?.status;
+    if (status !== undefined) {
+      return cause.reason._tag === "StatusCodeError"
+        ? `HTTP ${status}`
+        : `HTTP ${status}, ${cause.reason._tag}`;
+    }
+    let source: unknown = cause.reason;
+    for (let depth = 0; depth < 5 && Predicate.isObject(source); depth += 1) {
+      const code = Reflect.get(source, "code");
+      if (typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/.test(code)) return code;
+      source = Reflect.get(source, "cause");
+    }
+    return cause.reason._tag;
+  }
+  if (Predicate.isTagged(cause, "PlatformError")) {
+    return (cause as PlatformError.PlatformError).reason._tag;
+  }
+  return Predicate.hasProperty(cause, "_tag") && typeof cause._tag === "string"
+    ? cause._tag
+    : "unknown error";
+}
+
+class ClaudeRequestFailure extends Schema.TaggedError<ClaudeRequestFailure>()(
+  "ClaudeRequestFailure",
+  { summary: Schema.String },
+) {
+  static from(cause: unknown) {
+    return new ClaudeRequestFailure({ summary: summarizeFailure(cause) });
+  }
+
+  override get message(): string {
+    return this.summary;
+  }
+}
+
+const logReadFailure = (read: string) =>
+  Effect.tapError((cause: unknown) =>
+    Effect.logWarning("Claude credit read failed.", { read, reason: summarizeFailure(cause) }),
+  );
+
 class ClaudeResetCreditError extends Schema.TaggedError<ClaudeResetCreditError>()(
   "ClaudeResetCreditError",
   {
     reason: Schema.Literals(
       Object.keys(RESET_CREDIT_FAILURES) as Array<keyof typeof RESET_CREDIT_FAILURES>,
     ),
-    cause: Schema.optional(Schema.Defect()),
+    cause: Schema.optional(ClaudeRequestFailure),
   },
 ) {
   override get message(): string {
-    return RESET_CREDIT_FAILURES[this.reason];
+    const message = RESET_CREDIT_FAILURES[this.reason];
+    return this.cause === undefined
+      ? message
+      : `${message.replace(/\.$/, "")} (${this.cause.summary}).`;
   }
 }
 
@@ -275,6 +324,7 @@ export const readSetupOrganization = Effect.fn("Claude.readSetupOrganization")(
     return profile.organization.uuid;
   },
   Effect.timeout("5 seconds"),
+  logReadFailure("organization"),
   Effect.orElseSucceed(() => undefined),
 );
 
@@ -302,6 +352,7 @@ const readPrepaid = Effect.fn("Claude.readPrepaid")(
     };
   },
   Effect.timeout("5 seconds"),
+  logReadFailure("prepaid"),
   Effect.orElseSucceed((): Credits => ({})),
 );
 
@@ -358,6 +409,7 @@ const readResets = Effect.fn("Claude.readResets")(
     return { resetCredits, windows: limits.windows };
   },
   Effect.timeout("10 seconds"),
+  logReadFailure("resets"),
   Effect.orElseSucceed((): Credits => ({})),
 );
 
@@ -388,6 +440,7 @@ export const readClaudeCredits = Effect.fn("Claude.readCredits")(
     if (!organization) return { ...prepaid, windows };
     return { ...prepaid, ...resets, windows };
   },
+  logReadFailure("login"),
   Effect.orElseSucceed(() => ({ windows: [] })),
 );
 
@@ -433,14 +486,24 @@ export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(fu
   const token =
     input.setup?.token ??
     (yield* readAccessToken(input.configDir).pipe(
-      Effect.mapError((cause) => new ClaudeResetCreditError({ reason: "loginUnreadable", cause })),
+      Effect.mapError(
+        (cause) =>
+          new ClaudeResetCreditError({
+            reason: "loginUnreadable",
+            cause: ClaudeRequestFailure.from(cause),
+          }),
+      ),
     ));
   const organization =
     input.setup?.organization ??
     (yield* readJson(Config, input.accountConfigPath).pipe(
       Effect.map((config) => config.oauthAccount?.organizationUuid?.trim()),
       Effect.mapError(
-        (cause) => new ClaudeResetCreditError({ reason: "accountUnreadable", cause }),
+        (cause) =>
+          new ClaudeResetCreditError({
+            reason: "accountUnreadable",
+            cause: ClaudeRequestFailure.from(cause),
+          }),
       ),
     ));
   if (!token || !organization) {
@@ -465,7 +528,13 @@ export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(fu
     )
     .pipe(
       Effect.timeout("25 seconds"),
-      Effect.mapError((cause) => new ClaudeResetCreditError({ reason: "requestFailed", cause })),
+      Effect.mapError(
+        (cause) =>
+          new ClaudeResetCreditError({
+            reason: "requestFailed",
+            cause: ClaudeRequestFailure.from(cause),
+          }),
+      ),
     );
   if (response.status === 429) {
     return yield* new ClaudeResetCreditError({ reason: "rateLimited" });
@@ -476,7 +545,13 @@ export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(fu
   const body = yield* HttpClientResponse.filterStatusOk(response).pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(ClaimResponse)),
     Effect.timeout("25 seconds"),
-    Effect.mapError((cause) => new ClaudeResetCreditError({ reason: "requestFailed", cause })),
+    Effect.mapError(
+      (cause) =>
+        new ClaudeResetCreditError({
+          reason: "requestFailed",
+          cause: ClaudeRequestFailure.from(cause),
+        }),
+    ),
   );
   if (body.result === "cooldown") {
     return yield* new ClaudeResetCreditError({ reason: "coolingDown" });
