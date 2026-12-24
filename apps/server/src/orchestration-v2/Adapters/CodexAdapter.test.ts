@@ -2420,13 +2420,17 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               if (method === "mcpServer/oauth/login") {
                 assert.propertyVal(params, "name", codexName);
                 const threadId = (params as { readonly threadId: string }).threadId;
+                const completed = (name: string, success: boolean) =>
+                  ctrl.emitNotification("mcpServer/oauthLogin/completed", {
+                    name,
+                    threadId,
+                    success,
+                  });
+                // The other name is another server, whose result must not settle this sign-in.
+                const other = codexName === "linear" ? "T3-linear" : "linear";
                 return ctrl
                   .schedule(
-                    ctrl.emitNotification("mcpServer/oauthLogin/completed", {
-                      name: codexName,
-                      threadId,
-                      success: true,
-                    }),
+                    completed(other, false).pipe(Effect.andThen(completed(codexName, true))),
                   )
                   .pipe(Effect.as({ authorizationUrl }));
               }
@@ -2499,6 +2503,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           plain: { url: "https://plain.example/mcp" },
           hosted: { url: "https://hosted.example/mcp", http_headers: { "X-Key": "own" } },
           other: { command: "node" },
+          "T3-grafana": { command: "node" },
         };
         const { controller, nativeThreadId } = yield* openCodexHarness({
           scenario,
@@ -2529,7 +2534,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             Object.entries(config).filter(([key]) => /^mcp_servers\.(?!t3-code)/.test(key)),
           ),
           {
-            "mcp_servers.T3-grafana": { ...policy, url: `${endpoint}/up/~grafana`, http_headers },
+            "mcp_servers.T3-grafana-2": { ...policy, url: `${endpoint}/up/~grafana`, http_headers },
             "mcp_servers.grafana.enabled": false,
             "mcp_servers.T3-runpod": {
               tool_timeout_sec: 90,
@@ -2544,23 +2549,30 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             "mcp_servers.hosted.enabled": false,
             "mcp_servers.other.env.T3CODE_THREAD_ID": threadId,
             "mcp_servers.other.env.T3CODE_MCP_SERVER": "1",
+            "mcp_servers.T3-grafana.env.T3CODE_THREAD_ID": threadId,
+            "mcp_servers.T3-grafana.env.T3CODE_MCP_SERVER": "1",
           },
         );
 
-        yield* controller.emitNotification("mcpServer/startupStatus/updated", {
-          threadId: nativeThreadId(),
-          name: "T3-grafana",
-          status: "failed",
-          error: "MCP client for `T3-grafana` failed to start",
-          failureReason: null,
-        });
+        for (const name of ["T3-grafana-2", "T3-grafana"]) {
+          yield* controller.emitNotification("mcpServer/startupStatus/updated", {
+            threadId: nativeThreadId(),
+            name,
+            status: "failed",
+            error: `MCP client for \`${name}\` failed to start`,
+            failureReason: null,
+          });
+        }
         const failures = yield* sessions.startupFailureChanges.pipe(
-          Stream.filter((current) => current.length > 0),
+          Stream.filter((current) => current.length === 2),
           Stream.runHead,
         );
         assert.deepEqual(
           Option.getOrThrow(failures).map(({ name, definedBy }) => [name, definedBy]),
-          [["grafana", "project"]],
+          [
+            ["grafana", "project"],
+            ["T3-grafana", "agent"],
+          ],
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
