@@ -2420,17 +2420,21 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               if (method === "mcpServer/oauth/login") {
                 assert.propertyVal(params, "name", codexName);
                 const threadId = (params as { readonly threadId: string }).threadId;
-                const completed = (name: string, success: boolean) =>
+                const completed = (name: string, success: boolean, inThread = threadId) =>
                   ctrl.emitNotification("mcpServer/oauthLogin/completed", {
                     name,
-                    threadId,
+                    threadId: inThread,
                     success,
                   });
-                // The other name is another server, whose result must not settle this sign-in.
+                // The other name is another server, and the same name can be one in another thread.
+                // Neither's result may settle this sign-in.
                 const other = codexName === "linear" ? "T3-linear" : "linear";
                 return ctrl
                   .schedule(
-                    completed(other, false).pipe(Effect.andThen(completed(codexName, true))),
+                    completed(other, false).pipe(
+                      Effect.andThen(completed(codexName, false, "other-thread")),
+                      Effect.andThen(completed(codexName, true)),
+                    ),
                   )
                   .pipe(Effect.as({ authorizationUrl }));
               }
