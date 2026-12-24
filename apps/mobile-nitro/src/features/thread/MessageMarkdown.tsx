@@ -430,6 +430,8 @@ function openMessageLink(
       navigation.push("WorkflowRun", { ...target.run, title: m(msg("Workflow")) });
       return;
     case "loopback":
+      // A cloud agent's localhost is its own machine's, which nothing here can reach.
+      if (appAtomRegistry.get(threadWorksRemotelyAtom(threadRef))) return;
       // Safari would open the phone's own localhost, so these open through the environment's tunnel.
       if (openInspectorPreview !== null) {
         openInspectorPreview({
@@ -574,8 +576,9 @@ function latestTurnChangingLinkedFile(
     : findLatestTurnChangingFile(checkpoints, paths.relativePath);
 }
 
-/** What a cloud agent's thread cannot do: the files it names are not on this machine. */
-const LOCAL_FILE_ACTIONS: ReadonlyArray<MessageLinkMenuItemId> = [
+/** What a cloud agent's thread cannot do: its files and localhost are not this environment's. */
+const HOST_ACTIONS: ReadonlyArray<MessageLinkMenuItemId> = [
+  "open-on-device",
   "open-in-diff",
   "open-file",
   "save",
@@ -622,7 +625,7 @@ function threadLinkMenusJson(
         ...paths,
         changed: latestTurnChangingLinkedFile(paths, checkpoints) !== null,
       },
-    ).filter((id) => !worksRemotely || !LOCAL_FILE_ACTIONS.includes(id));
+    ).filter((id) => !worksRemotely || !HOST_ACTIONS.includes(id));
     if (ids.length === 0) continue;
     menus.push({
       url,

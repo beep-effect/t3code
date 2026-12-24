@@ -92,7 +92,7 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
         (agent) => ProviderAdapterRegistry.worksOutsideCheckout(adapters, agent),
       ).pipe(Effect.map((outside) => !outside.includes(false)));
     },
-    Effect.orElseSucceed(() => true),
+    Effect.orElseSucceed(() => false),
   );
   const activeThreads = yield* Effect.filter(
     [...activeSnapshot.threads, ...activeSnapshot.archivedThreads].filter(

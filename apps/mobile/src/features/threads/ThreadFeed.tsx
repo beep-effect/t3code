@@ -4122,6 +4122,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Safari would open the phone's own localhost, so these open on the device by default.
     const deviceUrl = deviceLoopbackUrl(href);
     if (deviceUrl) {
+      // A cloud agent's localhost is its own machine's, which nothing here can reach.
+      if (props.worksRemotely) return;
       openLocalPreview(
         { environmentId: String(props.environmentId), threadId: String(props.threadId) },
         deviceUrl,
@@ -4305,7 +4307,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         return {
           title: href,
           actions: [
-            { id: "open-on-device", title: gt`Open on this device` },
+            ...(props.worksRemotely
+              ? []
+              : [{ id: "open-on-device", title: gt`Open on this device` }]),
             { id: "copy-link", title: gt`Copy link` },
           ],
         };

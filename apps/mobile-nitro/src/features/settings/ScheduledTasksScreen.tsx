@@ -572,11 +572,13 @@ function ScheduledTaskEditor(props: {
     shownSelection?.model ??
     (modelOptions.length > 0 ? m(msg("Choose model")) : m(msg("No models available")));
 
-  const modeForModel = ({ modelSelection }: ScheduledTaskDraft, mode: RuntimeMode) =>
-    savedRuntimeMode(
+  const modeForModel = ({ threadId, modelSelection }: ScheduledTaskDraft, mode: RuntimeMode) => {
+    const selection = threadId === null ? modelSelection : boundThread?.modelSelection;
+    return savedRuntimeMode(
       mode,
-      config?.providers.find((provider) => provider.instanceId === modelSelection?.instanceId),
+      config?.providers.find((provider) => provider.instanceId === selection?.instanceId),
     );
+  };
   const taskRuntimeMode = (current: ScheduledTaskDraft) => {
     const mode = modeForModel(current, current.runtimeMode);
     return clampManagedRuntimeMode(config?.managedPolicy, mode) ?? mode;

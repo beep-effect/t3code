@@ -227,7 +227,7 @@ export class GuestShareService extends Context.Service<
 >()("t3/guest/GuestShareService") {}
 
 /** A reply a guest's stream sent, with its image sources once a media request parsed them. */
-interface SentReply {
+interface SentReply extends Pick<OrchestrationV2TurnItem, "threadId" | "runId"> {
   readonly text: string;
   sources?: ReadonlyArray<string>;
 }
@@ -581,7 +581,11 @@ const make = Effect.gen(function* () {
       // Only replies with image syntax can show an image. One edited to drop its images stops
       // allowing them.
       if (item.text.includes("![") || /<img/i.test(item.text)) {
-        sentRecord(shareId).replies.set(key, { text: item.text });
+        sentRecord(shareId).replies.set(key, {
+          threadId: item.threadId,
+          runId: item.runId,
+          text: item.text,
+        });
       } else {
         sentImageReplies.get(shareId)?.replies.delete(key);
       }
@@ -889,27 +893,35 @@ const make = Effect.gen(function* () {
     const { share, thread } = yield* authorize(session, "session");
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
-    // A cloud agent's path names a file on its own machine, not on this host. A provider that was
-    // removed may have been one.
-    const provider = (yield* providerRegistry.getProviders).find(
-      ({ instanceId }) => instanceId === thread.providerInstanceId,
-    );
-    if (provider === undefined || provider.remoteWorkspace === true) return yield* unavailable;
     const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
     if (sent.length === 0) return yield* unavailable;
     const { chatMarkdownImageSources } = yield* Effect.promise(
       () => import("@t3tools/shared/markdownPipeline"),
     );
     // Each sent reply is parsed once, on the first request that needs it.
-    if (
-      !repliesShowImage(
+    const showing = sent.filter((candidate) =>
+      repliesShowImage(
         path,
-        sent,
+        [candidate],
         (reply) => (reply.sources ??= chatMarkdownImageSources(reply.text)),
-      )
-    ) {
-      return yield* unavailable;
-    }
+      ),
+    );
+    // A cloud agent's path names a file on its own machine, not on this host. The thread may have
+    // changed provider since the reply, and a provider that was removed may have been a cloud one.
+    const providers = yield* providerRegistry.getProviders;
+    const wroteHere = Effect.fnUntraced(function* ({ threadId, runId }: SentReply) {
+      const writer =
+        runId === null
+          ? thread
+          : (yield* orchestrator
+              .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+              .pipe(Effect.mapError(() => unavailable))).runs[0];
+      const provider = providers.find(
+        ({ instanceId }) => instanceId === writer?.providerInstanceId,
+      );
+      return provider !== undefined && provider.remoteWorkspace !== true;
+    });
+    if (Option.isNone(yield* Effect.findFirst(showing, wroteHere))) return yield* unavailable;
     // The bytes must be the image the name says, as for a guest's own upload.
     const header = yield* fileSystem.open(path, { flag: "r" }).pipe(
       Effect.flatMap((file) => file.readAlloc(GUEST_UPLOAD_HEADER_BYTES)),

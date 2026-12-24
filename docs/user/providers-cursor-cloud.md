@@ -39,7 +39,8 @@ A scheduled task that runs in a **New worktree** starts the cloud agent from its
 - You can attach images, and files with text in them up to 256 KB of text per message. Push anything else to the repository.
 - Your local MCP servers, skills and environment variables are not sent to Cursor. Set those up in Cursor.
 - Deleting or archiving a thread does not stop its cloud run. Press **Stop** first.
-- **Stop** does not end a run that someone started on cursor.com.
+- **Stop** ends the run T3 Code started. Cursor does not always say which run that was, so avoid messaging the same agent on cursor.com while a thread is working: **Stop** may end that run instead.
+- If T3 Code cannot reach Cursor while it sends or stops, the agent may keep working. Check it on cursor.com.
 - A thread that has a cloud agent cannot move to another project. Start a new thread there instead.
 - If you switch a thread from Cursor Cloud to a local provider, it continues in your project folder. Check out the agent's branch there first if you need its changes. The first local run shows no diff.
 - If you switch a thread that has a worktree to Cursor Cloud, the agent starts from the worktree's branch. The thread names the branches it pushes but does not link them.
