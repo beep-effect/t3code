@@ -152,6 +152,7 @@ const runUsage = Effect.fn("cli.usage")(
   function* (
     name: "limits" | "tokens" | "cost",
     flags: CliAuthLocationFlags & {
+      readonly refresh?: boolean;
       readonly since?: Option.Option<UsageDay>;
       readonly until?: Option.Option<UsageDay>;
     },
@@ -202,6 +203,9 @@ const runUsage = Effect.fn("cli.usage")(
             return yield* Effect.gen(function* () {
               const client = yield* RpcClient.make(WsRpcGroup);
               if (name === "limits") {
+                // Not `fresh`: providers keep their own floor between reads.
+                if (flags.refresh)
+                  yield* client[WS_METHODS.serverRefreshProviders]({ limitsOnly: true });
                 // Hub limits are only on the opted-in config stream, not getConfig.
                 const result = yield* client[WS_METHODS.subscribeServerConfig]({
                   usageLimitSources: true,
@@ -284,9 +288,17 @@ export const usageCommand = Command.make("usage").pipe(
     "Read usage and subscription limits as JSON from the running local server.",
   ),
   Command.withSubcommands([
-    Command.make("limits", { baseDir: baseDirFlag }).pipe(
+    Command.make("limits", {
+      baseDir: baseDirFlag,
+      refresh: Flag.Boolean("refresh").pipe(
+        Flag.withDefault(false),
+        Flag.withDescription(
+          "Ask every provider for its limits first. A reading a few minutes old may be reused.",
+        ),
+      ),
+    }).pipe(
       Command.withDescription(
-        "Read cached subscription limits, including their checked/reset times. Never consumes resets.",
+        "Read subscription limits, including their checked/reset times. Cached unless --refresh. Never consumes resets.",
       ),
       Command.withHandler((flags) => runUsage("limits", flags)),
     ),
