@@ -26,7 +26,7 @@ t3 usage tokens
 t3 usage cost --since 2026-09-01 --until 2026-09-26
 ```
 
-`limits` reads cached quotas, or asks every provider first with `--refresh`, even when no T3 Code window is open. A Claude reading from the last few minutes is reused. The report counts duplicate accounts once, and reports remaining percentages, reset times, and when each account was checked. HTTP quotas appear under `quotaSources`. Check `notices` for failed readings. The command never spends reset credits.
+`limits` reads cached quotas, or asks every provider first with `--refresh`, even when no T3 Code window is open. A Claude reading from the last few minutes is reused. The report counts duplicate accounts once, and reports remaining percentages, reset times, and when each account was checked. HTTP quotas appear under `quotaSources`. Check `notices` for failed readings. A failed refresh can also leave the last reading in place without a notice, so compare the checked times. The command never spends reset credits.
 
 `tokens` and `cost` report daily totals by model. Each date defaults to today in UTC. Both dates are inclusive. Token totals count reasoning tokens once. Costs estimate what the same usage would cost at API rates. In `cost`, check `cacheSavingsStatus` before using `cacheSavingsUsd`. Check `unpricedRecords` for records with no known price and `accessRequests` for providers awaiting usage access in the app.
 
