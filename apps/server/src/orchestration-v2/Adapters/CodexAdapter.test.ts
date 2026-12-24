@@ -19,6 +19,7 @@ import {
   RunAttemptId,
   RunId,
   ScheduledTaskId,
+  ProjectId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -2003,7 +2004,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         args: [],
         env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
-      assert.deepEqual(config["mcp_servers.switched"], {
+      // Codex would refuse to merge a URL into its own command entry.
+      assert.notProperty(config, "mcp_servers.switched");
+      assert.equal(config["mcp_servers.switched.enabled"], false);
+      assert.deepEqual(config["mcp_servers.T3-switched"], {
         url: "https://example.com/mcp",
         http_headers: {},
       });
@@ -2410,55 +2414,225 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("signs a Codex MCP server in only while it isn't connected in the thread", () =>
-    Effect.gen(function* () {
-      let statusCalls = 0;
-      const authorizationUrl =
-        "https://linear.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A50123%2Fcallback%2Fabc&state=s1";
-      const { harness, thread } = yield* openCodexHarness({
-        scenario: "codex-mcp-sign-in",
-        client: {
-          onRequest: (method, params, ctrl, fallback) => {
-            if (method === "mcpServerStatus/list") {
-              statusCalls += 1;
-              return Effect.succeed({
-                data: [
-                  {
-                    name: "linear",
-                    runtimeStatus: statusCalls === 1 ? "connected" : "authenticationRequired",
-                    authStatus: "oAuth",
-                    tools: {},
-                    resources: [],
-                    resourceTemplates: [],
-                  },
-                ],
-              });
-            }
-            if (method === "mcpServer/oauth/login") {
-              const threadId = (params as { readonly threadId: string }).threadId;
-              return ctrl
-                .schedule(
-                  ctrl.emitNotification("mcpServer/oauthLogin/completed", {
-                    name: "linear",
-                    threadId,
-                    success: true,
-                  }),
-                )
-                .pipe(Effect.as({ authorizationUrl }));
-            }
-            return fallback();
+  it.effect.each(["linear", "T3-linear"])(
+    "signs a Codex MCP server in as %s only while it isn't connected in the thread",
+    (codexName) =>
+      Effect.gen(function* () {
+        const scenario = `codex-mcp-sign-in-${codexName}`;
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [
+              {
+                name: "linear",
+                transport: { type: "http", url: "https://linear.example/mcp", headers: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "a",
           },
-        },
-      });
-      const mcpSignIn = harness.session.mcpSignIn!;
-      const input = { providerThread: thread.currentProviderThread(), server: "linear" };
-      assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl: null });
-      assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl });
-      yield* mcpSignIn.complete({
-        ...input,
-        callbackUrl: "127.0.0.1:50123/callback/abc?code=c1&state=s1",
-      });
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+        });
+        let statusCalls = 0;
+        const authorizationUrl =
+          "https://linear.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A50123%2Fcallback%2Fabc&state=s1";
+        const { controller, harness, nativeThreadId, thread } = yield* openCodexHarness({
+          scenario,
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method === "config/read") {
+                const own = codexName === "linear" ? {} : { linear: { command: "linear-mcp" } };
+                return Effect.succeed({ config: { mcp_servers: own }, origins: {} });
+              }
+              if (method === "mcpServerStatus/list") {
+                assert.propertyVal(params, "serverName", codexName);
+                statusCalls += 1;
+                return Effect.succeed({
+                  data: [
+                    {
+                      name: codexName,
+                      runtimeStatus: statusCalls === 1 ? "connected" : "authenticationRequired",
+                      authStatus: "oAuth",
+                      tools: {},
+                      resources: [],
+                      resourceTemplates: [],
+                    },
+                  ],
+                });
+              }
+              if (method === "mcpServer/oauth/login") {
+                assert.propertyVal(params, "name", codexName);
+                const threadId = (params as { readonly threadId: string }).threadId;
+                const completed = (name: string, success: boolean, inThread = threadId) =>
+                  ctrl.emitNotification("mcpServer/oauthLogin/completed", {
+                    name,
+                    threadId: inThread,
+                    success,
+                  });
+                // The other name is another server, and the same name can be one in another thread.
+                // Neither's result may settle this sign-in.
+                const other = codexName === "linear" ? "T3-linear" : "linear";
+                return ctrl
+                  .schedule(
+                    completed(other, false).pipe(
+                      Effect.andThen(completed(codexName, false, "other-thread")),
+                      Effect.andThen(completed(codexName, true)),
+                    ),
+                  )
+                  .pipe(Effect.as({ authorizationUrl }));
+              }
+              return fallback();
+            },
+          },
+        });
+        const mcpSignIn = harness.session.mcpSignIn!;
+        const input = { providerThread: thread.currentProviderThread(), server: "linear" };
+        assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl: null });
+        assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl });
+        // The thread can unload while the person signs in.
+        yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+        yield* mcpSignIn.complete({
+          ...input,
+          callbackUrl: "127.0.0.1:50123/callback/abc?code=c1&state=s1",
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["user", "project"] as const)(
+    "gives T3's servers their own key when they clash with a Codex %s config entry",
+    (layer) =>
+      Effect.gen(function* () {
+        const scenario = `clashing-mcp-servers-${layer}`;
+        const threadId = ThreadId.make(`thread-${scenario}`);
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const endpoint = "http://127.0.0.1:43123/mcp";
+        const relayed = (name: string) => ({
+          name,
+          transport: {
+            type: "http" as const,
+            url: `${endpoint}/up/~${name}`,
+            headers: [{ name: "Authorization", value: "Bearer t3", sensitive: true }],
+          },
+        });
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId,
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint,
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          // Grafana is defined for the project only, the others for the environment.
+          mcpProject: { id: ProjectId.make("project-codex-mcp"), servers: new Set(["grafana"]) },
+          tools: {
+            servers: [
+              relayed("grafana"),
+              relayed("grafana-2"),
+              relayed("runpod"),
+              relayed("tracker"),
+              relayed("plain"),
+              {
+                name: "hosted",
+                transport: { type: "stdio", command: "node", args: ["hosted.js"], env: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "a",
+          },
+        });
+        const command = { command: "npx", args: ["server"], env: { TOKEN: "own" }, cwd: "/repo" };
+        const policy = {
+          disabled_tools: ["delete"],
+          default_tools_approval_mode: "prompt",
+          tools: { read: { approval_mode: "approve" } },
+        };
+        const definitions = {
+          grafana: { ...command, ...policy },
+          runpod: { ...command, enabled_tools: null, tool_timeout_sec: 90 },
+          tracker: { url: "https://tracker.example/mcp", bearer_token_env_var: "TRACKER_TOKEN" },
+          plain: { url: "https://plain.example/mcp" },
+          hosted: { url: "https://hosted.example/mcp", http_headers: { "X-Key": "own" } },
+          other: { command: "node" },
+          "T3-grafana": { command: "node" },
+          "grafana-2": command,
+        };
+        const { controller, nativeThreadId } = yield* openCodexHarness({
+          scenario,
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method !== "config/read") return fallback();
+              // Codex reads a repository's `.codex/config.toml` only for a working directory in it.
+              const { cwd } = params as { readonly cwd?: string };
+              return Effect.succeed({
+                config: { mcp_servers: layer === "user" || cwd ? definitions : {} },
+                origins: Object.fromEntries(
+                  Object.keys(definitions).map((name) => [
+                    `mcp_servers.${name}.command`,
+                    { name: { type: layer }, version: "1" },
+                  ]),
+                ),
+              });
+            },
+          },
+        });
+        const start = controller.requests().find(({ method }) => method === "thread/start");
+        const config =
+          (start?.params as { readonly config?: Record<string, unknown> })?.config ?? {};
+        const http_headers = { Authorization: "Bearer t3" };
+        const env = { T3CODE_THREAD_ID: threadId, T3CODE_MCP_SERVER: "1" };
+        assert.deepEqual(
+          Object.fromEntries(
+            Object.entries(config).filter(([key]) => /^mcp_servers\.(?!t3-code)/.test(key)),
+          ),
+          {
+            "mcp_servers.T3_2-grafana": { ...policy, url: `${endpoint}/up/~grafana`, http_headers },
+            "mcp_servers.grafana.enabled": false,
+            "mcp_servers.T3-grafana-2": { url: `${endpoint}/up/~grafana-2`, http_headers },
+            "mcp_servers.grafana-2.enabled": false,
+            "mcp_servers.T3-runpod": {
+              tool_timeout_sec: 90,
+              url: `${endpoint}/up/~runpod`,
+              http_headers,
+            },
+            "mcp_servers.runpod.enabled": false,
+            "mcp_servers.T3-tracker": { url: `${endpoint}/up/~tracker`, http_headers },
+            "mcp_servers.tracker.enabled": false,
+            "mcp_servers.plain": { url: `${endpoint}/up/~plain`, http_headers },
+            "mcp_servers.T3-hosted": { command: "node", args: ["hosted.js"], env },
+            "mcp_servers.hosted.enabled": false,
+            "mcp_servers.other.env.T3CODE_THREAD_ID": threadId,
+            "mcp_servers.other.env.T3CODE_MCP_SERVER": "1",
+            "mcp_servers.T3-grafana.env.T3CODE_THREAD_ID": threadId,
+            "mcp_servers.T3-grafana.env.T3CODE_MCP_SERVER": "1",
+          },
+        );
+
+        for (const name of ["T3_2-grafana", "T3-grafana"]) {
+          yield* controller.emitNotification("mcpServer/startupStatus/updated", {
+            threadId: nativeThreadId(),
+            name,
+            status: "failed",
+            error: `MCP client for \`${name}\` failed to start`,
+            failureReason: null,
+          });
+        }
+        const failures = yield* sessions.startupFailureChanges.pipe(
+          Stream.filter((current) => current.length === 2),
+          Stream.runHead,
+        );
+        assert.deepEqual(
+          Option.getOrThrow(failures).map(({ name, definedBy }) => [name, definedBy]),
+          [
+            ["grafana", "project"],
+            ["T3-grafana", "agent"],
+          ],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["before", "during"] as const)(

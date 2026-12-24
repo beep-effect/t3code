@@ -1134,6 +1134,9 @@ const codexMcpStartupNeedsSignIn = (payload: {
 
 /** A sign-in Codex started, waiting for its callback page on this machine to be opened. */
 interface CodexMcpSignIn {
+  readonly nativeThreadId: string;
+  /** The server's name in Codex when the sign-in started; a reload can change it. */
+  readonly codexName: string;
   readonly redirectUri: string;
   readonly state: string;
   readonly succeeded: Deferred.Deferred<boolean>;
@@ -1885,6 +1888,8 @@ interface CodexMcpServerNames {
   readonly browsers?: ReadonlyMap<string, number | undefined>;
   /** Every server, the ones a per-name override can reach. */
   readonly all: ReadonlyArray<string>;
+  /** Each server's merged entry, from the user's config and the project's. */
+  readonly definitions: ReadonlyMap<string, object>;
   /** Servers only the user's own config defines, so every project gets the same one. */
   readonly userLevel: ReadonlySet<string>;
   /**
@@ -1897,6 +1902,7 @@ interface CodexMcpServerNames {
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
   all: [],
+  definitions: new Map(),
   userLevel: new Set(),
   defaultCompactLimit: false,
 };
@@ -1941,6 +1947,7 @@ function codexMcpServerNames({
         ]),
     ),
     all: entries.map(([name]) => name),
+    definitions: new Map(entries),
     defaultCompactLimit,
   };
 }
@@ -1975,7 +1982,12 @@ function codexThreadRuntimeParams(input: {
       : {
           // Override only T3's servers so launch-argument MCP servers survive;
           // the user's servers go in the same way, one key each.
-          ...codexUserMcpServers(tools.servers, threadId),
+          ...codexUserMcpServers(
+            tools.servers,
+            threadId,
+            input.mcpServerNames?.definitions,
+            mcpSession?.endpoint,
+          ),
           [`mcp_servers.${CODEX_T3_MCP_SERVER}`]: {
             ...t3Server,
             disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
@@ -2021,7 +2033,11 @@ function codexThreadRuntimeParams(input: {
             ...Object.fromEntries(
               (input.mcpServerNames?.stdio ?? [])
                 // Codex can apply overlapping parent and child overrides in either order.
-                .filter((name) => !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`))
+                .filter(
+                  (name) =>
+                    !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`) &&
+                    !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}.enabled`),
+                )
                 .flatMap((name) => [
                   input.mcpServerNames?.browsers?.has(name)
                     ? [
@@ -2068,49 +2084,138 @@ const codexMcpServerEnvironment = (environment: NodeJS.ProcessEnv): NodeJS.Proce
     Object.entries(environment).filter(([name]) => CODEX_MCP_SERVER_VARIABLES.test(name)),
   );
 
-/** The user's MCP servers as `mcp_servers.<name>` keys, which leave other servers alone. */
+/**
+ * The key a clashing T3 server gets instead of `name`: one no server in Codex's config has. The
+ * number stands before the first dash, so two names never get the same key, and T3's names start
+ * with a lowercase letter, so none of its other servers has it either.
+ */
+function codexMcpAlias(name: string, definitions: ReadonlyMap<string, object>) {
+  let alias = `T3-${name}`;
+  for (let number = 2; definitions.has(alias); number += 1) alias = `T3_${number}-${name}`;
+  return alias;
+}
+
+/** T3's names for the servers that a thread's config has under an alias, by alias. */
+const codexMcpAliases = (
+  config: Readonly<Record<string, Schema.Json>>,
+  { definitions }: CodexMcpServerNames,
+): ReadonlyMap<string, string> =>
+  new Map(
+    [...definitions.keys()].flatMap((name) => {
+      const alias = codexMcpAlias(name, definitions);
+      return Object.hasOwn(config, `mcp_servers.${alias}`) ? [[alias, name] as const] : [];
+    }),
+  );
+
+/** What a Codex entry says about a server besides how to reach it, such as which tools are off. */
+const CODEX_MCP_POLICY_FIELDS = [
+  "enabled",
+  "required",
+  "supports_parallel_tool_calls",
+  "startup_timeout_sec",
+  "startup_timeout_ms",
+  "tool_timeout_sec",
+  "default_tools_approval_mode",
+  "enabled_tools",
+  "disabled_tools",
+  "omit_tools_from",
+  "tools",
+];
+
+/**
+ * Codex merges an override into its own entry of that name and can't unset a field. It refuses the
+ * whole config when the result has both a command and a URL, and it would send the credentials of
+ * its own URL entry to T3's address in place of T3's.
+ */
+function clashesWithCodexMcpServer(
+  { transport }: ResolvedMcpServer,
+  definition: object,
+  endpoint: string | undefined,
+) {
+  const defines = (field: string) => Reflect.get(definition, field) != null;
+  if (transport.type === "stdio") return defines("url");
+  return (
+    defines("command") ||
+    (endpoint !== undefined &&
+      transport.url.startsWith(`${endpoint}/`) &&
+      [
+        "bearer_token_env_var",
+        "http_headers",
+        "env_http_headers",
+        "http_headers_helper",
+        "oauth",
+      ].some(defines))
+  );
+}
+
+/**
+ * The user's MCP servers as `mcp_servers.<name>` keys, which leave other servers alone. One that
+ * clashes with Codex's own entry gets its own key and replaces that entry for the thread.
+ */
 function codexUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
   threadId: ThreadId | null,
+  definitions: ReadonlyMap<string, object> = new Map(),
+  endpoint?: string,
 ): Record<string, Schema.Json> {
   return Object.fromEntries(
-    servers.map((server) => [
-      `mcp_servers.${server.name}`,
-      server.transport.type === "stdio"
-        ? {
-            command: server.transport.command,
-            args: [...server.transport.args],
-            env: {
-              ...mcpServerVariableRecord(server.transport.env),
-              ...(threadId === null
-                ? {}
-                : {
-                    ...(isBrowserMcpServer(server.transport) && !server.eager
-                      ? {}
-                      : { [PortScanner.AGENT_THREAD_ENV]: threadId }),
-                    [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
-                  }),
-            },
-            ...(threadId !== null && isBrowserMcpServer(server.transport) && !server.eager
-              ? { startup_timeout_sec: ownStartLimit(threadId) }
-              : {}),
-          }
-        : {
-            url: server.transport.url,
-            http_headers: mcpServerVariableRecord(server.transport.headers),
-            ...(server.transport.oauth === undefined
-              ? {}
-              : {
-                  oauth: {
-                    client_id: server.transport.oauth.clientId,
-                    ...(server.transport.oauth.clientSecret?.value
-                      ? { client_secret: server.transport.oauth.clientSecret.value }
-                      : {}),
-                  },
-                }),
-          },
-    ]),
+    servers.flatMap((server): Array<[string, Schema.Json]> => {
+      const config = codexUserMcpServer(server, threadId);
+      const definition = definitions.get(server.name);
+      if (definition === undefined || !clashesWithCodexMcpServer(server, definition, endpoint)) {
+        return [[`mcp_servers.${server.name}`, config]];
+      }
+      const policy = Object.fromEntries(
+        CODEX_MCP_POLICY_FIELDS.flatMap((field) => {
+          const value = Reflect.get(definition, field) as Schema.Json | null | undefined;
+          return value == null ? [] : [[field, value]];
+        }),
+      );
+      return [
+        [`mcp_servers.${codexMcpAlias(server.name, definitions)}`, { ...policy, ...config }],
+        [`mcp_servers.${server.name}.enabled`, false],
+      ];
+    }),
   );
+}
+
+function codexUserMcpServer(
+  server: ResolvedMcpServer,
+  threadId: ThreadId | null,
+): Record<string, Schema.Json> {
+  return server.transport.type === "stdio"
+    ? {
+        command: server.transport.command,
+        args: [...server.transport.args],
+        env: {
+          ...mcpServerVariableRecord(server.transport.env),
+          ...(threadId === null
+            ? {}
+            : {
+                ...(isBrowserMcpServer(server.transport) && !server.eager
+                  ? {}
+                  : { [PortScanner.AGENT_THREAD_ENV]: threadId }),
+                [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
+              }),
+        },
+        ...(threadId !== null && isBrowserMcpServer(server.transport) && !server.eager
+          ? { startup_timeout_sec: ownStartLimit(threadId) }
+          : {}),
+      }
+    : {
+        url: server.transport.url,
+        http_headers: mcpServerVariableRecord(server.transport.headers),
+        ...(server.transport.oauth === undefined
+          ? {}
+          : {
+              oauth: {
+                client_id: server.transport.oauth.clientId,
+                ...(server.transport.oauth.clientSecret?.value
+                  ? { client_secret: server.transport.oauth.clientSecret.value }
+                  : {}),
+              },
+            }),
+      };
 }
 
 const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
@@ -2934,7 +3039,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Codex reports MCP startup on thread start, usually before the turn context exists.
         const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
         // By server name: the shared app-server signs a server in for every thread at once.
+        /** By native thread and T3's name for the server, as a sign-in is started and completed. */
         const mcpSignIns = new Map<string, CodexMcpSignIn>();
+        const mcpSignInKey = (nativeThreadId: string, server: string) =>
+          `${nativeThreadId}\n${server}`;
         const turnTokenUsageByThread = new Map<string, CodexTurnTokenUsageState>();
         const usageStateForThread = (nativeThreadId: string) => {
           let state = turnTokenUsageByThread.get(nativeThreadId);
@@ -3008,25 +3116,44 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
+          }
         >();
         // By native thread. Startup reports can arrive while its load request is still open.
         const userLevelMcpServers = new Map<string, ReadonlySet<string>>();
+        /** By native thread: T3's names for the servers it gave Codex under an alias. */
+        const mcpAliases = new Map<string, ReadonlyMap<string, string>>();
+        // An in-place resume keeps a loaded thread's servers, and so their aliases.
+        const recordMcpAliases = (
+          id: string,
+          names: CodexMcpServerNames,
+          config: Readonly<Record<string, Schema.Json>>,
+        ) => {
+          if (!loadedConfig.has(id)) mcpAliases.set(id, codexMcpAliases(config, names));
+        };
+        const codexMcpServerName = (nativeThreadId: string, server: string) =>
+          [...(mcpAliases.get(nativeThreadId) ?? [])].find(([, name]) => name === server)?.[0] ??
+          server;
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
-          backgroundCompaction: boolean,
-          hasT3Mcp: boolean,
+          config: Readonly<Record<string, Schema.Json>>,
         ) => {
           userLevelMcpServers.set(id, names.userLevel);
+          recordMcpAliases(id, names, config);
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
             // An in-place resume cannot change async compaction.
-            backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
-            hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            backgroundCompaction:
+              previous?.backgroundCompaction ?? Object.hasOwn(config, "features.async_compaction"),
+            hasT3Mcp:
+              previous?.hasT3Mcp ?? Object.hasOwn(config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -3448,8 +3575,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
           if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
-          for (const [name, needsAuth] of failures) {
-            const options = { userLevel: userLevelMcpServers.get(nativeThreadId)?.has(name) };
+          for (const [codexName, needsAuth] of failures) {
+            const name = mcpAliases.get(nativeThreadId)?.get(codexName) ?? codexName;
+            const options = { userLevel: userLevelMcpServers.get(nativeThreadId)?.has(codexName) };
             if (needsAuth === null) {
               yield* mcpSessions.reportStartup(
                 threadId,
@@ -6593,12 +6721,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
 
         yield* client.handleServerNotification("mcpServer/oauthLogin/completed", (payload) =>
-          Effect.suspend(() => {
-            const signIn = mcpSignIns.get(payload.name);
-            return signIn === undefined
-              ? Effect.void
-              : Deferred.succeed(signIn.succeeded, payload.success).pipe(Effect.asVoid);
-          }),
+          Effect.forEach(
+            [...mcpSignIns.values()].filter(
+              ({ codexName, nativeThreadId }) =>
+                codexName === payload.name &&
+                (payload.threadId == null || payload.threadId === nativeThreadId),
+            ),
+            ({ succeeded }) => Deferred.succeed(succeeded, payload.success),
+            { discard: true },
+          ),
         );
 
         yield* client.handleServerNotification("hook/completed", (payload) =>
@@ -6917,6 +7048,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
             userLevelMcpServers.delete(payload.threadId);
+            mcpAliases.delete(payload.threadId);
             const closedThread = rootProviderThreads.get(payload.threadId);
             if (closedThread !== undefined) threadCwds.delete(closedThread.id);
             yield* endOrphanTurn(payload.threadId);
@@ -9432,6 +9564,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
           userLevelMcpServers.set(threadId, mcpServerNames.userLevel);
+          recordMcpAliases(threadId, mcpServerNames, params.config);
           const resume = Effect.acquireUseRelease(
             Effect.sync(() => nativeResumesInFlight++),
             () =>
@@ -9483,12 +9616,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.tap(() =>
               Effect.sync(() => {
                 archivedThreads.delete(threadId);
-                recordLoad(
-                  threadId,
-                  mcpServerNames,
-                  Object.hasOwn(params.config, "features.async_compaction"),
-                  Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
-                );
+                recordLoad(threadId, mcpServerNames, params.config);
               }),
             ),
             // A resume applies new settings without sending thread/settings/updated.
@@ -10278,36 +10406,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompactionEnabled,
                 ]),
               ),
-              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
-                client
+              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) => {
+                const params = codexThreadRuntimeParams({
+                  backgroundCompaction,
+                  lateBackgroundCompaction: supportsCompactionThreshold,
+                  threadId: threadInput.threadId,
+                  mcpSession,
+                  mcpServerNames,
+                  modelSelection: threadInput.modelSelection,
+                  runtimePolicy: threadInput.runtimePolicy,
+                  reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
+                });
+                return client
                   .request("thread/start", {
-                    ...codexThreadRuntimeParams({
-                      backgroundCompaction,
-                      lateBackgroundCompaction: supportsCompactionThreshold,
-                      threadId: threadInput.threadId,
-                      mcpSession,
-                      mcpServerNames,
-                      modelSelection: threadInput.modelSelection,
-                      runtimePolicy: threadInput.runtimePolicy,
-                      reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                    }),
+                    ...params,
                     threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
                       ? "subagent"
                       : "user",
                   })
                   .pipe(
                     Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(
-                          response.thread.id,
-                          mcpServerNames,
-                          backgroundCompaction,
-                          mcpSession !== undefined,
-                        );
-                      }),
+                      Effect.sync(() =>
+                        recordLoad(response.thread.id, mcpServerNames, params.config),
+                      ),
                     ),
-                  ),
-              ),
+                  );
+              }),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase().pipe(
@@ -11429,17 +11553,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             start: Effect.fn("CodexAdapter.mcpSignIn.start")(
               function* ({ providerThread, server }) {
                 const threadId = yield* getNativeThreadId(providerThread);
+                const codexName = () => codexMcpServerName(threadId, server);
+                let loginName = server;
                 // A notice can outlive its problem, as when another client signed the server in.
                 const status = yield* ensureInitialized.pipe(
                   Effect.andThen(
                     withLoadedThread(
                       providerThread,
                       threadId,
-                      client.request("mcpServerStatus/list", {
-                        serverName: server,
-                        threadId,
-                        detail: "toolsAndAuthOnly",
-                      }),
+                      // Suspended: a thread that must load first gets its server names then.
+                      Effect.suspend(() =>
+                        client.request("mcpServerStatus/list", {
+                          serverName: codexName(),
+                          threadId,
+                          detail: "toolsAndAuthOnly",
+                        }),
+                      ),
                     ),
                   ),
                   Effect.orElseSucceed(() => ({ data: [] })),
@@ -11453,7 +11582,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     withLoadedThread(
                       providerThread,
                       threadId,
-                      client.request("mcpServer/oauth/login", { name: server, threadId }),
+                      Effect.suspend(() => {
+                        loginName = codexName();
+                        return client.request("mcpServer/oauth/login", {
+                          name: loginName,
+                          threadId,
+                        });
+                      }),
                     ),
                   ),
                 );
@@ -11468,7 +11603,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 const redirectUri = params.get("redirect_uri");
                 const state = params.get("state");
                 if (redirectUri !== null && state !== null) {
-                  mcpSignIns.set(server, {
+                  mcpSignIns.set(mcpSignInKey(threadId, server), {
+                    nativeThreadId: threadId,
+                    codexName: loginName,
                     redirectUri,
                     state,
                     succeeded: yield* Deferred.make<boolean>(),
@@ -11487,11 +11624,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
             ),
             complete: Effect.fn("CodexAdapter.mcpSignIn.complete")(function* ({
+              providerThread,
               server,
               callbackUrl,
             }) {
               const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
-              const signIn = mcpSignIns.get(server);
+              const key = mcpSignInKey(yield* getNativeThreadId(providerThread), server);
+              const signIn = mcpSignIns.get(key);
               if (signIn === undefined) return yield* fail(`Start the sign-in to ${server} again.`);
               // A browser on this machine may already have opened Codex's callback page.
               let delivered = true;
@@ -11533,7 +11672,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               );
               // A newer start may have replaced this sign-in while it finished.
-              if (mcpSignIns.get(server) === signIn) mcpSignIns.delete(server);
+              if (mcpSignIns.get(key) === signIn) mcpSignIns.delete(key);
               if (!succeeded) {
                 return yield* fail(`${server} didn't accept the sign-in. Start again.`);
               }
@@ -11777,29 +11916,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 threadInput.targetThreadId,
                 threadInput.runtimePolicy?.cwd,
               );
+              const params = codexThreadRuntimeParams({
+                backgroundCompaction: forkBackgroundCompaction,
+                lateBackgroundCompaction: supportsCompactionThreshold,
+                threadId: threadInput.targetThreadId,
+                mcpSession,
+                mcpServerNames,
+                ...(threadInput.modelSelection === undefined
+                  ? {}
+                  : {
+                      modelSelection: threadInput.modelSelection,
+                      reasoningEffort: codexReasoningEffort(
+                        adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
+                        threadInput.modelSelection,
+                      ),
+                    }),
+                ...(threadInput.runtimePolicy === undefined
+                  ? {}
+                  : { runtimePolicy: threadInput.runtimePolicy }),
+              });
               const fork = client.request("thread/fork", {
                 threadId,
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
-                ...codexThreadRuntimeParams({
-                  backgroundCompaction: forkBackgroundCompaction,
-                  lateBackgroundCompaction: supportsCompactionThreshold,
-                  threadId: threadInput.targetThreadId,
-                  mcpSession,
-                  mcpServerNames,
-                  ...(threadInput.modelSelection === undefined
-                    ? {}
-                    : {
-                        modelSelection: threadInput.modelSelection,
-                        reasoningEffort: codexReasoningEffort(
-                          adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
-                          threadInput.modelSelection,
-                        ),
-                      }),
-                  ...(threadInput.runtimePolicy === undefined
-                    ? {}
-                    : { runtimePolicy: threadInput.runtimePolicy }),
-                }),
+                ...params,
               });
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(
@@ -11824,12 +11964,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
-              recordLoad(
-                response.thread.id,
-                mcpServerNames,
-                forkBackgroundCompaction,
-                mcpSession !== undefined,
-              );
+              recordLoad(response.thread.id, mcpServerNames, params.config);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(
