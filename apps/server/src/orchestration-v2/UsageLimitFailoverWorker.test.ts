@@ -482,6 +482,29 @@ describe("UsageLimitFailoverWorker", () => {
     }),
   );
 
+  it.effect.each([
+    { previous: "a spent balance", failedAtMs: undefined },
+    { previous: "a later failure", failedAtMs: NOW_MS + 60_000 },
+  ])("another failure doesn't loosen the mark of $previous", ({ failedAtMs }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS + 2 * 60_000);
+      const harness = makeHarness({
+        settings: baseSettings,
+        providers: [makeProvider(claude1, "Claude One"), makeProvider(claude2, "Claude Two")],
+        projection: makeProjection(),
+      });
+      const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+      const mark = {
+        until: "2026-12-09T23:00:00.000Z",
+        resetAt: null,
+        ...(failedAtMs === undefined ? {} : { failedAtMs }),
+      };
+      handler.spentInstances.set(claude1, mark);
+      yield* handler.handleFailedRun(threadId, runId);
+      assert.deepEqual(handler.spentInstances.get(claude1), mark);
+    }),
+  );
+
   it.effect(
     "doesn't trust readings again for an account that failed right after one cleared it",
     () =>

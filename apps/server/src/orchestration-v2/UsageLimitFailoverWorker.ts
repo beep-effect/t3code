@@ -235,7 +235,10 @@ export const makeFailoverHandler = Effect.gen(function* () {
         const spentQuota = isSpentQuotaMessage(failure.message);
         // Usage windows say nothing about a spent balance. An account that fails again after a
         // reading cleared it has a limit its windows don't show, and would be retried in a loop.
-        const readable = !spentQuota && !((endedEarly.get(latest.providerInstanceId) ?? 0) > nowMs);
+        const readable =
+          !spentQuota &&
+          (previous === undefined || previous.failedAtMs !== undefined) &&
+          !((endedEarly.get(latest.providerInstanceId) ?? 0) > nowMs);
         const cooldownUntil = DateTime.formatIso(
           DateTime.addDuration(
             now,
@@ -254,7 +257,14 @@ export const makeFailoverHandler = Effect.gen(function* () {
             (previous?.resetAt && Number.isFinite(previousResetMs) && previousResetMs > nowMs
               ? previous.resetAt
               : null),
-          ...(readable ? { failedAtMs: DateTime.toEpochMillis(latest.completedAt ?? now) } : {}),
+          ...(readable
+            ? {
+                failedAtMs: Math.max(
+                  previous?.failedAtMs ?? 0,
+                  DateTime.toEpochMillis(latest.completedAt ?? now),
+                ),
+              }
+            : {}),
         });
       }
 
