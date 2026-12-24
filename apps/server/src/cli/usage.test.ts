@@ -242,6 +242,16 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
         );
         return;
       }
+      if (request.tag === "server.refreshProviders") {
+        socket.send(
+          encodeJson({
+            _tag: "Exit",
+            requestId: request.id,
+            exit: { _tag: "Success", value: { providers: [] } },
+          }),
+        );
+        return;
+      }
       if (streamConfig) {
         socket.send(
           encodeJson({
@@ -408,6 +418,24 @@ describe("t3 usage", () => {
           ["subscribeServerConfig"],
         );
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+  it.effect("refreshes only usage limits before reading them, with the same read scope", () =>
+    Effect.gen(function* () {
+      const { baseDir, requests, sessions } = yield* setupServer(true);
+      yield* runCli(["usage", "limits", "--refresh", "--base-dir", baseDir]);
+      const output = yield* decodeLimits((yield* TestConsole.logLines).join("\n"));
+      assert.equal(output.accounts.length, 2);
+      assert.deepEqual(
+        sessions.map((session) => session.scopes),
+        [[AuthOrchestrationReadScope]],
+      );
+      const sent = requests.filter((r) => r._tag === "Request");
+      assert.deepEqual(
+        sent.map((r) => r.tag),
+        ["server.refreshProviders", "subscribeServerConfig"],
+      );
+      assert.deepEqual(sent[0]?.payload, { limitsOnly: true });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
   it.effect("reads token totals over RPC without double-counting reasoning", () =>
     Effect.gen(function* () {
