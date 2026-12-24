@@ -2990,9 +2990,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const readThreadMcpSession = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
           cwd: string | null | undefined,
+          codexServers: CodexMcpServerNames,
         ) {
           if (threadId === null) return undefined;
           const session = yield* mcpSessions.read(threadId);
+          // A relayed command becomes a URL, which fails the thread if Codex has a command of that
+          // name. `codexUserMcpServers` renames those, but without Codex's config any could clash.
+          if (codexServers === NO_CODEX_MCP_SERVER_NAMES) return session;
           const hasCommands = session?.tools?.servers.some(
             ({ transport, eager }) => transport.type === "stdio" && !eager,
           );
@@ -9727,6 +9731,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   mcpSession: yield* readThreadMcpSession(
                     turnInput.threadId,
                     turnInput.runtimePolicy.cwd,
+                    mcpServerNames,
                   ),
                   mcpServerNames,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
@@ -10198,10 +10203,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   Effect.orElseSucceed(() => undefined),
                   withAppServerDeadline("thread/read"),
                   Effect.flatMap((cwd) =>
-                    Effect.all([
-                      readThreadMcpSession(providerThread.appThreadId, cwd),
-                      readMcpServerNames(cwd),
-                    ]),
+                    readMcpServerNames(cwd).pipe(
+                      Effect.flatMap((names) =>
+                        Effect.all([
+                          readThreadMcpSession(providerThread.appThreadId, cwd, names),
+                          Effect.succeed(names),
+                        ]),
+                      ),
+                    ),
                   ),
                 ),
                 backgroundCompactionEnabled,
@@ -10400,13 +10409,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.andThen(ensureInitialized),
               Effect.andThen(
                 Effect.all([
-                  readThreadMcpSession(threadInput.threadId, threadInput.runtimePolicy.cwd),
-                  readMcpServerNames(threadInput.runtimePolicy.cwd),
+                  readMcpServerNames(threadInput.runtimePolicy.cwd).pipe(
+                    Effect.flatMap((names) =>
+                      Effect.all([
+                        readThreadMcpSession(
+                          threadInput.threadId,
+                          threadInput.runtimePolicy.cwd,
+                          names,
+                        ),
+                        Effect.succeed(names),
+                      ]),
+                    ),
+                  ),
                   adapterOptions.models ?? Effect.succeed([]),
                   backgroundCompactionEnabled,
                 ]),
               ),
-              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) => {
+              Effect.flatMap(([[mcpSession, mcpServerNames], models, backgroundCompaction]) => {
                 const params = codexThreadRuntimeParams({
                   backgroundCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
@@ -10475,6 +10494,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   mcpSession: yield* readThreadMcpSession(
                     appThreadId,
                     threadInput.runtimePolicy?.cwd,
+                    mcpServerNames,
                   ),
                   mcpServerNames,
                   ...(threadInput.modelSelection === undefined
@@ -11864,6 +11884,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     mcpSession: yield* readThreadMcpSession(
                       threadInput.providerThread.appThreadId,
                       cwd,
+                      mcpServerNames,
                     ),
                     mcpServerNames,
                   }),
@@ -11915,6 +11936,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const mcpSession = yield* readThreadMcpSession(
                 threadInput.targetThreadId,
                 threadInput.runtimePolicy?.cwd,
+                mcpServerNames,
               );
               const params = codexThreadRuntimeParams({
                 backgroundCompaction: forkBackgroundCompaction,
