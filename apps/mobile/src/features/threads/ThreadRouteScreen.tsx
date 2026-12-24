@@ -1657,13 +1657,7 @@ function ThreadRouteContent(
               gitControls={threadGitControlProps}
               activityMenu={activityMenu}
               hasThreadCwd={selectedThreadCwd !== null}
-              cwd={
-                selectedThreadWorksRemotely
-                  ? (selectedThreadProject?.workspaceRoot ?? null)
-                  : requiresWorktreePath
-                    ? selectedThreadWorktreePath
-                    : selectedThreadCwd
-              }
+              cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}

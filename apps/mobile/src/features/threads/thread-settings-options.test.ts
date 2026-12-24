@@ -15,6 +15,7 @@ import {
   resolveProviderOptionDescriptors,
   withImplicitFastModeSelection,
 } from "../../lib/providerOptions";
+import { handedBackRuntimeMode } from "../../state/thread-outbox-model";
 import {
   RUNTIME_MODE_CHOICES,
   resolveNewThreadRuntimeMode,
@@ -60,6 +61,7 @@ describe("managed runtime mode limits", () => {
 describe("a cloud agent's access mode", () => {
   const cloud = ProviderInstanceId.make("cloud");
   const local = ProviderInstanceId.make("local");
+  const withoutAuto = ProviderInstanceId.make("without-auto");
   const next = (
     instanceId: ProviderInstanceId,
     thread: { readonly on: ProviderInstanceId; readonly runtimeMode: RuntimeMode },
@@ -77,6 +79,10 @@ describe("a cloud agent's access mode", () => {
         providers: [
           { instanceId: cloud, remoteWorkspace: true, supportedRuntimeModes: ["full-access"] },
           { instanceId: local },
+          {
+            instanceId: withoutAuto,
+            supportedRuntimeModes: ["approval-required", "full-access"],
+          },
         ],
       },
     });
@@ -85,6 +91,26 @@ describe("a cloud agent's access mode", () => {
     expect(next(cloud, { on: local, runtimeMode: "auto" })).toBe("full-access");
     expect(next(local, { on: cloud, runtimeMode: "full-access" })).toBe("approval-required");
     expect(next(local, { on: local, runtimeMode: "auto" })).toBe("auto");
+    // The server narrows this turn by itself, and refuses a new mode while another turn runs.
+    expect(next(withoutAuto, { on: local, runtimeMode: "auto" })).toBe("auto");
+  });
+
+  it("is handed back to a draft only when it was the user's choice", () => {
+    const providers = [
+      { instanceId: cloud, supportedRuntimeModes: ["full-access"] as const },
+      { instanceId: local },
+    ];
+    const handedBack = (
+      instanceId: ProviderInstanceId,
+      runtimeMode: RuntimeMode,
+      known?: typeof providers,
+    ) => handedBackRuntimeMode({ modelSelection: { instanceId, model: "m" }, runtimeMode }, known);
+
+    expect(handedBack(cloud, "full-access", providers)).toEqual({});
+    expect(handedBack(local, "full-access", providers)).toEqual({ runtimeMode: "full-access" });
+    // Without the environment's config, the provider is unknown.
+    expect(handedBack(cloud, "full-access")).toEqual({});
+    expect(handedBack(local, "auto")).toEqual({ runtimeMode: "auto" });
   });
 });
 

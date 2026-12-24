@@ -1,8 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EventId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -13,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -43,6 +53,8 @@ const childRepositoryProjectId = ProjectId.make("project-child-repository");
 const trackedProjectId = ProjectId.make("project-tracked");
 const trackedNestedProjectId = ProjectId.make("project-tracked-nested");
 const missingTrackedProjectId = ProjectId.make("project-tracked-missing");
+const localInstanceId = ProviderInstanceId.make("codex");
+const cloudInstanceId = ProviderInstanceId.make("cloud");
 
 const thread = (
   title: string,
@@ -51,6 +63,9 @@ const thread = (
     readonly worktreePath?: string | null;
     readonly activityRunStatus?: "preparing" | "starting" | "running" | "waiting" | null;
     readonly archived?: boolean;
+    readonly instanceId?: ProviderInstanceId;
+    /** The agent whose turn is still running. */
+    readonly runningInstanceId?: ProviderInstanceId;
   } = {},
 ) => ({
   archived: overrides.archived ?? false,
@@ -60,6 +75,8 @@ const thread = (
   worktreePath: overrides.worktreePath ?? null,
   activityRunStatus:
     overrides.activityRunStatus === undefined ? "running" : overrides.activityRunStatus,
+  instanceId: overrides.instanceId ?? localInstanceId,
+  runningInstanceId: overrides.runningInstanceId,
 });
 
 describe("busyThreadsInCheckout", () => {
@@ -250,8 +267,6 @@ describe("assertCheckoutIdle", () => {
         const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
         const nowIso = "2026-08-01T00:00:00.000Z";
         const now = DateTime.makeUnsafe(nowIso);
-        const instanceId = ProviderInstanceId.make("codex");
-        const modelSelection = { instanceId, model: "gpt-5" };
 
         for (const [index, project] of projectsToSeed.entries()) {
           yield* projectStore.apply({
@@ -279,6 +294,8 @@ describe("assertCheckoutIdle", () => {
         }
 
         for (const candidate of input.threads) {
+          const { instanceId, runningInstanceId } = candidate;
+          const modelSelection = { instanceId, model: "gpt-5" };
           yield* projectionStore.apply({
             id: EventId.make(`event:thread:${candidate.id}`),
             type: "thread.created",
@@ -340,6 +357,59 @@ describe("assertCheckoutIdle", () => {
               },
             });
           }
+          if (runningInstanceId !== undefined) {
+            const driver = ProviderDriverKind.make("codex");
+            const providerThreadId = ProviderThreadId.make(`provider-thread:${candidate.id}`);
+            yield* projectionStore.apply({
+              id: EventId.make(`event:provider-thread:${candidate.id}`),
+              type: "provider-thread.updated",
+              threadId: candidate.id,
+              driver,
+              providerInstanceId: runningInstanceId,
+              occurredAt: now,
+              payload: {
+                id: providerThreadId,
+                driver,
+                providerInstanceId: runningInstanceId,
+                providerSessionId: null,
+                appThreadId: candidate.id,
+                ownerNodeId: null,
+                nativeThreadRef: null,
+                nativeConversationHeadRef: null,
+                status: "active",
+                firstRunOrdinal: 1,
+                lastRunOrdinal: 1,
+                handoffIds: [],
+                forkedFrom: null,
+                pendingBackgroundTasks: [],
+                contextUsage: null,
+                nativeMetadata: null,
+                goal: null,
+                createdAt: now,
+                updatedAt: now,
+              },
+            });
+            const nodeId = NodeId.make(`node:${candidate.id}`);
+            yield* projectionStore.apply({
+              id: EventId.make(`event:provider-turn:${candidate.id}`),
+              type: "provider-turn.updated",
+              threadId: candidate.id,
+              nodeId,
+              driver,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make(`provider-turn:${candidate.id}`),
+                providerThreadId,
+                nodeId,
+                runAttemptId: null,
+                nativeTurnRef: null,
+                ordinal: 1,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            });
+          }
         }
 
         if (input.taskFolder !== undefined) {
@@ -362,7 +432,25 @@ describe("assertCheckoutIdle", () => {
       layerProjects,
       layerThreadManagement,
       layerTaskFolders,
-      ProviderAdapterRegistry.layerFromAdapters([]),
+      ProviderAdapterRegistry.layerFromAdapters(
+        [
+          {
+            instanceId: cloudInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            getCapabilities: () =>
+              Effect.succeed({
+                ...CodexProviderCapabilities,
+                checkpointing: {
+                  ...CodexProviderCapabilities.checkpointing,
+                  appCanCheckpointFilesystem: false,
+                },
+              }),
+            planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+            openSession: () => Effect.die("provider execution is disabled in guard tests"),
+          },
+        ],
+        { continuationKeys: {} },
+      ),
     );
     return seed.pipe(Layer.provideMerge(services));
   };
@@ -400,6 +488,30 @@ describe("assertCheckoutIdle", () => {
         );
         expect(error.detail).toContain("'working on api'");
       }),
+  );
+
+  it.effect("refuses a switch until a turn moved to the cloud has left the checkout", () =>
+    Effect.gen(function* () {
+      const error = yield* assertCheckoutIdle("test", "/repo").pipe(
+        Effect.flip,
+        Effect.provide(
+          guardLayer({
+            repositoryRoot: "/repo",
+            threads: [
+              thread("in the cloud", {
+                instanceId: cloudInstanceId,
+                runningInstanceId: cloudInstanceId,
+              }),
+              thread("still local", {
+                instanceId: cloudInstanceId,
+                runningInstanceId: localInstanceId,
+              }),
+            ],
+          }),
+        ),
+      );
+      expect(error.detail).toMatch(/^'still local' is still working/);
+    }),
   );
 
   it.effect("refuses a switch while a nested project or archived thread is working", () =>

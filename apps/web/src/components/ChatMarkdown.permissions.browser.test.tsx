@@ -155,6 +155,7 @@ const linkedPullRequest: ThreadPullRequestLink = {
   stack: null,
 };
 const serverConfig = {
+  providers: [],
   availableEditors: ["vscode", "file-manager"] as readonly EditorId[],
   shellRevealInFileManager: true,
   shellRevealInFileManagerKind: "xdg-open",

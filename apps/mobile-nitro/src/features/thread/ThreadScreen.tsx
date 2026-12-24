@@ -574,7 +574,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     threadCanChangeProject(shell);
   const hostPressure = useThreadHostPressureNote(environmentId, threadId);
 
-  const { cwd, folder, worksRemotely } = useThreadWorkspace(threadRef);
+  const { cwd, worksRemotely } = useThreadWorkspace(threadRef);
   const activeInspectorMode: ThreadInspectorMode = (() => {
     if (worksRemotely) {
       return chosenInspectorMode === null ||
@@ -706,7 +706,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ?.workspacePreparation?.type === "worktree",
     [projection],
   );
-  const editorCwd = requiresWorktreePath ? (worktreePath ?? shell?.worktreePath ?? null) : folder;
+  const editorCwd =
+    requiresWorktreePath && !worksRemotely ? (worktreePath ?? shell?.worktreePath ?? null) : cwd;
   const openInDevin = async () => {
     if (editorCwd === null || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       return;

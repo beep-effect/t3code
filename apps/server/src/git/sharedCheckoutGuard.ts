@@ -68,14 +68,30 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const activeSnapshot = yield* threadManagement
     .getShellSnapshot({ activityCandidatesOnly: true })
     .pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] })));
+  // Switching a running turn to a cloud agent changes the thread's provider at once, but the local
+  // agent keeps editing this folder until it has stopped.
+  const worksElsewhere = Effect.fnUntraced(
+    function* (thread: OrchestrationV2ThreadShell) {
+      if (!(yield* ProviderAdapterRegistry.worksOutsideCheckout(adapters, thread))) return false;
+      const { providerThreads, providerTurns } = yield* threadManagement.getThreadRecords(
+        thread.id,
+        ["providerThreads", "providerTurns"],
+        { runningProviderTurnsOnly: true },
+      );
+      return yield* Effect.forEach(
+        providerThreads.filter((agent) =>
+          providerTurns.some((turn) => turn.providerThreadId === agent.id),
+        ),
+        (agent) => ProviderAdapterRegistry.worksOutsideCheckout(adapters, agent),
+      ).pipe(Effect.map((outside) => !outside.includes(false)));
+    },
+    Effect.orElseSucceed(() => true),
+  );
   const activeThreads = yield* Effect.filter(
     [...activeSnapshot.threads, ...activeSnapshot.archivedThreads].filter(
       (thread) => (thread.activityRunStatus ?? null) !== null,
     ),
-    (thread) =>
-      ProviderAdapterRegistry.worksOutsideCheckout(adapters, thread).pipe(
-        Effect.map((outside) => !outside),
-      ),
+    (thread) => worksElsewhere(thread).pipe(Effect.map((elsewhere) => !elsewhere)),
   );
   if (activeThreads.length === 0) return;
   // Touching a network path from Windows signs in to its host, so those stay as written.

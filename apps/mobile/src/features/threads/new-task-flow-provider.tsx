@@ -2,7 +2,6 @@ import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../sta
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -30,10 +29,8 @@ import type { TurnCommandMetadata } from "../../lib/commandMetadata";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
 import {
-  buildModelOptions,
   groupByProvider,
-  resolveDefaultableModelSelection,
-  resolveNewTaskModelSelection,
+  resolveNewTaskModel,
   resolveSelectableModelSelection,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
@@ -82,7 +79,7 @@ import {
 import { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   providerWorksRemotely,
-  supportedRuntimeMode,
+  savedRuntimeMode,
 } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { readRefExists, type VcsRef } from "@t3tools/client-runtime/state/vcs";
 import {
@@ -468,53 +465,19 @@ export function NewTaskFlowProvider(
     draftMode: RuntimeMode | undefined,
     instanceId: ProviderInstanceId | undefined,
   ) =>
-    supportedRuntimeMode(
+    savedRuntimeMode(
       resolveNewThreadRuntimeMode(draftMode, defaultRuntimeMode, managedPolicy),
-      providerFor(instanceId)?.supportedRuntimeModes,
+      providerFor(instanceId),
     );
 
-  // Antigravity keeps unavailable selections so sign-out or a catalog change
-  // cannot switch the user's model.
-  const draftModelSelection = resolveSelectableModelSelection(
-    selectedEnvironmentServerConfig,
-    selectedProjectDraft.modelSelection ?? null,
-    selectedProject?.id ?? null,
-  );
-  const projectDefaultModelSelection = resolveDefaultableModelSelection(
-    selectedEnvironmentServerConfig,
-    projectSettings.settings.defaultModelSelection,
-    selectedProject?.id ?? null,
-  );
-  const stickyModelSelection = resolveDefaultableModelSelection(
-    selectedEnvironmentServerConfig,
-    storedStickyModelSelection,
-    selectedProject?.id ?? null,
-  );
-  const modelOptions = buildModelOptions(
-    selectedEnvironmentServerConfig,
-    draftModelSelection ?? projectDefaultModelSelection ?? stickyModelSelection,
-    undefined,
-    selectedProject?.id ?? null,
-  );
-
-  const selectedDefaultModel = resolveNewTaskModelSelection({
-    draftSelection: draftModelSelection,
-    projectDefaultSelection: projectDefaultModelSelection,
-    stickySelection: stickyModelSelection,
-    modelOptions,
-  });
-  const selectedModel = resolveNewThreadModelSelection({
-    defaultSelection: selectedDefaultModel,
-    explicitSelection:
-      draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
-    fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
-    providers: selectedEnvironmentServerConfig?.providers ?? [],
-    ...(selectedEnvironmentServerConfig
-      ? { settings: selectedEnvironmentServerConfig.settings }
-      : {}),
+  const { modelOptions, selectedModel } = resolveNewTaskModel({
+    config: selectedEnvironmentServerConfig,
     projectId: selectedProject?.id ?? null,
+    draftSelection: selectedProjectDraft.modelSelection ?? null,
+    projectDefaultSelection: projectSettings.settings.defaultModelSelection,
+    stickySelection: storedStickyModelSelection,
     now: modelSelectionNow,
-  }).selection;
+  });
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;
@@ -544,6 +507,11 @@ export function NewTaskFlowProvider(
   const selectedWorktreePath = workspaceSelection.worktreePath;
   const workspaceCwd = cwdOf(workspaceSelection);
   const draftRepositories = workspaceSelection.repositories;
+  // Kept through local edits, so returning to a cloud model finds the branch it had.
+  const keptCloudBranch =
+    selectedProjectDraft.workspaceSelection?.cloudBranch === undefined
+      ? {}
+      : { cloudBranch: selectedProjectDraft.workspaceSelection.cloudBranch };
   const worktreeRepositorySelection = resolveWorktreeRepositorySelection(
     { choices: worktreeRepositoryChoices, chosen: draftRepositories },
     messages,
@@ -775,6 +743,7 @@ export function NewTaskFlowProvider(
         worktreePath: mode === "local" ? localSelection.worktreePath : selectedWorktreePath,
         ...(draftStartFromOrigin !== undefined ? { startFromOrigin: draftStartFromOrigin } : {}),
         ...(draftRepositories !== undefined ? { repositories: draftRepositories } : {}),
+        ...keptCloudBranch,
         // Refs have not named the current branch yet; the selection follows it.
         ...(mode === "local" && localSelection.awaitsCurrentBranch
           ? { followsCurrentCheckout: true }
@@ -816,6 +785,7 @@ export function NewTaskFlowProvider(
         }),
         ...(draftStartFromOrigin !== undefined ? { startFromOrigin: draftStartFromOrigin } : {}),
         ...(draftRepositories !== undefined ? { repositories: draftRepositories } : {}),
+        ...keptCloudBranch,
       },
     });
   };
@@ -835,6 +805,7 @@ export function NewTaskFlowProvider(
         worktreePath: selectedWorktreePath,
         startFromOrigin: value,
         ...(draftRepositories !== undefined ? { repositories: draftRepositories } : {}),
+        ...keptCloudBranch,
         ...(selectedBranchName === null && workspaceSelection.followsCurrentCheckout
           ? { followsCurrentCheckout: true }
           : {}),

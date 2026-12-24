@@ -519,6 +519,8 @@ export interface ThreadFeedProps {
   readonly detailRef: ScopedThreadRef | null;
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
+  /** The agent's files are on another machine, so a path in the thread never names a host file. */
+  readonly worksRemotely: boolean;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   readonly mergeBackPending?: boolean;
@@ -2200,6 +2202,7 @@ type AssistantMessageRowProps = {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly workspaceRoot: string | null | undefined;
+  readonly worksRemotely: boolean;
   readonly threadTitle: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly showAssistantMeta: boolean;
@@ -2325,6 +2328,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             environmentId: props.environmentId,
             threadId: props.threadId,
             workspaceRoot: props.workspaceRoot,
+            captured: props.worksRemotely,
           },
         )
       : parentGallery;
@@ -2346,6 +2350,7 @@ function renderFeedEntry(
     | "onEditPendingMessage"
     | "threadId"
     | "workspaceRoot"
+    | "worksRemotely"
     | "worktreeSetup"
   > & {
     /** The fold row of the turn the worktree setup handed off to. */
@@ -2557,6 +2562,7 @@ function renderFeedEntry(
   }
 
   if (entry.type === "viewed-images") {
+    if (props.worksRemotely) return null;
     const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
     return (
       <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
@@ -3181,6 +3187,7 @@ function renderFeedEntry(
         environmentId={props.environmentId}
         threadId={props.threadId}
         workspaceRoot={props.workspaceRoot}
+        worksRemotely={props.worksRemotely}
         threadTitle={props.threadTitle}
         attachments={attachments}
         showAssistantMeta={showAssistantMeta}
@@ -4126,6 +4133,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       environmentId: props.environmentId,
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
+      captured: props.worksRemotely,
       imageEmbed,
     });
     if (media && media.kind !== "file") {
@@ -4230,6 +4238,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     environmentId: props.environmentId,
     threadId: props.threadId,
     workspaceRoot: props.workspaceRoot ?? null,
+    captured: props.worksRemotely,
   });
   const { detailRef } = props;
   const markdownLinkHandlers: MarkdownLinkHandlers = {
@@ -4240,6 +4249,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           environmentId: props.environmentId,
           threadId: props.threadId,
           workspaceRoot: props.workspaceRoot,
+          captured: props.worksRemotely,
         },
         standalone,
       ),
@@ -4299,6 +4309,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             mediaLibraryKind,
             latestTurnChangingFile(target, diffThreadRef(reply), checkpoints) !== null,
             canOpenFiles,
+            !props.worksRemotely,
           )
         : undefined;
     },
@@ -4415,6 +4426,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       environmentId: props.environmentId,
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
+      captured: props.worksRemotely,
       imageEmbed: true,
     });
     if (media?.kind === "video") {
@@ -4500,6 +4512,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     storedSize,
     availableWidth = contentWidth,
   ) => {
+    if (props.worksRemotely) return null;
     const viewedImage = resolveViewedImageAsset(path, {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
@@ -4585,6 +4598,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     windowsDrivePaths,
     resolveImageSource,
     workspaceRoot: props.workspaceRoot,
+    worksRemotely: props.worksRemotely,
     threadTitle: props.threadTitle,
     iconSubtleColor,
     markdownStyles,
@@ -5429,6 +5443,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         environmentId={props.environmentId}
         threadId={props.threadId}
         workspaceRoot={props.workspaceRoot}
+        worksRemotely={props.worksRemotely}
       >
         <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
           {gapControls(info.item.id)}
@@ -5493,6 +5508,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             threadTitle: props.threadTitle,
             skills: props.skills,
             workspaceRoot: props.workspaceRoot,
+            worksRemotely: props.worksRemotely,
             workflowOpening,
           })}
           {props.worktreeSetup && info.index === setupAnchorIndex ? (
@@ -5794,13 +5810,19 @@ function MessageImageGalleryScope(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   workspaceRoot: string | null | undefined;
+  worksRemotely: boolean;
   children: ReactNode;
 }) {
-  const { entry, environmentId, threadId, workspaceRoot } = props;
+  const { entry, environmentId, threadId, workspaceRoot, worksRemotely } = props;
   const images =
     entry.type === "message"
       ? [
-          ...messageImageGallery(entry.message, { environmentId, threadId, workspaceRoot }),
+          ...messageImageGallery(entry.message, {
+            environmentId,
+            threadId,
+            workspaceRoot,
+            captured: worksRemotely,
+          }),
           ...composerImageGallery(entry.pendingMessage?.attachments ?? [], environmentId),
         ]
       : [];

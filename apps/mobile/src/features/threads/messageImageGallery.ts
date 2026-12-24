@@ -12,6 +12,7 @@ export function messageImageGallery(
     environmentId: EnvironmentId;
     threadId: ThreadId;
     workspaceRoot: string | null | undefined;
+    captured?: boolean;
   },
 ): FilePreviewItem[] {
   const images: FilePreviewItem[] = [];

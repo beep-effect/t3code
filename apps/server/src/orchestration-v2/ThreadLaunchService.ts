@@ -406,11 +406,17 @@ const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => null))
         : null;
     const remoteRef = remote === null ? null : `${remote.remoteName}/${remote.branchName}`;
+    // The remote can have a branch this folder never fetched. A base it does not have keeps its
+    // local name, so the provider can say that it was never pushed.
     const onRemote =
+      remote !== null &&
       remoteRef !== null &&
-      (yield* git
+      ((yield* git
         .hasCommit({ cwd: workspaceRoot, refName: `refs/remotes/${remoteRef}` })
-        .pipe(Effect.orElseSucceed(() => false)));
+        .pipe(Effect.orElseSucceed(() => false))) ||
+        (yield* git
+          .fetchWorktreeBaseCommit({ cwd: workspaceRoot, refName: strategy.baseRef, remote })
+          .pipe(Effect.orElseSucceed(() => null))) !== null);
     return { type: "root" as const, branch: onRemote ? remoteRef : strategy.baseRef };
   });
   const preparationScope = yield* Scope.make("sequential");

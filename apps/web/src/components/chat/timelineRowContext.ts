@@ -59,6 +59,8 @@ export interface TimelineRowSharedState {
   timestampFormat: TimestampFormat;
   routeThreadKey: string;
   threadRef: ScopedThreadRef | null;
+  /** The agent's files are on another machine, so a path in the thread never names a host file. */
+  worksRemotely: boolean;
   readAloudEnabled: boolean;
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";

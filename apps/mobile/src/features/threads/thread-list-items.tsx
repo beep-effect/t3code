@@ -104,7 +104,9 @@ import {
   ProviderInstanceIcon,
   providerInstanceNameLabel,
 } from "../../components/ProviderIcon";
-import { useNowAfter } from "../../lib/clock";
+import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
+import { resolveNewTaskModel } from "../../lib/modelOptions";
+import { useStickyComposerModelSelection } from "../../state/use-composer-drafts";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
@@ -1260,9 +1262,17 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const projectCwd = props.project?.workspaceRoot || null;
   // Drafts only; the reads are shared per-project atoms, and queued rows skip them.
   const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null);
-  const draftModelSelection = isDraft
-    ? (pendingTask.draft.modelSelection ??
-      projectDefaults.projectSettings.settings.defaultModelSelection)
+  const stickySelection = useStickyComposerModelSelection();
+  const now = useNowMinuteMs(isDraft);
+  const draftModel = isDraft
+    ? resolveNewTaskModel({
+        config: projectDefaults.serverConfig,
+        projectId: props.project?.id ?? null,
+        draftSelection: pendingTask.draft.modelSelection ?? null,
+        projectDefaultSelection: projectDefaults.projectSettings.settings.defaultModelSelection,
+        stickySelection,
+        now,
+      }).selectedModel
     : null;
   const draftDefaults = {
     canChooseWorkspace: !projectDefaults.isScratch,
@@ -1270,7 +1280,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
     worksRemotely: providerWorksRemotely(
       projectDefaults.serverConfig?.providers.find(
-        (provider) => provider.instanceId === draftModelSelection?.instanceId,
+        (provider) => provider.instanceId === draftModel?.instanceId,
       ),
     ),
   };

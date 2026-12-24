@@ -1678,6 +1678,20 @@ export default function ChatView(props: ChatViewProps) {
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  // The provider the composer sends to. A handoff leaves the driver a started thread is locked to.
+  const nextProviderStatus =
+    resolveComposerProviderSelection({
+      entries: providerInstanceEntries,
+      candidateInstanceIds: [
+        selectedProviderByThreadId,
+        composerThreadModelSelection?.instanceId,
+        activeRuntime?.providerInstanceId,
+        activeProjectDefaultModelSelection?.instanceId,
+      ],
+      lockedProvider: modelPickerLockedProvider,
+      lockedInstanceId:
+        composerThreadModelSelection?.instanceId ?? activeRuntime?.providerInstanceId,
+    }).selectedProviderEntry?.snapshot ?? null;
   const runningProviderStatus = activeThread
     ? threadProviderSnapshot(providerStatuses, activeThread)
     : null;
@@ -1686,7 +1700,7 @@ export default function ChatView(props: ChatViewProps) {
       ? multipleModelSelections.map((selection) =>
           providerStatuses.find((status) => status.instanceId === selection.instanceId),
         )
-      : [activeProviderStatus]
+      : [nextProviderStatus]
   ).every(providerWorksRemotely);
   const runtimeMode = nextMessageRuntimeMode({
     pickedMode: composerRuntimeMode,
@@ -1695,7 +1709,7 @@ export default function ChatView(props: ChatViewProps) {
     // Several models can differ in the modes they run in, so each send limits its own.
     nextProvider:
       multipleModelSelections === null
-        ? activeProviderStatus
+        ? nextProviderStatus
         : { remoteWorkspace: nextTurnWorksRemotely },
     defaultMode: defaultRuntimeMode,
   });
@@ -2097,13 +2111,15 @@ export default function ChatView(props: ChatViewProps) {
     environmentById.get(openInEnvironmentId)?.serverConfig?.availableEditors ?? [];
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(openInEnvironmentId);
-  const showOpenInPicker = shouldShowOpenInPicker({
-    activeProjectName: activeProject?.title,
-    activeThreadEnvironmentId: openInEnvironmentId,
-    primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
-    hostEnvironmentId,
-    remoteOpenMode: remoteOpenState.mode,
-  });
+  const showOpenInPicker =
+    !worksRemotely &&
+    shouldShowOpenInPicker({
+      activeProjectName: activeProject?.title,
+      activeThreadEnvironmentId: openInEnvironmentId,
+      primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
+      hostEnvironmentId,
+      remoteOpenMode: remoteOpenState.mode,
+    });
   useOpenFavoriteEditorShortcut({
     enabled: showOpenInPicker && !backgroundThread,
     environmentId: openInEnvironmentId,
@@ -2808,6 +2824,9 @@ export default function ChatView(props: ChatViewProps) {
       })
     : null;
   const localCheckoutBranchMismatch = worksRemotely ? null : checkoutBranchMismatch;
+  // The first turn back in the local folder replaces the cloud agent's branch.
+  const nextTurnBranchMismatch =
+    worksRemotely && nextTurnWorksRemotely ? null : checkoutBranchMismatch;
   const publishComposerOverlayHeight = (height: number) => {
     const nextHeight = Math.ceil(height);
     if (nextHeight <= 0) return;
@@ -3671,7 +3690,7 @@ export default function ChatView(props: ChatViewProps) {
     threadDetailLoading,
     activeEnvironmentUnavailable,
     runtimeMode,
-    localCheckoutBranchMismatch,
+    localCheckoutBranchMismatch: nextTurnBranchMismatch,
     composerRef,
     persistThreadSettingsForNextTurn,
     clearUsageLimitsFor,
@@ -3703,9 +3722,7 @@ export default function ChatView(props: ChatViewProps) {
     startsInCloud,
     worktreeRepositories,
     startFromOrigin,
-    // The first message back in the local folder replaces the cloud agent's branch.
-    localCheckoutBranchMismatch:
-      worksRemotely && nextTurnWorksRemotely ? null : checkoutBranchMismatch,
+    localCheckoutBranchMismatch: nextTurnBranchMismatch,
     logicalProjectEnvironments,
     providerInstanceEntries,
     composerRef,

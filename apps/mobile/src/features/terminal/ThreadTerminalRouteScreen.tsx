@@ -317,6 +317,44 @@ function useTerminalAccess(environmentId: EnvironmentId | null) {
   };
 }
 
+function useBackToThread(params: ThreadTerminalRouteScreenProps["route"]["params"]) {
+  const navigation = useNavigation();
+  return () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    navigation.dispatch(
+      StackActions.replace("Thread", {
+        environmentId: params.environmentId,
+        threadId: params.threadId,
+      }),
+    );
+  };
+}
+
+function TerminalUnavailable(props: {
+  readonly title: string;
+  readonly detail: string;
+  readonly onBack: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <View className="flex-1 bg-screen">
+      <AppBar
+        title={gt({ context: "screen title" })`Terminal`}
+        onBack={props.onBack}
+        backInSplitView={{ accessibilityLabel: gt`Back to chat`, icon: "chevron.left" }}
+      />
+      <ScreenContent>
+        <View className="flex-1 items-center justify-center px-6">
+          <EmptyState title={props.title} detail={props.detail} />
+        </View>
+      </ScreenContent>
+    </View>
+  );
+}
+
 export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps) {
   const connectionsReady = useConnectionsReady();
   const params = props.route.params;
@@ -350,6 +388,7 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
   }
   const explicitTerminalId = requestedTerminalId ?? bootstrapTerminalId;
   const terminalId = explicitTerminalId ?? DEFAULT_TERMINAL_ID;
+  const handleBack = useBackToThread(params);
   const gt = useGT();
 
   if (!selectedThread) {
@@ -358,23 +397,21 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
     }
 
     return (
-      <View className="flex-1 bg-screen">
-        <EmptyState
-          title={gt`Thread unavailable`}
-          detail={gt`This terminal route needs an active thread and workspace.`}
-        />
-      </View>
+      <TerminalUnavailable
+        title={gt`Thread unavailable`}
+        detail={gt`This terminal route needs an active thread and workspace.`}
+        onBack={handleBack}
+      />
     );
   }
 
   if (selection.selectedThreadWorksRemotely) {
     return (
-      <View className="flex-1 bg-screen">
-        <EmptyState
-          title={gt`Terminal unavailable`}
-          detail={gt`This thread does not have an active workspace path.`}
-        />
-      </View>
+      <TerminalUnavailable
+        title={gt`Terminal unavailable`}
+        detail={gt`This thread does not have an active workspace path.`}
+        onBack={handleBack}
+      />
     );
   }
 
@@ -442,6 +479,7 @@ function ThreadTerminal(props: {
   const nativeColumnMetrics = useNativeColumnLayoutMetrics();
   const contentTopInset = useContentTopInset();
   const navigation = useNavigation();
+  const handleBack = useBackToThread(params);
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const clearTerminal = useAtomCommand(terminalEnvironment.clear, "terminal clear");
   const closeTerminal = useAtomCommand(terminalEnvironment.close, "terminal close");
@@ -758,19 +796,6 @@ function ThreadTerminal(props: {
     );
   };
 
-  const handleBack = () => {
-    if (navigation.canGoBack()) {
-      navigation.goBack();
-      return;
-    }
-    navigation.dispatch(
-      StackActions.replace("Thread", {
-        environmentId: params.environmentId,
-        threadId: params.threadId,
-      }),
-    );
-  };
-
   const handleCloseTerminal = () => {
     Dialog.confirm({
       title: gt`Close terminal "${{ label: resolveTerminalSessionLabel(terminalId, terminal.summary, messages) }}"?`,
@@ -876,12 +901,11 @@ function ThreadTerminal(props: {
 
   if (!selectedThreadProject?.workspaceRoot) {
     return (
-      <View className="flex-1 bg-screen">
-        <EmptyState
-          title={gt`Terminal unavailable`}
-          detail={gt`This thread does not have a workspace root yet, so there is nowhere to open a shell.`}
-        />
-      </View>
+      <TerminalUnavailable
+        title={gt`Terminal unavailable`}
+        detail={gt`This thread does not have a workspace root yet, so there is nowhere to open a shell.`}
+        onBack={handleBack}
+      />
     );
   }
 

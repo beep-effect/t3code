@@ -161,6 +161,9 @@ export function foldCursorCloudRunEvent(
   }
 }
 
+/** A shorter match between two parts of an answer can be a coincidence, such as one letter. */
+const SURE_OVERLAP = 16;
+
 /** Adds what a cut or expired stream lost. `end` is the last part of the run's final answer. */
 function repairAnswer(
   rows: ReadonlyArray<CursorCloudRow>,
@@ -173,7 +176,8 @@ function repairAnswer(
     const { text } = answer.content;
     if (text.trimEnd().endsWith(end)) return rows;
     if (index === rows.length - 1) {
-      for (let shared = Math.min(text.length, end.length); shared > 0; shared -= 1) {
+      const least = Math.min(SURE_OVERLAP, text.length);
+      for (let shared = Math.min(text.length, end.length); shared >= least; shared -= 1) {
         if (!text.endsWith(end.slice(0, shared))) continue;
         return rows.with(index, {
           ...answer,

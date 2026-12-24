@@ -78,8 +78,10 @@ export function fileChipMenu(
   /** Whether a turn of the thread changed the file, so its diff can open at it. */
   canOpenInDiff = false,
   canOpenFile = true,
+  /** False when the path names a file on another machine, such as a cloud agent's. */
+  canSaveFile = true,
 ): MarkdownFileContextMenu {
-  const metadata = fileChipMetadata(target);
+  const metadata = canSaveFile ? fileChipMetadata(target) : null;
   const libraryKind = metadata ? (resolveLibraryKind?.(metadata.mimeType) ?? null) : null;
   return {
     title: target.fullPath ?? target.relativePath ?? "",

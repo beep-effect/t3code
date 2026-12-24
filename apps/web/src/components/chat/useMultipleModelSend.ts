@@ -7,7 +7,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { supportedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
+import { savedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { useNavigate } from "@tanstack/react-router";
 import { newMessageId } from "~/lib/utils";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
@@ -168,11 +168,11 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       );
       const starts = Promise.all(
         targets.map(async (target) => {
-          const targetRuntimeMode = supportedRuntimeMode(
+          const targetRuntimeMode = savedRuntimeMode(
             runtimeMode,
             providerInstanceEntries.find(
               (entry) => entry.instanceId === target.selection.instanceId,
-            )?.snapshot.supportedRuntimeModes,
+            )?.snapshot,
           );
           const started = await startFanoutThread({
             retryKey: JSON.stringify([

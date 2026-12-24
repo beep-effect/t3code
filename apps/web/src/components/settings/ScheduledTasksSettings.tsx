@@ -81,7 +81,7 @@ import {
   atomCommandFailureMessage,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { supportedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
+import { savedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
 import {
   getMessages,
   msg,
@@ -1907,10 +1907,9 @@ function ScheduledTaskEditorForm({
               baseRef: worktreeBaseRef,
               startFromOrigin: draft.startFromOrigin,
             };
-    const runtimeMode = supportedRuntimeMode(
+    const runtimeMode = savedRuntimeMode(
       draft.runtimeMode,
-      providers.find((provider) => provider.instanceId === selection.instanceId)
-        ?.supportedRuntimeModes,
+      providers.find((provider) => provider.instanceId === selection.instanceId),
     );
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),

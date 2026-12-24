@@ -142,18 +142,20 @@ const workGroupOverflowAllowanceVar = "--work-group-overflow-allowance";
 function useWorkGroupViewedImages(
   groupedEntries: ReadonlyArray<TimelineWorkEntry>,
 ): ReadonlyArray<WorkGroupViewedImage> {
-  const { threadRef, workspaceRoot, activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { threadRef, worksRemotely, workspaceRoot, activeThreadEnvironmentId } =
+    use(TimelineRowCtx);
   const gt = useGT();
   const fallbackName = gt({ context: "fallback name of an image without alt text" })`image`;
-  const viewed = threadRef
-    ? workEntriesViewedImagePaths(groupedEntries).flatMap((path) => {
-        const asset = resolveViewedImageAsset(path, {
-          threadId: threadRef.threadId,
-          workspaceRoot,
-        });
-        return asset ? [{ path, asset }] : [];
-      })
-    : [];
+  const viewed =
+    threadRef && !worksRemotely
+      ? workEntriesViewedImagePaths(groupedEntries).flatMap((path) => {
+          const asset = resolveViewedImageAsset(path, {
+            threadId: threadRef.threadId,
+            workspaceRoot,
+          });
+          return asset ? [{ path, asset }] : [];
+        })
+      : [];
   const environmentId = threadRef?.environmentId ?? activeThreadEnvironmentId;
   const urls = useAssetUrls(
     environmentId,

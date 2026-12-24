@@ -15,6 +15,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
+import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -308,6 +309,52 @@ export function resolveNewTaskModelSelection(input: {
     input.modelOptions.find((option) => !option.isUnavailable)?.selection ??
     null
   );
+}
+
+/** The model a new-task draft starts on, with the options its picker offers. */
+export function resolveNewTaskModel(input: {
+  readonly config: T3ServerConfig | null | undefined;
+  readonly projectId: ProjectId | null;
+  readonly draftSelection: ModelSelection | null;
+  readonly projectDefaultSelection: ModelSelection | null;
+  readonly stickySelection: ModelSelection | null;
+  readonly now: number;
+}) {
+  const { config, projectId } = input;
+  // Antigravity keeps unavailable selections so sign-out or a catalog change
+  // cannot switch the user's model.
+  const draftSelection = resolveSelectableModelSelection(config, input.draftSelection, projectId);
+  const projectDefaultSelection = resolveDefaultableModelSelection(
+    config,
+    input.projectDefaultSelection,
+    projectId,
+  );
+  const stickySelection = resolveDefaultableModelSelection(
+    config,
+    input.stickySelection,
+    projectId,
+  );
+  const modelOptions = buildModelOptions(
+    config,
+    draftSelection ?? projectDefaultSelection ?? stickySelection,
+    undefined,
+    projectId,
+  );
+  const selectedModel = resolveNewThreadModelSelection({
+    defaultSelection: resolveNewTaskModelSelection({
+      draftSelection,
+      projectDefaultSelection,
+      stickySelection,
+      modelOptions,
+    }),
+    explicitSelection: draftSelection ?? (projectDefaultSelection ? null : stickySelection),
+    fallbackSelection: config?.settings.fallbackModelSelection ?? null,
+    providers: config?.providers ?? [],
+    ...(config ? { settings: config.settings } : {}),
+    projectId,
+    now: input.now,
+  }).selection;
+  return { modelOptions, selectedModel };
 }
 
 /** The thread's model, or the first usable one when its unstarted seed's agent can't run. */

@@ -163,33 +163,66 @@ describe("CursorCloudAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
   );
 
-  it.effect("cancels a run that Cursor accepted only after the user pressed Stop", () =>
+  it.effect.each(["arrives", "is lost"])(
+    "cancels a run that Cursor accepted only after Stop, when its answer %s",
+    (answer) =>
+      Effect.gen(function* () {
+        const accepting = yield* Deferred.make<void>();
+        const accept = yield* Deferred.make<void>();
+        const cancelled = yield* Deferred.make<void>();
+        const cloud = yield* setup({
+          onRun: stayRunning,
+          override: (service) => ({
+            createAgent: (prompt) =>
+              Deferred.succeed(accepting, undefined).pipe(
+                Effect.andThen(Deferred.await(accept)),
+                Effect.andThen(service.createAgent(prompt)),
+                Effect.filterOrFail(
+                  () => answer === "arrives",
+                  () => cloudError("network"),
+                ),
+              ),
+            cancelRun: (run) =>
+              service.cancelRun(run).pipe(Effect.tap(Deferred.succeed(cancelled, undefined))),
+          }),
+        });
+        const { harness } = yield* cloud.open();
+        const thread = yield* harness.ensureThread();
+        const starting = yield* Effect.forkChild(thread.startTurn("Never mind"));
+        yield* Deferred.await(accepting);
+        yield* Fiber.interrupt(starting);
+        yield* Deferred.succeed(accept, undefined);
+        yield* Queue.take(cloud.started);
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.await(cancelled);
+        assert.deepEqual(cloud.requests, ["create Never mind", "cancel run-1"]);
+      }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+  );
+
+  it.effect("cancels no older run after Stop when the message never reached Cursor", () =>
     Effect.gen(function* () {
-      const accepting = yield* Deferred.make<void>();
-      const accept = yield* Deferred.make<void>();
-      const cancelled = yield* Deferred.make<void>();
+      const sending = yield* Deferred.make<void>();
+      const lose = yield* Deferred.make<void>();
       const cloud = yield* setup({
-        onRun: stayRunning,
         override: (service) => ({
-          createAgent: (prompt) =>
-            Deferred.succeed(accepting, undefined).pipe(
-              Effect.andThen(Deferred.await(accept)),
-              Effect.andThen(service.createAgent(prompt)),
-            ),
-          cancelRun: (run) =>
-            service.cancelRun(run).pipe(Effect.tap(Deferred.succeed(cancelled, undefined))),
+          sendMessage: (prompt) =>
+            prompt.text === "Never mind"
+              ? Deferred.succeed(sending, undefined).pipe(
+                  Effect.andThen(Deferred.await(lose)),
+                  Effect.andThen(Effect.fail(cloudError("network"))),
+                )
+              : service.sendMessage(prompt),
         }),
       });
       const { harness } = yield* cloud.open();
       const thread = yield* harness.ensureThread();
+      yield* thread.turn("Fix the bug");
       const starting = yield* Effect.forkChild(thread.startTurn("Never mind"));
-      yield* Deferred.await(accepting);
+      yield* Deferred.await(sending);
       yield* Fiber.interrupt(starting);
-      yield* Deferred.succeed(accept, undefined);
-      yield* Queue.take(cloud.started);
-      yield* TestClock.adjust("5 seconds");
-      yield* Deferred.await(cancelled);
-      assert.deepEqual(cloud.requests, ["create Never mind", "cancel run-1"]);
+      yield* Deferred.succeed(lose, undefined);
+      yield* thread.turn("And the docs");
+      assert.deepEqual(cloud.requests, ["create Fix the bug", "send And the docs"]);
     }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
   );
 

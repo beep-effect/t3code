@@ -225,7 +225,10 @@ function ThreadTerminal(props: {
   readonly inspector?: ThreadTerminalInspectorProps | undefined;
 }) {
   const { environmentId, threadId, terminalId, access } = props;
-  const { canOperate, canRead } = access;
+  // A link can open this screen for a cloud agent's thread, whose folder is not on this machine.
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom({ environmentId, threadId }));
+  const canOperate = access.canOperate && !worksRemotely;
+  const canRead = access.canRead && !worksRemotely;
   const {
     sessions: knownSessions,
     isPending: sessionsPending,
@@ -253,8 +256,6 @@ function ThreadTerminal(props: {
     environmentId,
     threadId,
   });
-  // A link can open this screen for a cloud agent's thread, whose folder is not on this machine.
-  const worksRemotely = useAtomValue(threadWorksRemotelyAtom({ environmentId, threadId }));
   const workspaceRoot = worksRemotely ? null : (project?.workspaceRoot ?? null);
   const terminalKey = `${environmentId}:${threadId}:${terminalId}`;
   const activeKnownSession =
@@ -794,7 +795,7 @@ function ThreadTerminal(props: {
               },
             }
           : {})}
-        {...(menuItems.length === 0
+        {...(worksRemotely || menuItems.length === 0
           ? {}
           : { menu: { title: m(msg("Terminal options")), items: menuItems } })}
       />

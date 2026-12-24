@@ -341,7 +341,8 @@ export default function DiffPanel({
     activeThread?.environmentId ?? null,
     messages,
   );
-  const fileAccess = useThreadWorksRemotely(panelThreadRef)
+  const worksRemotely = useThreadWorksRemotely(panelThreadRef);
+  const fileAccess = worksRemotely
     ? { canReadFiles: false, isPending: false, error: messages(CLOUD_FILES_UNAVAILABLE) }
     : environmentFileAccess;
   const { canReadFiles } = fileAccess;
@@ -1222,7 +1223,7 @@ export default function DiffPanel({
     const repositoryFile = repositoryFileTarget(filePath);
     openDiffFilePrimaryAction({
       // The file viewer reads below the thread's folder; a repository outside it opens in the editor.
-      threadRef: repositoryFile?.threadPath === null ? null : panelThreadRef,
+      threadRef: repositoryFile?.threadPath === null && !worksRemotely ? null : panelThreadRef,
       filePath:
         repositoryFile === null ? filePath : (repositoryFile.threadPath ?? repositoryFile.path),
       activeCwd: repositoryFile?.threadPath === null ? repositoryFile.cwd : activeCwd,
@@ -2073,7 +2074,7 @@ export default function DiffPanel({
                         node instanceof HTMLElement && node.hasAttribute("data-title"),
                     );
                     const filePath = title?.textContent;
-                    if (!filePath) return;
+                    if (!filePath || worksRemotely) return;
                     event.preventDefault();
                     const repositoryFile = repositoryFileTarget(filePath);
                     onFileContextMenu(

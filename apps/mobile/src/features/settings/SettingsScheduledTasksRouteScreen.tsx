@@ -31,7 +31,7 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { supportedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
+import { savedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   DEFAULT_WEBHOOK_PROMPT,
@@ -860,10 +860,9 @@ function TaskForm({
       return;
     }
     const { instanceId } = draft.modelSelection;
-    const runtimeMode = supportedRuntimeMode(
+    const runtimeMode = savedRuntimeMode(
       draft.runtimeMode,
-      config?.providers.find((provider) => provider.instanceId === instanceId)
-        ?.supportedRuntimeModes,
+      config?.providers.find((provider) => provider.instanceId === instanceId),
     );
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),

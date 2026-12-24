@@ -23,6 +23,7 @@ import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
   useThreadReportedModelSelection,
+  useThreadWorksRemotely,
 } from "../../state/entities";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
@@ -663,6 +664,7 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const worksRemotely = useThreadWorksRemotely(props.selectedThread);
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -1822,6 +1824,7 @@ function ThreadDetailBody(
     threadId: props.selectedThread.id,
     detailRef: props.selectedThreadDetailRef,
     workspaceRoot: props.threadCwd,
+    worksRemotely,
     childThreadInputs,
     onOpenAgents: hasSubagents
       ? () => {

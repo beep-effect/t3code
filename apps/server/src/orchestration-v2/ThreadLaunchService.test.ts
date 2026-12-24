@@ -380,9 +380,13 @@ it.live("an agent in its provider's cloud gets a branch to start from and no loc
     return Effect.gen(function* () {
       const path = yield* Path.Path;
       const worktree = path.join(tmp, "feature");
+      const origin = path.join(tmp, "origin.git");
       for (const args of [
-        ["remote", "add", "origin", path.join(tmp, "origin.git")],
+        ["init", "--bare", origin],
+        ["remote", "add", "origin", origin],
+        ["push", origin, "main", "main:unfetched"],
         ["update-ref", "refs/remotes/origin/main", "main"],
+        ["branch", "unfetched"],
         ["branch", "local-only"],
         ["worktree", "add", "-b", "feature", worktree],
       ]) {
@@ -404,6 +408,14 @@ it.live("an agent in its provider's cloud gets a branch to start from and no loc
       assert.deepEqual(
         yield* start("remote", { type: "worktree", baseRef: "main", startFromOrigin: true }),
         { branch: "origin/main", worktreePath: null },
+      );
+      assert.deepEqual(
+        yield* start("unfetched", {
+          type: "worktree",
+          baseRef: "unfetched",
+          startFromOrigin: true,
+        }),
+        { branch: "origin/unfetched", worktreePath: null },
       );
       assert.deepEqual(
         yield* start("local", { type: "worktree", baseRef: "local-only", startFromOrigin: true }),

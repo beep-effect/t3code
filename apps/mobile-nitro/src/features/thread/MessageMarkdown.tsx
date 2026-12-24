@@ -998,14 +998,16 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
 
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(threadRef));
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
       environmentId: threadRef.environmentId,
       threadId: threadRef.threadId,
       workspaceRoot,
       directory,
+      worksRemotely,
     }),
-    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
+    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory, worksRemotely],
   );
 
   const { gallery, inlineAssets, videoLinks } = useMemo(() => {
@@ -1084,7 +1086,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   const checkpoints = useOptionalAtomValue(
     hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(diffRef) : null,
   );
-  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(threadRef));
   const linkMenusJson = useMemo(() => {
     const links = hasLinkMenus
       ? threadLinkMenusJson(

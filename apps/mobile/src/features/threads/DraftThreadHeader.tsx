@@ -56,7 +56,7 @@ export function DraftThreadHeader(props: {
       title={gt`New thread`}
       subtitle=""
       hasThreadCwd={props.cwd !== null && !props.worksRemotely}
-      cwd={props.cwd}
+      cwd={props.worksRemotely ? null : props.cwd}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}
       gitControls={{

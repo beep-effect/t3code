@@ -886,9 +886,14 @@ const make = Effect.gen(function* () {
   });
 
   const media = Effect.fn("GuestShareService.media")(function* (session: string, path: string) {
-    const { share } = yield* authorize(session, "session");
+    const { share, thread } = yield* authorize(session, "session");
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
+    // A cloud agent's path names a file on its own machine, not on this host.
+    const provider = (yield* providerRegistry.getProviders).find(
+      ({ instanceId }) => instanceId === thread.providerInstanceId,
+    );
+    if (provider?.remoteWorkspace === true) return yield* unavailable;
     const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
     if (sent.length === 0) return yield* unavailable;
     const { chatMarkdownImageSources } = yield* Effect.promise(

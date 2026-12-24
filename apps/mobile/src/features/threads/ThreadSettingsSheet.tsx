@@ -2,6 +2,7 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
+import { offersRuntimeModeChoice } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { Menu } from "../../components/ui/Menu";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -577,7 +578,10 @@ function ThreadSettingsSessionProvider(
     providerGroups,
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
-    onUpdateRuntimeMode: props.onUpdateRuntimeMode,
+    onUpdateRuntimeMode: (mode: RuntimeMode) => {
+      if (offersRuntimeModeChoice(appliedModel?.supportedRuntimeModes))
+        props.onUpdateRuntimeMode(mode);
+    },
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: props.selectedModel,

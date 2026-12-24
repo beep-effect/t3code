@@ -142,6 +142,7 @@ import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
+import { useThreadWorksRemotely } from "../hooks/useThreadWorksRemotely";
 import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import {
   isLocalEditorFileHref,
@@ -2053,6 +2054,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       resolvedTheme,
     } = use(ChatMarkdownRendererContext);
     const insideLink = use(MarkdownLinkContext);
+    // A cloud agent's path names a file on its own machine, not on this host.
+    const hostThreadRef = useThreadWorksRemotely(threadRef ?? null) ? undefined : threadRef;
     const imageExpand = insideLink ? undefined : expandMedia;
     const contextReference = typeof src === "string" ? parseComposerContextHref(src) : null;
     if (contextReference) {
@@ -2090,7 +2093,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         (segment && filePath === null ? safeDecodeURIComponent(segment) : segment) ||
         altText ||
         "Audio";
-      if (imageSource._tag !== "Direct" && !(filePath && threadRef)) {
+      if (imageSource._tag !== "Direct" && !(filePath && hostThreadRef)) {
         return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind="audio" />;
       }
       return (
@@ -2098,15 +2101,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
           key={classifiedSrc}
           name={name}
           copyMarkdown={copyMarkdown}
-          {...(filePath && threadRef
+          {...(filePath && hostThreadRef
             ? {
-                environmentId: threadRef.environmentId,
+                environmentId: hostThreadRef.environmentId,
                 resource: {
                   _tag: "media-file" as const,
-                  threadId: threadRef.threadId,
+                  threadId: hostThreadRef.threadId,
                   path: filePath,
                 },
-                onOpen: () => useRightPanelStore.getState().openFile(threadRef, filePath),
+                onOpen: () => useRightPanelStore.getState().openFile(hostThreadRef, filePath),
                 workspaceMutationId,
               }
             : imageSource._tag === "Direct"
@@ -2223,13 +2226,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
         />
       );
     }
-    if (imageSource._tag === "WorkspaceFile" && threadRef) {
+    if (imageSource._tag === "WorkspaceFile" && hostThreadRef) {
       return (
         <ChatMarkdownAssetImage
-          environmentId={threadRef.environmentId}
+          environmentId={hostThreadRef.environmentId}
           resource={{
             _tag: "media-file",
-            threadId: threadRef.threadId,
+            threadId: hostThreadRef.threadId,
             path: imageSource.path,
             ...(imageSource.relative ? { hostOnly: true as const } : {}),
           }}

@@ -33,7 +33,12 @@ import * as Stream from "effect/Stream";
 
 import { CursorCloudCapabilities } from "./capabilities.ts";
 import { CursorCloudClient, type CursorCloudPrompt } from "./CursorCloudClient.ts";
-import { deliverCursorCloudMessage, type CursorCloudDelivery } from "./delivery.ts";
+import {
+  deliverCursorCloudMessage,
+  outcomeUnknown,
+  type CursorCloudDelivery,
+  type CursorCloudStartedRun,
+} from "./delivery.ts";
 import { CursorCloudError, cursorCloudErrorFromSdk, cursorCloudFailureClass } from "./errors.ts";
 import {
   CURSOR_CLOUD_PROVIDER,
@@ -555,26 +560,48 @@ const openSession = Effect.fnUntraced(function* (
     }
 
     const unreadRun = unreadRunOf(providerThread);
-    const restarted = turnInput.restartContinuationOfRunId !== undefined;
     const onlyFollow =
-      (restarted || turnInput.resume === true) &&
+      (turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true) &&
       agentExists(providerThread) &&
       message.attachments.length === 0 &&
       !turnInput.inlineContextLength;
     const offer = yield* Effect.cached(turnInput.onPromptOffer ?? Effect.void);
 
-    /** What a request that outlives this turn's start began in the cloud. */
-    let started: Effect.Effect<CursorCloudRunId | null> = Effect.succeed(null);
+    /**
+     * What the requests of this turn's start, which can outlive it, began in the cloud. A run that
+     * Cursor did not name is newer than `after`. That one may be someone else's.
+     */
+    let started: Effect.Effect<
+      CursorCloudRunId | { readonly after: CursorCloudRunId | null } | null
+    > = Effect.succeed(null);
     const request = <A>(
       effect: Effect.Effect<A, CursorCloudError>,
-      startedRun: (answer: A) => CursorCloudRunId | null,
+      startedRun: (answer: A) => CursorCloudStartedRun,
+      latestBefore: CursorCloudRunId | null,
     ) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
+          const earlier = started;
           const fiber = yield* Effect.forkIn(effect, work);
           started = Fiber.join(fiber).pipe(
             Effect.map(startedRun),
-            Effect.orElseSucceed(() => null),
+            Effect.catch((error) =>
+              Effect.succeed(
+                outcomeUnknown(error) || error.reason === "message_already_sent"
+                  ? ("unknown" as const)
+                  : null,
+              ),
+            ),
+            Effect.timeoutOption("60 seconds"),
+            Effect.map(Option.getOrElse(() => "unknown" as const)),
+            Effect.filterOrElse(
+              (run): run is CursorCloudRunId => run !== null && run !== "unknown",
+              (run) =>
+                Effect.map(
+                  earlier,
+                  (begun) => begun ?? (run === null ? null : { after: latestBefore }),
+                ),
+            ),
           );
           return yield* restore(Fiber.join(fiber));
         }),
@@ -586,15 +613,19 @@ const openSession = Effect.fnUntraced(function* (
       const now = yield* Deferred.make<void>();
       const done = yield* Effect.gen(function* () {
         const [run] = yield* Effect.all(
-          [
-            started.pipe(Effect.timeoutOption("60 seconds"), Effect.map(Option.getOrNull)),
-            Deferred.await(now).pipe(Effect.timeoutOption("5 seconds")),
-          ],
+          [started, Deferred.await(now).pipe(Effect.timeoutOption("5 seconds"))],
           { concurrency: 2 },
         );
         if (closed) return;
+        const begun =
+          run === null || typeof run === "string"
+            ? run
+            : yield* readBriefly(client.latestRun(agentId)).pipe(
+                Effect.map((latest) => (latest === run.after ? null : latest)),
+                Effect.orElseSucceed(() => null),
+              );
         yield* Effect.forEach(
-          Arr.dedupe([unreadRun, run].filter((id) => id !== null)),
+          Arr.dedupe([unreadRun, begun].filter((id) => id !== null)),
           (runId) => readBriefly(client.cancelRun({ agentId, runId })).pipe(Effect.ignore),
           { discard: true },
         );
@@ -603,11 +634,8 @@ const openSession = Effect.fnUntraced(function* (
     });
 
     const deliver = Effect.gen(function* () {
-      if (onlyFollow) {
-        const run = unreadRun ?? (restarted ? yield* readBriefly(client.latestRun(agentId)) : null);
-        if (run !== null) {
-          return { runs: [run], mayHaveLaterRun: true, startedFrom: null } as const;
-        }
+      if (onlyFollow && unreadRun !== null) {
+        return { runs: [unreadRun], mayHaveLaterRun: true, startedFrom: null } as const;
       }
       return yield* deliverCursorCloudMessage({
         prompt: yield* makePrompt(
@@ -686,7 +714,8 @@ const openSession = Effect.fnUntraced(function* (
 
   const cancelRuns = Effect.fnUntraced(function* (turn: Turn) {
     const { agentId } = turn;
-    if (turn.mayHaveLaterRun) {
+    // With every run read, the follower may be looking up a later one right now.
+    if (turn.mayHaveLaterRun || turn.read >= turn.runs.length) {
       const latest = yield* client.latestRun(agentId);
       if (latest !== null) turn.runs = Arr.dedupe([...turn.runs, latest]);
       turn.mayHaveLaterRun = false;
@@ -715,6 +744,19 @@ const openSession = Effect.fnUntraced(function* (
         providerTurnId: interrupt.providerTurnId,
         timeoutMs: INTERRUPT_TIMEOUT_MS,
       });
+    }
+    const stopped = turn.runs[turn.read];
+    if (stopped !== undefined) {
+      // It may have pushed its branch before it was stopped.
+      yield* client.getRun({ agentId: turn.agentId, runId: stopped }).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.tap((run) =>
+          Effect.sync(() => {
+            turn.branch = pushedBranch(run, turn.view) ?? turn.branch;
+          }),
+        ),
+        Effect.ignore,
+      );
     }
     yield* Effect.uninterruptible(
       Effect.gen(function* () {

@@ -73,15 +73,18 @@ export const resolveCursorCloudStartingPoint = Effect.fn("CursorCloud.resolveSta
 
     const chosen =
       input.branch ?? (yield* git("symbolic-ref", "--quiet", "--short", "HEAD"))?.trim() ?? null;
-    const [local] = chosen
-      ? lines(
-          yield* git(
-            "for-each-ref",
-            "--format=%(refname)%09%(objectname)%09%(upstream:remotename)",
-            `refs/heads/${chosen}`,
-          ),
-        ).filter((line) => line.startsWith(`refs/heads/${chosen}\t`))
-      : [];
+    const localRefs = chosen
+      ? yield* git(
+          "for-each-ref",
+          "--format=%(refname)%09%(objectname)%09%(upstream:remotename)",
+          `refs/heads/${chosen}`,
+        )
+      : "";
+    // Git succeeds with no output for a branch that is not there.
+    if (localRefs === null) {
+      return yield* refuse(`T3 Code could not read the branch ${chosen} with Git. Try again.`);
+    }
+    const local = lines(localRefs).find((line) => line.startsWith(`refs/heads/${chosen}\t`));
     const [, branchTip, upstreamRemote] = local?.split("\t") ?? [];
     // Pickers also offer remote branches, spelled `origin/main`.
     const remoteOfChoice =

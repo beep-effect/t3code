@@ -142,6 +142,7 @@ export function ViewedImages(props: {
   const worksRemotely = useAtomValue(threadWorksRemotelyAtom(props.threadRef));
   const workspaceRoot = worktreePath ?? project?.workspaceRoot ?? null;
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
+  if (worksRemotely) return null;
   const resolved = props.images.map((entry) => ({
     ...entry,
     asset: entry.pending ? null : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),
@@ -178,7 +179,7 @@ export function ViewedImages(props: {
             {asset !== null ? (
               <Pressable
                 onPress={() => {
-                  if (/\.svg$/i.test(path) && !worksRemotely) {
+                  if (/\.svg$/i.test(path)) {
                     navigation.push("ThreadFile", { environmentId, threadId, path });
                   } else if (galleryItems.length > 1 && galleryIndex >= 0) {
                     openImagePreview(navigation, {

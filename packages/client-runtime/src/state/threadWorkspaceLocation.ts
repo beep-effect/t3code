@@ -3,6 +3,7 @@ import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 
 type ProviderLocation = Pick<ServerProvider, "remoteWorkspace">;
+type ProviderAccess = ProviderLocation & Partial<Pick<ServerProvider, "supportedRuntimeModes">>;
 
 /** Whether the provider's agent works on a clone in the provider's cloud, not in the project's folder. */
 export function providerWorksRemotely(provider: ProviderLocation | null | undefined): boolean {
@@ -23,14 +24,29 @@ export function threadProviderSnapshot<
   return providers?.find((provider) => provider.instanceId === instanceId) ?? null;
 }
 
-/** `mode` when the provider runs in it, else the most careful mode the provider does run in. */
-export function supportedRuntimeMode(
+/**
+ * The access mode to save for work that goes to `provider`. A cloud agent refuses a mode it does not
+ * run in. A local provider keeps the user's mode, which the server narrows turn by turn: saving the
+ * narrowed one would lose the choice, and the server refuses a new mode while a turn runs.
+ */
+export function savedRuntimeMode(
   mode: RuntimeMode,
-  supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
+  provider: ProviderAccess | null | undefined,
 ): RuntimeMode {
-  if (supportedRuntimeModes === undefined || supportedRuntimeModes.length === 0) return mode;
-  if (supportedRuntimeModes.includes(mode)) return mode;
-  return RuntimeMode.literals.find((other) => supportedRuntimeModes.includes(other)) ?? mode;
+  const supported = provider?.supportedRuntimeModes;
+  if (!providerWorksRemotely(provider) || supported === undefined) return mode;
+  if (supported.includes(mode)) return mode;
+  return RuntimeMode.literals.find((other) => supported.includes(other)) ?? mode;
+}
+
+/**
+ * Whether the provider leaves the user a mode to choose. The only mode of a provider with one, such
+ * as a cloud agent's Full access, is never kept as the user's choice for another provider.
+ */
+export function offersRuntimeModeChoice(
+  supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
+): boolean {
+  return supportedRuntimeModes?.length !== 1;
 }
 
 /**
@@ -42,16 +58,13 @@ export function nextMessageRuntimeMode(input: {
   /** Undefined for a draft, which has no mode of its own yet. */
   readonly threadMode: RuntimeMode | undefined;
   readonly threadProvider: ProviderLocation | null | undefined;
-  readonly nextProvider:
-    | (ProviderLocation & Partial<Pick<ServerProvider, "supportedRuntimeModes">>)
-    | null
-    | undefined;
+  readonly nextProvider: ProviderAccess | null | undefined;
   readonly defaultMode: RuntimeMode;
 }): RuntimeMode {
   const leavesCloud =
     providerWorksRemotely(input.threadProvider) && !providerWorksRemotely(input.nextProvider);
-  return supportedRuntimeMode(
+  return savedRuntimeMode(
     input.pickedMode ?? (leavesCloud ? undefined : input.threadMode) ?? input.defaultMode,
-    input.nextProvider?.supportedRuntimeModes,
+    input.nextProvider,
   );
 }

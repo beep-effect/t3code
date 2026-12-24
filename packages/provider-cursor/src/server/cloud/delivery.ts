@@ -19,11 +19,14 @@ export interface CursorCloudDelivery {
   readonly startedFrom: CursorCloudStartingPoint | null;
 }
 
+/** `unknown`: the request may have begun a run, or reached one, that Cursor did not name. */
+export type CursorCloudStartedRun = CursorCloudRunId | "unknown" | null;
+
 const ATTEMPTS = 3;
 const PAUSE = "2 seconds";
 
 /** Cursor did not answer, so the request may have taken effect. */
-const outcomeUnknown = (error: CursorCloudError): boolean =>
+export const outcomeUnknown = (error: CursorCloudError): boolean =>
   error.reason === "network" || error.reason === "unknown";
 
 /**
@@ -45,7 +48,9 @@ export const deliverCursorCloudMessage = Effect.fn("CursorCloud.deliverMessage")
   /** Lets a request that carries the message finish even when the turn is stopped meanwhile. */
   readonly request: <A>(
     effect: Effect.Effect<A, CursorCloudError>,
-    startedRun: (answer: A) => CursorCloudRunId | null,
+    startedRun: (answer: A) => CursorCloudStartedRun,
+    /** The agent's newest run right before the request, which the request cannot have started. */
+    latestBefore: CursorCloudRunId | null,
   ) => Effect.Effect<A, CursorCloudError>;
 }): Effect.fn.Return<CursorCloudDelivery, CursorCloudError | E, CursorCloudClient> {
   const client = yield* CursorCloudClient;
@@ -102,8 +107,13 @@ export const deliverCursorCloudMessage = Effect.fn("CursorCloud.deliverMessage")
           }
           yield* input.offer;
           const steered = yield* Effect.result(
-            input.request(client.steerRun(run, prompt.text), (answer) =>
-              answer._tag === "Queued" ? answer.runId : null,
+            input.request(
+              client.steerRun(run, prompt.text),
+              (answer) => {
+                if (answer._tag === "NotDelivered") return null;
+                return answer._tag === "Queued" ? (answer.runId ?? "unknown") : last;
+              },
+              latest,
             ),
           );
           if (Result.isSuccess(steered)) {
@@ -125,7 +135,7 @@ export const deliverCursorCloudMessage = Effect.fn("CursorCloud.deliverMessage")
 
       yield* input.offer;
       const sent = yield* Effect.result(
-        input.request(client.sendMessage(prompt), (runId) => runId),
+        input.request(client.sendMessage(prompt), (runId) => runId, latest),
       );
       if (Result.isSuccess(sent)) {
         return { runs: Arr.append(runs, sent.success), mayHaveLaterRun: false };
@@ -157,6 +167,7 @@ export const deliverCursorCloudMessage = Effect.fn("CursorCloud.deliverMessage")
         idempotencyKey: input.idempotencyKey,
       }),
       (runId) => runId,
+      null,
     )
     .pipe(
       Effect.retry({

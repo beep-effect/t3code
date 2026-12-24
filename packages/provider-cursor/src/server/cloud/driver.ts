@@ -101,7 +101,9 @@ export const CursorCloudDriver: ProviderDriver<CursorCloudSettings, CursorCloudD
     });
     const settings = { ...config, enabled } satisfies CursorCloudSettings;
     const signInInstanceId = ProviderInstanceId.make(config.cursorInstanceId || "cursor");
-    const ownApiKey = processEnv.CURSOR_API_KEY?.trim() || undefined;
+    // Only a key set on this instance: one the server inherited belongs to some other tool.
+    const configured = yield* mergeProviderInstanceEnvironment(environment, {});
+    const ownApiKey = configured.CURSOR_API_KEY?.trim() || undefined;
 
     const readApiKey =
       ownApiKey === undefined
@@ -138,7 +140,11 @@ export const CursorCloudDriver: ProviderDriver<CursorCloudSettings, CursorCloudD
         const read = yield* catalog.read(apiKey).pipe(
           Effect.tapError((error) =>
             Effect.sync(() => {
-              catalogRejected = error.status !== undefined && error.status < 500;
+              catalogRejected =
+                error.status !== undefined &&
+                error.status < 500 &&
+                error.status !== 408 &&
+                error.status !== 429;
             }),
           ),
         );

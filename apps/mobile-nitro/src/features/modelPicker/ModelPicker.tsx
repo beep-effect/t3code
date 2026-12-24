@@ -5,7 +5,10 @@ import {
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { supportedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
+import {
+  offersRuntimeModeChoice,
+  savedRuntimeMode,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
@@ -156,11 +159,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
           picked: settings.runtimeMode,
           selection,
         })
-      : supportedRuntimeMode(
+      : savedRuntimeMode(
           settings.runtimeMode ??
             (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
-          config?.providers.find((provider) => provider.instanceId === selection?.instanceId)
-            ?.supportedRuntimeModes,
+          config?.providers.find((provider) => provider.instanceId === selection?.instanceId),
         ),
   };
 }
@@ -801,7 +803,7 @@ function ModelPickerContent() {
         if (selection) applySelection(withOption(selection, id, value));
       },
       setRuntimeMode: (mode) => {
-        if (target === null) return;
+        if (target === null || !offersRuntimeModeChoice(current?.supportedRuntimeModes)) return;
         if (isDraftTarget(target)) {
           appAtomRegistry.set(targetAtom, { ...target, runtimeMode: mode });
           target.onUpdateRuntimeMode(mode);
