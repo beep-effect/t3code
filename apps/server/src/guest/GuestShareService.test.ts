@@ -52,7 +52,7 @@ import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupServ
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
@@ -60,6 +60,7 @@ import * as GuestShareService from "./GuestShareService.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
+const cloudInstanceId = ProviderInstanceId.make("cloud");
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -101,7 +102,35 @@ const layerConnect = (getHostname: Effect.Effect<string | null>) =>
       withLinkStateLock: (effect) => effect,
     }),
   );
-const layerProviders = ProviderRegistry.layerEmpty;
+const layerProviders = ProviderRegistryMock.layer([
+  {
+    instanceId,
+    driver: adapter.driver,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  },
+  {
+    instanceId: cloudInstanceId,
+    driver: adapter.driver,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    remoteWorkspace: true,
+  },
+]);
 const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-guest-share-" });
 // The real cleanup also closes terminals, previews and devices; these tests only need the files gone.
 const layerCleanup = Layer.effect(
@@ -1223,7 +1252,8 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     const fromUser = `${directory}/from-user.png`;
     const unnamed = `${directory}/unnamed.png`;
     const later = `${directory}/later.png`;
-    for (const path of [shot, fileUrl, fromUser, unnamed, later]) {
+    const fromCloud = `${directory}/from-cloud.png`;
+    for (const path of [shot, fileUrl, fromUser, unnamed, later, fromCloud]) {
       yield* fileSystem.writeFile(path, PNG);
     }
     yield* fileSystem.writeFileString(page, "<script>alert(1)</script>");
@@ -1341,8 +1371,32 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     });
     const forkRun = (yield* orchestrator.getThreadRecords(forkId, ["runs"])).runs.at(-1)!;
     const inFork = { threadId: forkId, runId: forkRun.id };
+    // A cloud agent answered before the thread went on with this host's provider.
+    const cloudRunId = RunId.make("run:cloud");
     yield* eventSink.write({
       events: [
+        {
+          id: EventId.make("event:cloud-run"),
+          type: "run.created" as const,
+          threadId: forkId,
+          runId: cloudRunId,
+          providerInstanceId: cloudInstanceId,
+          occurredAt: now,
+          payload: {
+            ...forkRun,
+            id: cloudRunId,
+            ordinal: forkRun.ordinal + 1,
+            providerInstanceId: cloudInstanceId,
+            status: "completed" as const,
+            completedAt: now,
+          },
+        },
+        item(
+          "item:cloud-image",
+          1,
+          { type: "assistant_message", text: `![Cloud](${fromCloud})` },
+          { threadId: forkId, runId: cloudRunId },
+        ),
         item(
           "item:later-image",
           1,
@@ -1368,7 +1422,7 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
         mimeType: "image/png",
       });
     }
-    for (const path of [page, fromUser, unnamed, `${directory}/missing.png`]) {
+    for (const path of [page, fromUser, fromCloud, unnamed, `${directory}/missing.png`]) {
       assert.equal((yield* Effect.flip(guestShares.media(session, path))).reason, "unavailable");
     }
 

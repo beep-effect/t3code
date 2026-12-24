@@ -1509,6 +1509,16 @@ describe("mobile composer drafts", () => {
       worktreePath: null,
       startFromOrigin: true,
     });
+
+    const cloudSelection = {
+      mode: "local" as const,
+      branch: null,
+      worktreePath: null,
+      cloudBranch: "dev",
+    };
+    updateComposerDraftSettings(key, { workspaceSelection: cloudSelection });
+    retargetNewTaskDraft(key, from, { keepWorktreeBase: true });
+    expect(getComposerDraftSnapshot(key).workspaceSelection).toEqual(cloudSelection);
   });
 
   it("flush waits for pending hydration instead of clobbering disk", async () => {

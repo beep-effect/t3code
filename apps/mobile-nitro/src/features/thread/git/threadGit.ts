@@ -47,6 +47,7 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
   threadEnvironment,
+  threadWorksRemotelyAtom,
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
 import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
@@ -86,7 +87,9 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
   const worktreePath = detailWorktreePath ?? shell?.worktreePath ?? null;
   const workspaceRoot = project?.workspaceRoot || null;
-  const cwd = worktreePath ?? workspaceRoot;
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(threadRef));
+  // A cloud agent's branch is not checked out in the project's folder, so no git action applies.
+  const cwd = worksRemotely ? null : (worktreePath ?? workspaceRoot);
   const target: ThreadGitTarget | null =
     cwd === null || workspaceRoot === null || shell === null
       ? null
@@ -121,6 +124,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   return {
     target,
+    worksRemotely,
     shell,
     status,
     statusError,

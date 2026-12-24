@@ -69,6 +69,7 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
   threadFamilies,
+  threadWorksRemotelyAtom,
 } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -429,6 +430,8 @@ function openMessageLink(
       navigation.push("WorkflowRun", { ...target.run, title: m(msg("Workflow")) });
       return;
     case "loopback":
+      // A cloud agent's localhost is its own machine's, which nothing here can reach.
+      if (appAtomRegistry.get(threadWorksRemotelyAtom(threadRef))) return;
       // Safari would open the phone's own localhost, so these open through the environment's tunnel.
       if (openInspectorPreview !== null) {
         openInspectorPreview({
@@ -457,6 +460,7 @@ function openMessageLink(
       openUrl(target.url);
       return;
     case "file": {
+      if (appAtomRegistry.get(threadWorksRemotelyAtom(threadRef))) return;
       // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
       const path =
         directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory);
@@ -572,6 +576,14 @@ function latestTurnChangingLinkedFile(
     : findLatestTurnChangingFile(checkpoints, paths.relativePath);
 }
 
+/** What a cloud agent's thread cannot do: its files and localhost are not this environment's. */
+const HOST_ACTIONS: ReadonlyArray<MessageLinkMenuItemId> = [
+  "open-on-device",
+  "open-in-diff",
+  "open-file",
+  "save",
+];
+
 /**
  * apps/mobile's long-press menus for a thread's links: a thread link opens or copies its hosted
  * link, a localhost page opens on this device, a file copies its paths. `markdown` is what the
@@ -583,6 +595,7 @@ function threadLinkMenusJson(
   directory: string | null,
   workspaceRoot: string | null,
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
+  worksRemotely: boolean,
   resolve: MessageResolver,
 ): string {
   // Bare URLs are links too: the renderer autolinks them, minus the sentence's punctuation.
@@ -612,7 +625,7 @@ function threadLinkMenusJson(
         ...paths,
         changed: latestTurnChangingLinkedFile(paths, checkpoints) !== null,
       },
-    );
+    ).filter((id) => !worksRemotely || !HOST_ACTIONS.includes(id));
     if (ids.length === 0) continue;
     menus.push({
       url,
@@ -974,7 +987,10 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         openLink(url);
       } else if (mention.kind === "model") {
         void showAlert(mention.title, mention.details);
-      } else if (mention.instructionsPath !== undefined) {
+      } else if (
+        mention.instructionsPath !== undefined &&
+        !appAtomRegistry.get(threadWorksRemotelyAtom(threadRef))
+      ) {
         const paths = threadFilePaths(
           mention.instructionsPath,
           threadWorkspaceRoot(threadRef),
@@ -987,14 +1003,16 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
 
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(threadRef));
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
       environmentId: threadRef.environmentId,
       threadId: threadRef.threadId,
       workspaceRoot,
       directory,
+      worksRemotely,
     }),
-    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
+    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory, worksRemotely],
   );
 
   const { gallery, inlineAssets, videoLinks } = useMemo(() => {
@@ -1075,7 +1093,15 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
   const linkMenusJson = useMemo(() => {
     const links = hasLinkMenus
-      ? threadLinkMenusJson(text, threadRef, directory, workspaceRoot, checkpoints ?? [], m)
+      ? threadLinkMenusJson(
+          text,
+          threadRef,
+          directory,
+          workspaceRoot,
+          checkpoints ?? [],
+          worksRemotely,
+          m,
+        )
       : "";
     if (!videoLinks?.aliases.length) return links;
     // Default menus copy the rendered destination, even during streaming.
@@ -1087,7 +1113,17 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       items.push({ id: "share-video", label: m(msg("Share link")), icon: "square.and.arrow.up" });
     }
     return joinLinksJson(JSON.stringify(videoLinks.aliases.map((url) => ({ url, items }))), links);
-  }, [hasLinkMenus, text, videoLinks, threadRef, directory, workspaceRoot, checkpoints, m]);
+  }, [
+    hasLinkMenus,
+    text,
+    videoLinks,
+    threadRef,
+    directory,
+    workspaceRoot,
+    checkpoints,
+    worksRemotely,
+    m,
+  ]);
   const onLinkMenuAction = useCallback(
     (url: string, id: string) => {
       const target = videoLinks?.targets.get(url);

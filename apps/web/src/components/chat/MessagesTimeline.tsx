@@ -50,6 +50,7 @@ import { flushSync } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useThreadWorksRemotely } from "~/hooks/useThreadWorksRemotely";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
@@ -586,6 +587,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
+  const worksRemotely = useThreadWorksRemotely(citationThreadRef);
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
   const visibleMinimapStrips = useRef(new Set<HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
@@ -1499,6 +1501,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    worksRemotely,
     readAloudEnabled: readAloudSettings.provider !== "off",
     markdownCwd,
     resolvedTheme,

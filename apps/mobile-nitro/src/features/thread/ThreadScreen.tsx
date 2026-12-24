@@ -423,6 +423,13 @@ function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
   return next;
 }
 
+const LOCAL_CHECKOUT_INSPECTOR_PANES: ReadonlyArray<string> = [
+  "files",
+  "git",
+  "review",
+  "terminal",
+];
+
 type ThreadInspectorMode =
   | "files"
   | "git"
@@ -595,8 +602,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     threadCanChangeProject(shell);
   const hostPressure = useThreadHostPressureNote(environmentId, threadId);
 
-  const { cwd } = useThreadWorkspace(threadRef);
+  const { cwd, worksRemotely } = useThreadWorkspace(threadRef);
   const activeInspectorMode: ThreadInspectorMode = (() => {
+    if (worksRemotely) {
+      return chosenInspectorMode === null ||
+        LOCAL_CHECKOUT_INSPECTOR_PANES.includes(chosenInspectorMode) ||
+        (chosenInspectorMode === "preview" && previewTarget === null)
+        ? "agents"
+        : chosenInspectorMode;
+    }
     if (chosenInspectorMode !== null) {
       if (chosenInspectorMode === "files" && cwd === null) return "git";
       if (chosenInspectorMode === "preview" && previewTarget === null) {
@@ -647,8 +661,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const threadInspectorShortcuts = useMemo(
     () =>
-      canUseInspectorColumn ? (["agents", "files", "terminal", "review"] as const) : ([] as const),
-    [canUseInspectorColumn],
+      !canUseInspectorColumn
+        ? ([] as const)
+        : worksRemotely
+          ? (["agents"] as const)
+          : (["agents", "files", "terminal", "review"] as const),
+    [canUseInspectorColumn, worksRemotely],
   );
   useHardwareKeyboardCommand(threadInspectorShortcuts, (command) => {
     if (!canUseInspectorColumn) return false;
@@ -716,7 +734,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ?.workspacePreparation?.type === "worktree",
     [projection],
   );
-  const editorCwd = requiresWorktreePath ? (worktreePath ?? shell?.worktreePath ?? null) : cwd;
+  const editorCwd =
+    requiresWorktreePath && !worksRemotely ? (worktreePath ?? shell?.worktreePath ?? null) : cwd;
   const openInDevin = async () => {
     if (editorCwd === null || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       return;
@@ -1113,7 +1132,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   },
                 },
               ]),
-        ],
+        ].filter((pane) => !worksRemotely || !LOCAL_CHECKOUT_INSPECTOR_PANES.includes(pane.key)),
       };
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
@@ -1250,13 +1269,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : { title, subtitle };
 
   const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
-  const openThreadReview = useCallback(
-    () =>
-      canUseInspectorColumn
-        ? openInspectorMode("review")
-        : navigation.push("ThreadReview", { environmentId, threadId }),
-    [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
-  );
+  const openThreadReview = useCallback(() => {
+    if (worksRemotely) return;
+    if (canUseInspectorColumn) openInspectorMode("review");
+    else navigation.push("ThreadReview", { environmentId, threadId });
+  }, [
+    canUseInspectorColumn,
+    environmentId,
+    navigation,
+    openInspectorMode,
+    threadId,
+    worksRemotely,
+  ]);
   const toggleAgentsInspector = useCallback(
     () => toggleInspectorMode("agents"),
     [toggleInspectorMode],
@@ -1439,6 +1463,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           activeWorkStartedAt={activeWorkStartedAt}
           hasSubagents={hasSubagents}
           cwd={cwd}
+          worksRemotely={worksRemotely}
           canQuoteBase={hasComposer && canOperate}
           openAgents={openAgents}
           contentSidesLeft={contentSides.left}
@@ -1534,6 +1559,7 @@ interface ThreadTimelinePaneProps {
   readonly activeWorkStartedAt: string | null;
   readonly hasSubagents: boolean;
   readonly cwd: string | null;
+  readonly worksRemotely: boolean;
   readonly canQuoteBase: boolean;
   readonly openAgents: () => void;
   readonly contentSidesLeft: number;
@@ -1558,6 +1584,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     activeWorkStartedAt,
     hasSubagents,
     cwd,
+    worksRemotely,
     canQuoteBase,
     openAgents,
     contentSidesLeft,
@@ -1695,7 +1722,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const setupTurnStarted = latestRun?.startedAt != null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
     () =>
-      worktreeSetupSnapshot === null
+      worktreeSetupSnapshot === null || worksRemotely
         ? null
         : {
             snapshot: worktreeSetupSnapshot,
@@ -1709,10 +1736,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
               ),
             onWorkLocally: null,
           },
-    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
+    [worktreeSetupSnapshot, worksRemotely, setupTurnStarted, environmentId, threadId],
   );
   const preparingWorktree =
-    worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);
+    !worksRemotely &&
+    worktreeSetupProps === null &&
+    (latestRun?.status === "preparing" || shellPreparing);
 
   useEffect(() => {
     syncWorktreeSetupDetails(worktreeSetupProps);

@@ -107,7 +107,7 @@ function QuestionText(props: {
       link.path,
       appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory,
     );
-    if (path === null) return;
+    if (path === null || props.workspaceRoot === null) return;
     navigation.navigate("ThreadFile", {
       environmentId: String(props.environmentId),
       threadId: String(props.threadId),

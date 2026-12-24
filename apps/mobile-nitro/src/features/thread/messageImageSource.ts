@@ -21,6 +21,8 @@ export interface MessageImageContext {
   readonly threadId: ThreadId | undefined;
   readonly workspaceRoot: string | null;
   readonly directory?: string | null;
+  /** The agent's files are on another machine, so a path never names a host file. */
+  readonly worksRemotely?: boolean;
 }
 
 export type ResolvedMessageMedia =
@@ -114,6 +116,7 @@ export function resolveMessageMedia(
     if (mediaMimeTypeFromExtension(ext) === null) {
       return { kind: "file-link", href: normalized, label: alt || basename };
     }
+    if (context.worksRemotely) return { kind: "unavailable", alt };
   }
 
   const media = resolveMediaSource(normalized, {

@@ -19,6 +19,7 @@ import {
   isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
@@ -108,6 +109,7 @@ import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -475,6 +477,7 @@ export const layer: Layer.Layer<
   | ProjectService.ProjectService
   | ProjectStore.ProjectStoreV2
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderAuthService.ProviderAuthService
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
@@ -508,6 +511,15 @@ export const layer: Layer.Layer<
       worktreeRestore.markSetupPending,
     );
     const findRemovedWorktree = yield* makeFindRemovedWorktree();
+    const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+    const isWorktreeGone = Effect.fnUntraced(function* (
+      thread: Pick<OrchestrationV2AppThread, "worktreePath" | "branch">,
+    ) {
+      const { worktreePath } = thread;
+      if (worktreePath === null) return false;
+      const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
+      return !exists || Option.contains(yield* findRemovedWorktree(thread), worktreePath);
+    });
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -1017,8 +1029,14 @@ export const layer: Layer.Layer<
       if (projection.thread.deletedAt != null || run.status !== "starting") {
         return;
       }
+      const inCloud = yield* ProviderAdapterRegistry.worksOutsideCheckout(adapters, run);
+      // A cloud agent needs no folder here, so a removed worktree stays removed for it.
+      const appThread =
+        inCloud && (yield* isWorktreeGone(projection.thread))
+          ? { ...projection.thread, worktreePath: null }
+          : projection.thread;
       const resolvePolicy = runtimePolicy
-        .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
+        .resolve({ thread: appThread, modelSelection: run.modelSelection })
         .pipe(Effect.result);
       // A project can gain folders while queued. Check the actual grants before any startup
       // writes and use that same policy so a removed folder stays revoked.
@@ -1394,6 +1412,7 @@ export const layer: Layer.Layer<
       // removed; the next message recreates it. Automatic compactions restore it as before, so
       // a finished thread never gets this error without anyone asking to compact.
       if (
+        !inCloud &&
         isCompactionCommandMessage(providerMessage) &&
         idleCompactionOf(providerMessage) === undefined &&
         Option.isSome(yield* findRemovedWorktree(projection.thread))
@@ -1432,7 +1451,9 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      const recreateResult = yield* Effect.result(
+        inCloud ? Effect.undefined : restoreMissingWorktree(projection.thread),
+      );
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
@@ -1454,7 +1475,8 @@ export const layer: Layer.Layer<
       if (recreateResult.success !== undefined)
         yield* worktreeRestore.markSetupPending(recreateResult.success.worktreePath);
       const recreated =
-        recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
+        recreateResult.success ??
+        (inCloud ? undefined : yield* worktreeRestore.pendingSetup(projection.thread));
       if (recreated !== undefined) {
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
@@ -1636,7 +1658,7 @@ export const layer: Layer.Layer<
         run.startedAt !== null
           ? Effect.void
           : yield* runExecution.forkBaseline({
-              appThread: projection.thread,
+              appThread,
               run,
               checkpointScope,
               sourceOrdinalWithinScope,
@@ -1651,7 +1673,7 @@ export const layer: Layer.Layer<
         providerSessions.open({
           threadId: projection.thread.id,
           initialTurnAllowsPromptSuggestions: canSuggestPrompt({
-            appThread: projection.thread,
+            appThread,
             message,
             resume: manualResume,
             restartContinuationOfRunId: run.restartContinuationOfRunId,
@@ -3677,7 +3699,7 @@ export const layer: Layer.Layer<
         : session;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
-        appThread: projection.thread,
+        appThread,
         providerSessionId,
         session: deliverySession,
         run: runningRun,

@@ -222,7 +222,7 @@ export interface CheckpointServiceV2Shape {
     /** The run materializing the baseline: its root node, and when it was requested. */
     readonly nodeId: NodeId;
     readonly capturedAt: DateTime.Utc;
-    /** Records a missing checkpoint without touching git, for side chats sharing a parent's worktree. */
+    /** Records a missing checkpoint without touching git, for a run whose edits are not this folder's. */
     readonly forceMissing?: boolean;
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
   readonly capture: (input: {

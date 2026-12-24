@@ -50,6 +50,17 @@ const EFFORT_CHOICES = [
   { id: "xhigh", label: msg({ context: "reasoning level" })`Extra High` },
 ] as const;
 
+const CURSOR_PRESETS: ReadonlyArray<DescriptorPreset<string | Msg>> = [
+  {
+    id: "reasoning",
+    label: msg({ context: "model option name" })`Reasoning`,
+    type: "select",
+    choices: EFFORT_CHOICES,
+  },
+  { id: "fastMode", label: msg({ context: "model option name" })`Fast Mode`, type: "boolean" },
+  { id: "thinking", label: msg({ context: "model option name" })`Thinking`, type: "boolean" },
+];
+
 const DESCRIPTOR_PRESETS_BY_KIND: Partial<
   Record<ProviderDriverKind, ReadonlyArray<DescriptorPreset<string | Msg>>>
 > = {
@@ -86,16 +97,8 @@ const DESCRIPTOR_PRESETS_BY_KIND: Partial<
     { id: "fastMode", label: msg({ context: "model option name" })`Fast Mode`, type: "boolean" },
     { id: "thinking", label: msg({ context: "model option name" })`Thinking`, type: "boolean" },
   ],
-  [ProviderDriverKind.make("cursor")]: [
-    {
-      id: "reasoning",
-      label: msg({ context: "model option name" })`Reasoning`,
-      type: "select",
-      choices: EFFORT_CHOICES,
-    },
-    { id: "fastMode", label: msg({ context: "model option name" })`Fast Mode`, type: "boolean" },
-    { id: "thinking", label: msg({ context: "model option name" })`Thinking`, type: "boolean" },
-  ],
+  [ProviderDriverKind.make("cursor")]: CURSOR_PRESETS,
+  [ProviderDriverKind.make("cursorCloud")]: CURSOR_PRESETS,
   [ProviderDriverKind.make("githubCopilot")]: [
     {
       id: "reasoningEffort",
@@ -307,6 +310,7 @@ const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, strin
   [ProviderDriverKind.make("codex")]: "gpt-6.7-codex-ultra-preview",
   [ProviderDriverKind.make("claudeAgent")]: "claude-sonnet-5",
   [ProviderDriverKind.make("cursor")]: "claude-sonnet-4-6",
+  [ProviderDriverKind.make("cursorCloud")]: "claude-sonnet-4-6",
   [ProviderDriverKind.make("opencode")]: "openai/gpt-5",
   [ProviderDriverKind.make("githubCopilot")]: "claude-sonnet-5.6",
   [ProviderDriverKind.make("pi")]: "anthropic/claude-sonnet-5",

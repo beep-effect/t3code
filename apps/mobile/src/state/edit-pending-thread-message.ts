@@ -3,11 +3,13 @@ import { getMessages, msg } from "gt-react-native";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
+import { serverEnvironment } from "./server";
 import {
   confirmThreadOutboxMessageQueued,
   threadOutboxRevision,
   type QueuedThreadMessage,
 } from "./thread-outbox";
+import { handedBackRuntimeMode } from "./thread-outbox-model";
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   flushComposerDrafts,
@@ -60,7 +62,10 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
     }
     updateComposerDraftSettings(draftKey, {
       ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),
-      ...(message.runtimeMode ? { runtimeMode: message.runtimeMode } : {}),
+      ...handedBackRuntimeMode(
+        message,
+        appAtomRegistry.get(serverEnvironment.configValueAtom(message.environmentId))?.providers,
+      ),
       ...(message.interactionMode ? { interactionMode: message.interactionMode } : {}),
       ...(message.freshContext ? { freshContext: true } : {}),
     });

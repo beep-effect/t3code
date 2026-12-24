@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   CheckpointId,
+  GitRefName,
   MessageId,
   NodeId,
   PositiveInt,
@@ -185,6 +186,13 @@ export const ProviderAdapterEvent = Schema.Union([
     changes: Schema.Array(
       Schema.Struct({ id: Schema.String, from: Schema.String, to: Schema.String }),
     ),
+  }),
+  /** The agent pushed its work to this branch from a checkout that is not on this machine. */
+  Schema.Struct({
+    type: Schema.Literal("thread_branch.updated"),
+    driver: ProviderDriverKind,
+    threadId: ThreadId,
+    branch: GitRefName,
   }),
   Schema.Struct({
     type: Schema.Literal("provider_turn.updated"),

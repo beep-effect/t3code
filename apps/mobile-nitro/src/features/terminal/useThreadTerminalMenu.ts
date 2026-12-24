@@ -24,6 +24,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  threadWorksRemotelyAtom,
 } from "../../state/threads.ts";
 import type { MenuItem } from "../../ui/NavigationBar.tsx";
 import { msg } from "gt-i18n";
@@ -43,7 +44,7 @@ import {
 /**
  * apps/mobile's thread Terminal menu (threadTerminalMenu): the thread's live shells and a new one
  * first, then the project's scripts, as rows of the thread bar's menu. Empty without terminal
- * access.
+ * access and for a cloud agent's thread.
  */
 export function useThreadTerminalMenu(input: {
   readonly threadRef: ScopedThreadRef;
@@ -63,8 +64,11 @@ export function useThreadTerminalMenu(input: {
   );
   const settings = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.settings;
   const { sessions } = useKnownTerminalSessions({ environmentId, threadId });
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(threadRef));
   const workspaceRoot = project?.workspaceRoot ?? null;
-  if (workspaceRoot === null || project === null || (!canRead && !canOperate)) return [];
+  if (worksRemotely || workspaceRoot === null || project === null || (!canRead && !canOperate)) {
+    return [];
+  }
 
   const menuSessions = buildTerminalMenuSessions(
     { knownSessions: sessions ?? [], workspaceRoot },

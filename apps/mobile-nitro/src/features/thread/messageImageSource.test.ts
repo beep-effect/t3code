@@ -133,6 +133,17 @@ describe("resolveMessageMedia", () => {
     });
   });
 
+  it.each(["./assets/logo.png", "/workspace/after.png", "/workspace/demo.mp4"])(
+    "never reads a cloud agent's %s from the host",
+    (path) => {
+      const context = { ...baseContext, worksRemotely: true };
+      expect(resolveMessageMedia(path, "Media", context)).toEqual({
+        kind: "unavailable",
+        alt: "Media",
+      });
+    },
+  );
+
   it("routes video embeds and non-media workspace file embeds appropriately", () => {
     expect(resolveMessageMedia("/tmp/recording.mp4", "Demo", baseContext)).toMatchObject({
       kind: "environment-video",

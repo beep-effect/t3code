@@ -752,6 +752,7 @@ function ThreadRouteContent(
     selectedThreadCreation,
     selectedThreadDetailRef,
     selectedThreadProject,
+    selectedThreadWorksRemotely,
     selectedEnvironmentConnection,
   } = useThreadSelection();
   useRememberThreadProject(selectedThreadProject);
@@ -1286,8 +1287,11 @@ function ThreadRouteContent(
     tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
     gitStatus: gitStatus.data,
     gitOperationLabel: gitState.gitOperationLabel,
+    worksRemotely: selectedThreadWorksRemotely,
     canOpenTerminal:
-      Boolean(selectedThreadProject?.workspaceRoot) && (canReadTerminal || canOperateTerminal),
+      !selectedThreadWorksRemotely &&
+      Boolean(selectedThreadProject?.workspaceRoot) &&
+      (canReadTerminal || canOperateTerminal),
     canOperateTerminal,
     canOpenFiles: Boolean(selectedThreadProject?.workspaceRoot),
     projectScripts: selectedThreadProject
@@ -1334,7 +1338,8 @@ function ThreadRouteContent(
     preparing:
       composer.selectedThreadActivityRun?.status === "preparing" ||
       selectedThread?.runtime?.status === "preparing" ||
-      (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
+      (!selectedThreadWorksRemotely &&
+        selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
     hasWorktree: selectedThread?.worktreePath != null,
     retryablePreparation,
@@ -1468,7 +1473,7 @@ function ThreadRouteContent(
   const creationState = ((): ThreadDetailScreenProps["creationState"] => {
     if (selectedThreadCreation === null) {
       return awaitingBootstrapTurn
-        ? { kind: "preparing", preparingWorktree: true, serverOwned: true }
+        ? { kind: "preparing", preparingWorktree: !selectedThreadWorksRemotely, serverOwned: true }
         : null;
     }
     if (selectedThreadCreation.outcome?.kind === "failed") {
@@ -1480,7 +1485,9 @@ function ThreadRouteContent(
     }
     return {
       kind: "preparing",
-      preparingWorktree: selectedThreadCreation.message.creation?.workspaceMode === "worktree",
+      preparingWorktree:
+        !selectedThreadWorksRemotely &&
+        selectedThreadCreation.message.creation?.workspaceMode === "worktree",
       serverOwned: false,
     };
   })();

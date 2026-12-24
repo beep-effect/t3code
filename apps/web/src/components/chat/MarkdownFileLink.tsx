@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { useFileMetadata } from "../../hooks/useFileMetadata";
+import { useThreadWorksRemotely } from "../../hooks/useThreadWorksRemotely";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import {
@@ -82,13 +83,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   copyMarkdown,
   theme,
   threadRef,
-  onOpen,
+  onOpen: onOpenOnHost,
   onOpenInPanel,
   resolveOpenInDiff,
   openInEditorMenuLabel,
-  onOpenInBrowser,
-  onOpenMedia,
-  onReveal,
+  onOpenInBrowser: onOpenInBrowserOnHost,
+  onOpenMedia: onOpenHostMedia,
+  onReveal: onRevealOnHost,
   revealLabel,
   onDownload,
   onCopyFile,
@@ -98,7 +99,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 }: MarkdownFileLinkProps) {
   const m = useMessages();
   const gt = useGT();
-  const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
+  // A cloud agent's path names a file on its own machine, not on this host.
+  const worksRemotely = useThreadWorksRemotely(threadRef ?? null);
+  const onOpen = worksRemotely ? undefined : onOpenOnHost;
+  const onOpenInBrowser = worksRemotely ? undefined : onOpenInBrowserOnHost;
+  const onOpenMedia = worksRemotely ? undefined : onOpenHostMedia;
+  const onReveal = worksRemotely ? undefined : onRevealOnHost;
+  const nativeDrag = useNativeFileDrag(worksRemotely ? null : environmentId, resolveDragPath);
   const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
   const handleOpenInEditor = () => {
     if (!onOpen) {

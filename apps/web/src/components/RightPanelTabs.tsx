@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import * as Atom from "effect/reactivity/Atom";
 import { useProjects, useServerConfigs } from "~/state/entities";
+import { CLOUD_FILES_UNAVAILABLE } from "./BranchToolbar.logic";
 import { environmentThreadShells } from "~/state/threads";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
@@ -187,6 +188,8 @@ export interface RightPanelTabsProps {
   terminalAvailable: boolean;
   diffAvailable: boolean;
   filesAvailable: boolean;
+  /** The agent works in its provider's cloud: why terminal, files and diff are not available. */
+  worksRemotely?: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
@@ -382,6 +385,7 @@ function RightPanelEmptyState(props: {
   terminalAvailable: boolean;
   diffAvailable: boolean;
   filesAvailable: boolean;
+  worksRemotely: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
@@ -407,7 +411,9 @@ function RightPanelEmptyState(props: {
       icon: TerminalSquare,
       shortcut: "T",
       available: props.terminalAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
+      disabledReason: messages(
+        props.worksRemotely ? CLOUD_FILES_UNAVAILABLE : SURFACE_UNAVAILABLE_HINTS.terminal,
+      ),
       onClick: props.onAddTerminal,
     },
     {
@@ -415,7 +421,9 @@ function RightPanelEmptyState(props: {
       icon: Files,
       shortcut: "F",
       available: props.filesAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
+      disabledReason: messages(
+        props.worksRemotely ? CLOUD_FILES_UNAVAILABLE : SURFACE_UNAVAILABLE_HINTS.files,
+      ),
       onClick: props.onAddFiles,
     },
     {
@@ -423,7 +431,9 @@ function RightPanelEmptyState(props: {
       icon: FileDiff,
       shortcut: "D",
       available: props.diffAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
+      disabledReason: messages(
+        props.worksRemotely ? CLOUD_FILES_UNAVAILABLE : SURFACE_UNAVAILABLE_HINTS.diff,
+      ),
       onClick: props.onAddDiff,
     },
     {
@@ -1381,7 +1391,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       icon: TerminalSquare,
       shortcut: "T",
       available: props.terminalAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
+      disabledReason: messages(
+        props.worksRemotely ? CLOUD_FILES_UNAVAILABLE : SURFACE_DISABLED_REASONS.terminal,
+      ),
       onClick: props.onAddTerminal,
     },
     {
@@ -1389,7 +1401,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       icon: Files,
       shortcut: "F",
       available: props.filesAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.files),
+      disabledReason: messages(
+        props.worksRemotely ? CLOUD_FILES_UNAVAILABLE : SURFACE_DISABLED_REASONS.files,
+      ),
       onClick: props.onAddFiles,
     },
     {
@@ -1397,7 +1411,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       icon: FileDiff,
       shortcut: "D",
       available: props.diffAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
+      disabledReason: messages(
+        props.worksRemotely ? CLOUD_FILES_UNAVAILABLE : SURFACE_DISABLED_REASONS.diff,
+      ),
       onClick: props.onAddDiff,
     },
     {
@@ -2002,6 +2018,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}
             filesAvailable={props.filesAvailable}
+            worksRemotely={props.worksRemotely === true}
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}

@@ -256,6 +256,10 @@ interface ComposerSendInput {
   readonly phase: SessionPhase;
   readonly runtimeMode: RuntimeMode;
   readonly sendEnvMode: DraftThreadEnvMode;
+  /** The workspace the thread was set to, which a cloud model leaves alone. */
+  readonly chosenEnvMode: DraftThreadEnvMode;
+  /** The first message goes to an agent that starts from the picked branch in its provider's cloud. */
+  readonly startsInCloud: boolean;
   /** Tracked repositories a new worktree takes; undefined leaves the choice to the server. */
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly startFromOrigin: boolean;
@@ -362,6 +366,8 @@ export function useComposerSend(input: ComposerSendInput) {
     phase,
     runtimeMode,
     sendEnvMode,
+    chosenEnvMode,
+    startsInCloud,
     worktreeRepositories,
     startFromOrigin,
     localCheckoutBranchMismatch,
@@ -446,6 +452,7 @@ export function useComposerSend(input: ComposerSendInput) {
     composerRef,
     promptRef,
     runtimeMode,
+    providerInstanceEntries,
     startFromOrigin,
     worktreeRepositories,
     resetLocalDispatch,
@@ -1093,6 +1100,7 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
+    const sendWorktreePath = startsInCloud ? null : activeThread.worktreePath;
     let projectIsGitRepo = knownIsGitRepo;
     if (
       knownIsGitRepo === undefined &&
@@ -1100,7 +1108,7 @@ export function useComposerSend(input: ComposerSendInput) {
         .worktreeLaunchWithoutBaseRef !== true &&
       sendEnvMode === "worktree" &&
       !activeThreadBranch &&
-      !activeThread.worktreePath &&
+      !sendWorktreePath &&
       !activeProjectIsScratch
     ) {
       // Older environments require a base ref in every worktree launch.
@@ -1144,7 +1152,7 @@ export function useComposerSend(input: ComposerSendInput) {
       isServerThread,
       activeMessageCount,
       sendEnvMode,
-      worktreePath: activeThread.worktreePath,
+      worktreePath: sendWorktreePath,
       activeThreadBranch,
       projectIsGitRepo,
       plainProjectBaseBranch,
@@ -1158,15 +1166,19 @@ export function useComposerSend(input: ComposerSendInput) {
     if (missingWorktreeBaseBranch) {
       setThreadError(
         threadIdForSend,
-        m(msg("Select a base branch before sending in New worktree mode.")),
+        startsInCloud
+          ? m(msg("Select a base branch before sending."))
+          : m(msg("Select a base branch before sending in New worktree mode.")),
       );
       return;
     }
+    // The server starts a cloud agent from this base without a worktree here.
     const prepareWorktree = baseBranchForWorktree !== null;
+    const createsWorktree = !startsInCloud && (prepareWorktree || multipleModelSelections !== null);
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (prepareWorktree || multipleModelSelections !== null) {
+    if (createsWorktree) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1514,14 +1526,14 @@ export function useComposerSend(input: ComposerSendInput) {
     } else if (isCurrentRouteThread()) {
       beginLocalDispatch({
         providerInstanceId: ctxSelectedModelSelection.instanceId,
-        preparingWorktree: multipleModelSelections !== null || prepareWorktree,
+        preparingWorktree: createsWorktree,
         submissionIntent:
           submissionIntent === "background" && !isLocalDraftThread
             ? "foreground"
             : submissionIntent,
       });
       beginWorktreeSetup(
-        multipleModelSelections === null && prepareWorktree
+        multipleModelSelections === null && createsWorktree
           ? { environmentId, threadId: threadIdForSend }
           : null,
       );
@@ -1687,8 +1699,13 @@ export function useComposerSend(input: ComposerSendInput) {
                       modelSelection: threadCreateModelSelection,
                       runtimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
-                      branch: activeThreadBranch,
-                      worktreePath: activeThread.worktreePath,
+                      // A base picked for another mode is not what this folder has checked out; the
+                      // server reads the real branch.
+                      branch:
+                        sendEnvMode === "local" && sendWorktreePath === null
+                          ? null
+                          : activeThreadBranch,
+                      worktreePath: sendWorktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
                     },
@@ -1764,7 +1781,7 @@ export function useComposerSend(input: ComposerSendInput) {
             await handleNewThread(
               scopeProjectRef(activeProject.environmentId, activeProject.id),
               resolveBackgroundDraftWorkspaceOptions({
-                envMode: sendEnvMode,
+                envMode: startsInCloud ? chosenEnvMode : sendEnvMode,
                 branch: activeThreadBranch,
                 startFromOrigin,
               }),

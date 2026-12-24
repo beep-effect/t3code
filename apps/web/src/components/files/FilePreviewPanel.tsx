@@ -50,7 +50,9 @@ import {
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "./useEditableAfterHighlight";
+import { useThreadWorksRemotely } from "~/hooks/useThreadWorksRemotely";
 import { useFilesystemReadAccess } from "~/state/filesystem";
+import { CLOUD_FILES_UNAVAILABLE } from "../BranchToolbar.logic";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -1558,6 +1560,8 @@ function initialExplorerOpen(): boolean {
 }
 
 export default function FilePreviewPanel(props: FilePreviewPanelProps) {
+  const messages = useMessages();
+  const worksRemotely = useThreadWorksRemotely(props.threadRef);
   const relativePath =
     props.attachment === undefined
       ? resolveFilePreviewPath(props.relativePath, props.cwd)
@@ -1566,6 +1570,13 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
     props.attachment === undefined && relativePath !== null
       ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
       : null;
+  if (worksRemotely && props.attachment === undefined) {
+    return (
+      <p className="m-auto px-6 text-center text-muted-foreground text-sm">
+        {messages(CLOUD_FILES_UNAVAILABLE)}
+      </p>
+    );
+  }
   return (
     <PreviewPositionKey value={positionKey}>
       <FilePreviewPanelContent {...props} />

@@ -1,5 +1,9 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  providerWorksRemotely,
+  savedRuntimeMode,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
@@ -131,6 +135,22 @@ export const newChatReadyAtom = Atom.family((key: string) =>
   ),
 );
 
+/** A cloud agent starts from the picked branch even while the draft's local mode is "local". */
+function pendingDraftBranch(
+  get: Atom.AtomContext,
+  draft: NonNullable<ComposerDraft["newChat"]>,
+): string | null {
+  if (draft.workspaceMode !== "local" || draft.baseBranch === null) return draft.baseBranch;
+  const config = get(serverEnvironment.configValueAtom(draft.environmentId));
+  const selection =
+    get(composerSettingsAtom(draft)).modelSelection ??
+    defaultNewThreadModel(config, get(environmentProjects.projectAtom(draft)));
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === selection?.instanceId,
+  );
+  return providerWorksRemotely(provider) ? draft.baseBranch : null;
+}
+
 /** `activeDraftKey` is the composer key of the draft open beside the list, which it leaves out. */
 export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined) => {
   const saved = Atom.map(composerDraftsAtom, (drafts) =>
@@ -156,7 +176,7 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
           draft: newChat,
           environmentId: newChat.environmentId,
           projectId: newChat.projectId,
-          branch: newChat.workspaceMode === "local" ? null : newChat.baseBranch,
+          branch: pendingDraftBranch(get, newChat),
           title: newChatTitle(text, attachments),
         },
       ];
@@ -269,6 +289,14 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   });
 }
 
+/** A cloud agent starts from one branch, so picking it leaves the draft's pull request. */
+export function selectCloudBaseBranch(baseBranch: string): void {
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current === null) return;
+  const { pullRequestReference: _left, ...rest } = current;
+  appAtomRegistry.set(newChatDraftAtom, { ...rest, baseBranch });
+}
+
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {
   return resolveProjectSettings(
     config?.settings ?? DEFAULT_SERVER_SETTINGS,
@@ -361,15 +389,23 @@ export async function startNewChat(input: {
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
-  const runtimeMode =
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === modelSelection.instanceId,
+  );
+  const runtimeMode = savedRuntimeMode(
     settings.runtimeMode !== undefined &&
-    managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
+      managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
       ? settings.runtimeMode
-      : defaultNewThreadRuntimeMode(config, project);
+      : defaultNewThreadRuntimeMode(config, project),
+    provider,
+  );
+  const worksRemotely = input.isGitRepo !== false && providerWorksRemotely(provider);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const workspaceMode = worksRemotely
+    ? "worktree"
+    : canWorktree
+      ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+      : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const startFromOrigin =
@@ -405,7 +441,7 @@ export async function startNewChat(input: {
     workspaceMode,
     branch,
     startFromOrigin,
-    ...(workspaceMode === "worktree" && draft.repositories !== null
+    ...(workspaceMode === "worktree" && !worksRemotely && draft.repositories !== null
       ? { repositories: draft.repositories }
       : {}),
     createdAt: new Date().toISOString(),

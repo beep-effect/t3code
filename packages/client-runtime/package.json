@@ -209,6 +209,7 @@
     "./state/home-project-scopes": "./src/state/homeProjectScopes.ts",
     "./state/thread-order-hold": "./src/state/threadOrderHold.ts",
     "./state/thread-provider-instance": "./src/state/threadProviderInstance.ts",
+    "./state/thread-workspace-location": "./src/state/threadWorkspaceLocation.ts",
     "./state/thread-order": "./src/state/threadOrder.ts",
     "./state/thread-relationships": "./src/state/threadRelationships.ts",
     "./state/thread-checkpoints": "./src/state/threadCheckpoints.ts",

@@ -41,7 +41,13 @@ const MANIFEST_LABELS: ReadonlyMap<string, string> = new Map(
 
 // Drivers with no bundled catalog, whose model lists come from the vendor. OpenCode, Pi, fx,
 // and ACP agents list the user's own configuration.
-const VENDOR_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["cursor", "grok", "kiro", "muse"]);
+const VENDOR_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
+  "cursor",
+  "cursorCloud",
+  "grok",
+  "kiro",
+  "muse",
+]);
 
 // Claude sign-ins that reach the models through a cloud deployment or a gateway.
 const CLAUDE_INDIRECT_AUTH: ReadonlySet<string> = new Set(["bedrock", "cloudProvider"]);

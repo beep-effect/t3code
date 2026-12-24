@@ -12,6 +12,10 @@ import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/envir
 import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  providerWorksRemotely,
+  threadProviderSnapshot,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
@@ -262,6 +266,19 @@ export function useEnvironmentServerConfig(
     environmentId === null
       ? EMPTY_SERVER_CONFIG_ATOM
       : serverEnvironment.configValueAtom(environmentId),
+  );
+}
+
+/** Whether the thread's agent works in its provider's cloud, so no local folder holds its work. */
+export function useThreadWorksRemotely(
+  thread: Pick<EnvironmentThreadShell, "environmentId" | "modelSelection" | "runtime"> | null,
+): boolean {
+  return useAtomValue(
+    thread === null
+      ? EMPTY_SERVER_CONFIG_ATOM
+      : serverEnvironment.configValueAtom(thread.environmentId),
+    (config) =>
+      thread !== null && providerWorksRemotely(threadProviderSnapshot(config?.providers, thread)),
   );
 }
 

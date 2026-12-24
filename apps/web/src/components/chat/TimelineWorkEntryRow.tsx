@@ -378,8 +378,8 @@ export function ViewedImagesTimelineRow({
 }: {
   row: Extract<TimelineRow, { kind: "viewed-images" }>;
 }) {
-  const { threadRef, workspaceRoot, onImageExpand } = use(TimelineRowCtx);
-  if (!threadRef) return null;
+  const { threadRef, worksRemotely, workspaceRoot, onImageExpand } = use(TimelineRowCtx);
+  if (!threadRef || worksRemotely) return null;
   return (
     <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
       {row.images.map(({ path, pending, dimensions }) => {
@@ -634,7 +634,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? (skill.args ?? null)
       : undefined;
   const viewedImage =
-    viewedImagePath && threadRef
+    viewedImagePath && threadRef && !ctx.worksRemotely
       ? resolveViewedImageAsset(viewedImagePath, {
           threadId: threadRef.threadId,
           workspaceRoot,

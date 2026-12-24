@@ -22,7 +22,7 @@ Threads from the retired Grok Build ACP integration remain readable in T3 Code. 
 - When Grok Build asks a question, the thread shows a pending request. Choose an option or type your own answer. Stopping the turn cancels unanswered questions.
 - **Subagents**: `task` subagents appear as read-only child threads; message the parent thread to interact.
 - **Forking**: Uses a [portable handoff](./portable-handoffs.md) into a fresh Grok Build session.
-- **Cloud agents**: Not yet supported—runs operate locally in your T3 Code workspace.
+- **Cloud agents**: Grok Build runs locally in your T3 Code workspace. For Cursor's cloud agents, use [Cursor Cloud](./providers-cursor-cloud.md) with the same sign-in.
 - **Permissions**: **Full access** disables the SDK's sandbox; restricted modes enable it. On Windows, the Cursor SDK has no filesystem sandbox, so **Auto** and **Supervised** run without filesystem isolation when the SDK's Auto-review is enabled, while **Auto-accept edits** cannot start on Windows.
 
 ## Sandbox blocked on Ubuntu

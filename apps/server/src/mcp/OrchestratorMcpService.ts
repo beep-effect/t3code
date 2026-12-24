@@ -2003,6 +2003,27 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
+  /** A cloud agent works on a clone, so its thread gets the parent's branch, not its folder. */
+  const cloudStartingBranch = Effect.fnUntraced(function* (
+    parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+    target: ResolvedTarget,
+  ) {
+    const providerInstanceId = target.modelSelection.instanceId;
+    if (
+      !(yield* ProviderAdapterRegistry.worksOutsideCheckout(providerAdapters, {
+        providerInstanceId,
+      }))
+    ) {
+      return { inCloud: false, branch: null };
+    }
+    const cwd = yield* parentWorkspaceCwd(parent);
+    const branch =
+      cwd === undefined
+        ? null
+        : yield* gitDriver.readCurrentBranch(cwd).pipe(Effect.orElseSucceed(() => null));
+    return { inCloud: true, branch };
+  });
+
   const scanWorkspace = (
     instanceId: ServerProvider["instanceId"],
     cwd: string,
@@ -3452,7 +3473,13 @@ const make = Effect.gen(function* () {
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
+            constraints:
+              provider.remoteWorkspace === true
+                ? [
+                    ...constraints,
+                    "Works in the provider's cloud on a clone of this thread's checked-out branch. Commit and push what it needs first.",
+                  ]
+                : [...constraints],
           };
         }),
         features: {
@@ -3556,7 +3583,10 @@ const make = Effect.gen(function* () {
           ? { repositories, discoveredOptional: true }
           : { repositories };
       });
-      if (
+      const cloud = yield* cloudStartingBranch(parent, target);
+      if (cloud.inCloud) {
+        if (cloud.branch !== null) workspaceStrategy = { type: "root", branch: cloud.branch };
+      } else if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
         (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
@@ -3984,6 +4014,7 @@ const make = Effect.gen(function* () {
                 request.interactionMode,
               );
               yield* assertTargetEnabledForProject(parent, commandId, target);
+              const cloud = yield* cloudStartingBranch(parent, target);
               const title = threadTitle({
                 parentTitle: parent.thread.title,
                 prompt: request.prompt,
@@ -4016,8 +4047,8 @@ const make = Effect.gen(function* () {
                   modelSelection: target.modelSelection,
                   runtimeMode,
                   interactionMode,
-                  branch: parent.thread.branch,
-                  worktreePath: parent.thread.worktreePath,
+                  branch: cloud.branch ?? parent.thread.branch,
+                  worktreePath: cloud.branch === null ? parent.thread.worktreePath : null,
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),

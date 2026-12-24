@@ -79,6 +79,11 @@ import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
+import {
+  nextMessageRuntimeMode,
+  providerWorksRemotely,
+  threadProviderSnapshot,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
@@ -1216,10 +1221,6 @@ export default function ChatView(props: ChatViewProps) {
     localServerError === null && visibleThreadError === serverRuntime?.lastError;
   const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
     .settings.defaultRuntimeMode;
-  const runtimeMode =
-    composerRuntimeMode ??
-    (isServerThread ? activeThread?.runtimeMode : undefined) ??
-    defaultRuntimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
@@ -1677,6 +1678,45 @@ export default function ChatView(props: ChatViewProps) {
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  // The provider the composer sends to. A handoff leaves the driver a started thread is locked to.
+  const nextProviderStatus =
+    resolveComposerProviderSelection({
+      entries: providerInstanceEntries,
+      candidateInstanceIds: [
+        selectedProviderByThreadId,
+        composerThreadModelSelection?.instanceId,
+        activeRuntime?.providerInstanceId,
+        activeProjectDefaultModelSelection?.instanceId,
+      ],
+      lockedProvider: modelPickerLockedProvider,
+      lockedInstanceId:
+        composerThreadModelSelection?.instanceId ?? activeRuntime?.providerInstanceId,
+    }).selectedProviderEntry?.snapshot ?? null;
+  const runningProviderStatus = activeThread
+    ? threadProviderSnapshot(providerStatuses, activeThread)
+    : null;
+  const nextTurnWorksRemotely = (
+    multipleModelSelections?.length
+      ? multipleModelSelections.map((selection) =>
+          providerStatuses.find((status) => status.instanceId === selection.instanceId),
+        )
+      : [nextProviderStatus]
+  ).every(providerWorksRemotely);
+  const runtimeMode = nextMessageRuntimeMode({
+    pickedMode: composerRuntimeMode,
+    threadMode: isServerThread ? activeThread?.runtimeMode : undefined,
+    threadProvider: runningProviderStatus,
+    // Several models can differ in the modes they run in, so each send limits its own.
+    nextProvider:
+      multipleModelSelections === null
+        ? nextProviderStatus
+        : { remoteWorkspace: nextTurnWorksRemotely },
+    defaultMode: defaultRuntimeMode,
+  });
+  // A started thread keeps its panels until a turn starts on the newly picked provider.
+  const worksRemotely = threadHasStarted(activeThread)
+    ? providerWorksRemotely(runningProviderStatus)
+    : nextTurnWorksRemotely;
   const activeUsageModel =
     [
       composerModelSelectionApplies ? composerSelectedModelSelection : null,
@@ -2071,13 +2111,15 @@ export default function ChatView(props: ChatViewProps) {
     environmentById.get(openInEnvironmentId)?.serverConfig?.availableEditors ?? [];
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(openInEnvironmentId);
-  const showOpenInPicker = shouldShowOpenInPicker({
-    activeProjectName: activeProject?.title,
-    activeThreadEnvironmentId: openInEnvironmentId,
-    primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
-    hostEnvironmentId,
-    remoteOpenMode: remoteOpenState.mode,
-  });
+  const showOpenInPicker =
+    !worksRemotely &&
+    shouldShowOpenInPicker({
+      activeProjectName: activeProject?.title,
+      activeThreadEnvironmentId: openInEnvironmentId,
+      primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
+      hostEnvironmentId,
+      remoteOpenMode: remoteOpenState.mode,
+    });
   useOpenFavoriteEditorShortcut({
     enabled: showOpenInPicker && !backgroundThread,
     environmentId: openInEnvironmentId,
@@ -2150,9 +2192,10 @@ export default function ChatView(props: ChatViewProps) {
   const isGitRepo = knownIsGitRepo ?? true;
   // A plain folder holding tracked repositories has turn diffs without being a Git repository.
   const diffAvailable =
-    isGitRepo ||
-    (activeProject?.trackedFolders?.length ?? 0) > 0 ||
-    turnDiffSummaries.some((summary) => summary.repositories !== undefined);
+    !worksRemotely &&
+    (isGitRepo ||
+      (activeProject?.trackedFolders?.length ?? 0) > 0 ||
+      turnDiffSummaries.some((summary) => summary.repositories !== undefined));
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;
@@ -2333,6 +2376,7 @@ export default function ChatView(props: ChatViewProps) {
     shortcuts: terminalShortcuts,
   } = useChatTerminalActions({
     environmentId,
+    terminalOffered: !worksRemotely,
     composerRef,
     terminalUiState,
     activeThread,
@@ -2732,9 +2776,14 @@ export default function ChatView(props: ChatViewProps) {
       setPendingServerThreadBranchEntry({ threadId: pendingBranchThreadId, branch });
     }
   };
-  const envMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
+  const chosenEnvMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
     ? (pendingServerThreadEnvMode ?? draftThread?.envMode ?? derivedEnvMode)
     : derivedEnvMode;
+  const startsInCloud =
+    nextTurnWorksRemotely && isGitRepo && (isLocalDraftThread || canOverrideServerThreadEnvMode);
+  // Derived, never stored: a cloud agent starts from a branch, which picks and sends like a new
+  // worktree's base, and a local model gets the thread's own choice back.
+  const envMode = startsInCloud ? "worktree" : chosenEnvMode;
   const activeThreadBranch =
     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null
       ? pendingServerThreadBranchEntryForThread.branch
@@ -2766,7 +2815,7 @@ export default function ChatView(props: ChatViewProps) {
       ? (draftThread?.worktreeRepositories ?? rememberedWorktreeRepositories)
       : undefined,
   }).strategyRepositories;
-  const localCheckoutBranchMismatch = isServerThread
+  const checkoutBranchMismatch = isServerThread
     ? resolveLocalCheckoutBranchMismatch({
         effectiveEnvMode: envMode,
         activeWorktreePath,
@@ -2774,6 +2823,10 @@ export default function ChatView(props: ChatViewProps) {
         currentGitBranch: gitStatusQuery.data?.refName ?? null,
       })
     : null;
+  const localCheckoutBranchMismatch = worksRemotely ? null : checkoutBranchMismatch;
+  // The first turn back in the local folder replaces the cloud agent's branch.
+  const nextTurnBranchMismatch =
+    worksRemotely && nextTurnWorksRemotely ? null : checkoutBranchMismatch;
   const publishComposerOverlayHeight = (height: number) => {
     const nextHeight = Math.ceil(height);
     if (nextHeight <= 0) return;
@@ -3458,7 +3511,7 @@ export default function ChatView(props: ChatViewProps) {
     },
     fallback: (command) => {
       const scriptId = projectScriptIdFromCommand(command);
-      if (!scriptId || !activeProject || !canOperateTerminal) return undefined;
+      if (!scriptId || !activeProject || !canOperateTerminal || worksRemotely) return undefined;
       const script = activeProjectScripts.find((entry) => entry.id === scriptId);
       return script ? () => void runProjectScriptStable(script) : undefined;
     },
@@ -3637,7 +3690,7 @@ export default function ChatView(props: ChatViewProps) {
     threadDetailLoading,
     activeEnvironmentUnavailable,
     runtimeMode,
-    localCheckoutBranchMismatch,
+    localCheckoutBranchMismatch: nextTurnBranchMismatch,
     composerRef,
     persistThreadSettingsForNextTurn,
     clearUsageLimitsFor,
@@ -3665,9 +3718,11 @@ export default function ChatView(props: ChatViewProps) {
     phase,
     runtimeMode,
     sendEnvMode,
+    chosenEnvMode,
+    startsInCloud,
     worktreeRepositories,
     startFromOrigin,
-    localCheckoutBranchMismatch,
+    localCheckoutBranchMismatch: nextTurnBranchMismatch,
     logicalProjectEnvironments,
     providerInstanceEntries,
     composerRef,
@@ -3911,7 +3966,7 @@ export default function ChatView(props: ChatViewProps) {
     ) {
       return;
     }
-    if (sendEnvMode !== "local") {
+    if (sendEnvMode !== "local" && !startsInCloud) {
       setDraftThreadContext(composerDraftTarget, { envMode: "local", startFromOrigin: false });
       return;
     }
@@ -3924,6 +3979,7 @@ export default function ChatView(props: ChatViewProps) {
     routeThreadKey,
     sendEnvMode,
     setDraftThreadContext,
+    startsInCloud,
     workLocallyResendReady,
   ]);
 
@@ -4117,7 +4173,8 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
-    terminalAvailable: activeProject !== null,
+    // A terminal left open by an earlier local turn can still be closed.
+    terminalAvailable: activeProject !== null && (!worksRemotely || terminalUiState.terminalOpen),
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
     threadPanelOpen,
@@ -4317,7 +4374,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }
                     : {})}
                   onReplyToResponse={replyToResponseStable}
-                  {...(activeProject && !runsOutsideHostCheckout
+                  {...(activeProject && !runsOutsideHostCheckout && !worksRemotely
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
@@ -4393,7 +4450,7 @@ export default function ChatView(props: ChatViewProps) {
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}
                   onFileDownload={downloadFileAttachmentStable}
-                  markdownCwd={gitCwd ?? undefined}
+                  markdownCwd={worksRemotely ? undefined : (gitCwd ?? undefined)}
                   resolvedTheme={resolvedTheme}
                   timestampFormat={timestampFormat}
                   workspaceRoot={activeWorkspaceRoot}
@@ -4698,6 +4755,7 @@ export default function ChatView(props: ChatViewProps) {
                               <div className="pointer-events-auto">
                                 <BranchToolbar
                                   forceNewWorktree={multipleModelSelections !== null}
+                                  worksInCloud={startsInCloud || worksRemotely}
                                   ref={branchToolbarRef}
                                   environmentId={activeThread.environmentId}
                                   threadId={activeThread.id}
@@ -4721,7 +4779,7 @@ export default function ChatView(props: ChatViewProps) {
                                   envLocked={workspaceLocked}
                                   machineLocked={machineLocked}
                                   onComposerFocusRequest={scheduleComposerFocusStable}
-                                  {...(canCheckoutPullRequestIntoThread
+                                  {...(canCheckoutPullRequestIntoThread && !nextTurnWorksRemotely
                                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                                     : {})}
                                   {...(canChangeEnvironment
@@ -4805,6 +4863,7 @@ export default function ChatView(props: ChatViewProps) {
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
                   forceNewWorktree={multipleModelSelections !== null}
+                  worksInCloud={startsInCloud || worksRemotely}
                   environmentId={detailsEnvironmentId}
                   threadId={detailsThreadId}
                   projectId={detailsProjectId}
@@ -4813,7 +4872,9 @@ export default function ChatView(props: ChatViewProps) {
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
-                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}
+                  activeProjectScripts={
+                    activeProject && !worksRemotely ? activeProjectScripts : undefined
+                  }
                   preferredScriptId={
                     activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null
                   }
@@ -4856,11 +4917,13 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   startFromOrigin={startFromOrigin}
                   onStartFromOriginChange={onStartFromOriginChange}
-                  {...(canCheckoutPullRequestIntoThread
+                  {...(canCheckoutPullRequestIntoThread && !nextTurnWorksRemotely
                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                     : {})}
                   onComposerFocusRequest={scheduleComposerFocusStable}
-                  {...(isGitRepo ? { onOpenChanges: openChangesFromThreadPanelStable } : {})}
+                  {...(isGitRepo && !worksRemotely
+                    ? { onOpenChanges: openChangesFromThreadPanelStable }
+                    : {})}
                   onRunProjectScript={runProjectScriptStable}
                   onAddProjectScript={saveProjectScriptStable}
                   onUpdateProjectScript={updateProjectScriptStable}
@@ -4974,9 +5037,10 @@ export default function ChatView(props: ChatViewProps) {
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
+          terminalAvailable={activeProject !== null && canOperateTerminal && !worksRemotely}
           diffAvailable={diffAvailable}
-          filesAvailable={activeProject !== null}
+          filesAvailable={activeProject !== null && !worksRemotely}
+          worksRemotely={worksRemotely}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}

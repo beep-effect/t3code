@@ -65,12 +65,17 @@ export function resolveRuntimeMode(
       }),
     );
   }
-  return Effect.succeed(
-    supported
-      .filter((mode) => runtimeModeRank(mode) <= runtimeModeRank(resolved))
-      .toSorted((left, right) => runtimeModeRank(right) - runtimeModeRank(left))[0] ??
-      "approval-required",
-  );
+  const [broadest] = supported
+    .filter((mode) => runtimeModeRank(mode) <= runtimeModeRank(resolved))
+    .toSorted((left, right) => runtimeModeRank(right) - runtimeModeRank(left));
+  return broadest === undefined
+    ? Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "runtime_mode_escalation_denied",
+          message: `Provider ${target?.modelSelection.instanceId} runs only in ${supported.join(" or ")}, which is broader than parent mode ${parentMode}.`,
+        }),
+      )
+    : Effect.succeed(broadest);
 }
 
 /** The same, for interaction modes. */

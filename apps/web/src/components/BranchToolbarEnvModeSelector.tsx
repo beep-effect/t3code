@@ -1,10 +1,12 @@
 import { ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
+import { CloudIcon, FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
 import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
 import {
+  CLOUD_WORKSPACE_DESCRIPTION,
+  CLOUD_WORKSPACE_LABEL,
   resolveCurrentWorkspaceLabel,
   resolveEnvModeLabel,
   resolveLockedWorkspaceLabel,
@@ -29,6 +31,7 @@ const PREVIOUS_WORKTREE_SELECT_VALUE = "previous-worktree";
 
 interface BranchToolbarEnvModeSelectorProps {
   forceNewWorktree?: boolean;
+  worksInCloud?: boolean;
   envLocked: boolean;
   effectiveEnvMode: EnvMode;
   activeWorktreePath: string | null;
@@ -40,6 +43,7 @@ interface BranchToolbarEnvModeSelectorProps {
 
 export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSelector({
   forceNewWorktree = false,
+  worksInCloud = false,
   envLocked,
   effectiveEnvMode,
   activeWorktreePath,
@@ -73,13 +77,15 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
     }
   };
 
-  if (envLocked || forceNewWorktree) {
+  if (envLocked || forceNewWorktree || worksInCloud) {
     const lockedRow = (
       <span
         className="inline-flex h-7 min-w-0 items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
         data-composer-context-control
       >
-        {activeWorktreePath ? (
+        {worksInCloud ? (
+          <CloudIcon className="size-3" />
+        ) : activeWorktreePath ? (
           <FolderGitIcon className="size-3" />
         ) : effectiveEnvMode === "worktree" ? (
           <FolderGit2Icon className="size-3" />
@@ -88,9 +94,11 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         )}
         <ComposerContextLabel>
           <bdi dir="ltr">
-            {forceNewWorktree
-              ? resolveEnvModeLabel("worktree", m)
-              : resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)}
+            {worksInCloud
+              ? m(CLOUD_WORKSPACE_LABEL)
+              : forceNewWorktree
+                ? resolveEnvModeLabel("worktree", m)
+                : resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)}
           </bdi>
         </ComposerContextLabel>
       </span>
@@ -100,7 +108,9 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
       <SharedTooltipTrigger
         render={lockedRow}
         label={
-          forceNewWorktree ? (
+          worksInCloud ? (
+            m(CLOUD_WORKSPACE_DESCRIPTION)
+          ) : forceNewWorktree ? (
             gt`Each model starts in its own worktree.`
           ) : activeWorktreePath ? (
             <bdi dir="ltr">{activeWorktreePath}</bdi>

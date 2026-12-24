@@ -78,6 +78,7 @@ import {
   environmentThreadShells,
   steadyNavigationThreadShellsAtom,
   threadEnvironment,
+  threadWorksRemotelyAtom,
 } from "../../state/threads.ts";
 import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -326,6 +327,9 @@ function OpenCommandPaletteContent() {
       ? environmentThreadShells.quietThreadShellAtom(activeThreadRef)
       : NO_THREAD_SHELL,
   );
+  const worksRemotely = useAtomValue(
+    activeThreadRef ? threadWorksRemotelyAtom(activeThreadRef) : NOT_REMOTE,
+  );
   const connectedEnvironments = useMemo(
     () => presentations.filter((entry) => entry.connection.phase === "connected"),
     [presentations],
@@ -566,13 +570,18 @@ function OpenCommandPaletteContent() {
         ["copyThreadReference", m(msg("Copy PR link or thread")), ["mr", "reference", "clipboard"]],
       ] as const;
       actions.push(
-        ...threadActions.map(([command, title, searchTerms]) => ({
-          key: command,
-          kind: "action" as const,
-          title,
-          searchTerms,
-          run: () => runCommand(command),
-        })),
+        ...threadActions
+          .filter(
+            ([command]) =>
+              !worksRemotely || command === "agents" || command === "copyThreadReference",
+          )
+          .map(([command, title, searchTerms]) => ({
+            key: command,
+            kind: "action" as const,
+            title,
+            searchTerms,
+            run: () => runCommand(command),
+          })),
       );
       if (shareWithGuestAllowed) {
         actions.push({
@@ -672,6 +681,7 @@ function OpenCommandPaletteContent() {
     projects,
     threads,
     triageEnvironmentId,
+    worksRemotely,
   ]);
 
   const rankedMessageKeys = useMemo(() => {
@@ -928,6 +938,7 @@ function OpenCommandPaletteContent() {
 }
 
 const NO_THREAD_SHELL = Atom.make(null);
+const NOT_REMOTE = Atom.make(false);
 // Read only while the palette is open, so it reseeds from live rows on each open. The palette
 // ranks Recent Threads by recorded opens, so it follows them.
 // Home's project order, from the rows Home lists. Shells change on every agent tick but the order

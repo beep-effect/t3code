@@ -32,6 +32,7 @@ import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
+import { CLOUD_FILES_UNAVAILABLE } from "./BranchToolbar.logic";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useFileContextMenuHandler } from "../fileContextMenu";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -90,6 +91,7 @@ import {
   useQuietThreadProjection,
 } from "../state/entities";
 import { useClientSettings, updateClientSettings } from "../hooks/useSettings";
+import { useThreadWorksRemotely } from "../hooks/useThreadWorksRemotely";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { formatShortTimestamp } from "../timestampFormat";
 import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
@@ -335,7 +337,14 @@ export default function DiffPanel({
   const panelThreadRef =
     threadRef ??
     (draftThread ? scopeThreadRef(draftThread.environmentId, draftThread.threadId) : null);
-  const fileAccess = useFilesystemReadAccess(activeThread?.environmentId ?? null, messages);
+  const environmentFileAccess = useFilesystemReadAccess(
+    activeThread?.environmentId ?? null,
+    messages,
+  );
+  const worksRemotely = useThreadWorksRemotely(panelThreadRef);
+  const fileAccess = worksRemotely
+    ? { canReadFiles: false, isPending: false, error: messages(CLOUD_FILES_UNAVAILABLE) }
+    : environmentFileAccess;
   const { canReadFiles } = fileAccess;
   const activeProjectId = activeThread?.projectId ?? null;
   const activeProject = useProject(
@@ -1214,7 +1223,7 @@ export default function DiffPanel({
     const repositoryFile = repositoryFileTarget(filePath);
     openDiffFilePrimaryAction({
       // The file viewer reads below the thread's folder; a repository outside it opens in the editor.
-      threadRef: repositoryFile?.threadPath === null ? null : panelThreadRef,
+      threadRef: repositoryFile?.threadPath === null && !worksRemotely ? null : panelThreadRef,
       filePath:
         repositoryFile === null ? filePath : (repositoryFile.threadPath ?? repositoryFile.path),
       activeCwd: repositoryFile?.threadPath === null ? repositoryFile.cwd : activeCwd,
@@ -2065,7 +2074,7 @@ export default function DiffPanel({
                         node instanceof HTMLElement && node.hasAttribute("data-title"),
                     );
                     const filePath = title?.textContent;
-                    if (!filePath) return;
+                    if (!filePath || worksRemotely) return;
                     event.preventDefault();
                     const repositoryFile = repositoryFileTarget(filePath);
                     onFileContextMenu(

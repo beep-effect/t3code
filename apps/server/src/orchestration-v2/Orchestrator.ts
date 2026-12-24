@@ -264,7 +264,7 @@ import {
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
-import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import { ProviderAdapterRegistryV2, worksOutsideCheckout } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -5886,6 +5886,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (thread.lineage.sideChat && command.projectId !== thread.projectId) {
         return yield* reject("Side chats cannot change projects.");
+      }
+      if (command.projectId !== thread.projectId) {
+        const { providerThreads } = yield* loadProjectionForCommand(command, ["providerThreads"]);
+        const cloudAgents = yield* Effect.filter(
+          providerThreads.filter((agent) => agent.nativeThreadRef?.strength === "strong"),
+          (agent) => worksOutsideCheckout(providerAdapters, agent),
+        );
+        if (cloudAgents.length > 0) {
+          return yield* reject(
+            "This thread's cloud agent works on this project's repository. Start a new thread in the other project instead.",
+          );
+        }
       }
       if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
         return yield* reject(

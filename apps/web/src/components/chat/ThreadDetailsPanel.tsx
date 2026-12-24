@@ -60,6 +60,7 @@ interface ThreadDetailsPanelProps extends Pick<
   "anchor" | "handle"
 > {
   forceNewWorktree?: boolean;
+  worksInCloud?: boolean;
   environmentId: EnvironmentId;
   threadId: ThreadId;
   projectId: ProjectId;
@@ -145,7 +146,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const awaitsNewWorktree =
     props.offersWorkspaceModes &&
     (props.forceNewWorktree || (props.envMode === "worktree" && props.worktreePath === null));
-  const showChanges = visible.changes && !awaitsNewWorktree;
+  // The local checkout holds none of a cloud agent's work.
+  const offersCheckoutActions = offersGit && !props.worksInCloud;
+  const showChanges = visible.changes && !awaitsNewWorktree && !props.worksInCloud;
   const branchToolbarProps = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
@@ -167,6 +170,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     envLocked: props.envLocked,
     machineLocked: props.machineLocked ?? props.envLocked,
     forceNewWorktree: props.forceNewWorktree ?? false,
+    worksInCloud: props.worksInCloud ?? false,
     onComposerFocusRequest: props.onComposerFocusRequest,
     composerTarget: props.composerDraftTarget,
     ...(props.onCheckoutPullRequestRequest
@@ -213,12 +217,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           pullRequests: !(offersGit && folderIsRepo) && visible.branch,
           // A plain folder that tracks repositories is not asked to become one itself.
           git:
-            offersGit &&
+            offersCheckoutActions &&
             props.activeProjectName !== undefined &&
             (folderIsRepo || (!tracksFolders && taskFolder === null)) &&
             (visible.gitActions || (showChanges && folderIsRepo)),
           // Also for a project that tracks nothing: a thread can change a submodule.
-          repositories: offersGit && density !== "essential" && visible.repositories,
+          repositories: offersCheckoutActions && density !== "essential" && visible.repositories,
         };
         const runContextProps = {
           layout: "panel",

@@ -104,7 +104,9 @@ import {
   ProviderInstanceIcon,
   providerInstanceNameLabel,
 } from "../../components/ProviderIcon";
-import { useNowAfter } from "../../lib/clock";
+import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
+import { resolveNewTaskModel, resolveNewTaskModelCandidates } from "../../lib/modelOptions";
+import { useStickyComposerModelSelection } from "../../state/use-composer-drafts";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
@@ -117,6 +119,7 @@ import {
   resolvePendingDraftBranch,
 } from "../../state/pending-new-tasks-model";
 import { useBranches } from "../../state/queries";
+import { providerWorksRemotely } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import {
   presentThreadLinkedPullRequests,
@@ -1259,10 +1262,34 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const projectCwd = props.project?.workspaceRoot || null;
   // Drafts only; the reads are shared per-project atoms, and queued rows skip them.
   const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null);
+  const stickySelection = useStickyComposerModelSelection();
+  const now = useNowMinuteMs(isDraft);
+  const draftModelCandidates = isDraft
+    ? resolveNewTaskModelCandidates({
+        config: projectDefaults.serverConfig,
+        projectId: props.project?.id ?? null,
+        draftSelection: pendingTask.draft.modelSelection ?? null,
+        projectDefaultSelection: projectDefaults.projectSettings.settings.defaultModelSelection,
+        stickySelection,
+      })
+    : null;
+  const draftModel = draftModelCandidates
+    ? resolveNewTaskModel({
+        config: projectDefaults.serverConfig,
+        projectId: props.project?.id ?? null,
+        candidates: draftModelCandidates,
+        now,
+      })
+    : null;
   const draftDefaults = {
     canChooseWorkspace: !projectDefaults.isScratch,
     defaultMode: projectDefaults.defaultWorkspaceMode,
     defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
+    worksRemotely: providerWorksRemotely(
+      projectDefaults.serverConfig?.providers.find(
+        (provider) => provider.instanceId === draftModel?.instanceId,
+      ),
+    ),
   };
   const draftBranchRefs = useBranches({
     environmentId: pendingTask.environmentId,

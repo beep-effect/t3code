@@ -13,7 +13,11 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
-import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  projectAtomOrNone,
+  threadWorksRemotelyAtom,
+} from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
@@ -135,8 +139,10 @@ export function ViewedImages(props: {
   const project = useAtomValue(
     projectAtomOrNone(environmentId, thread?.projection.thread.projectId),
   );
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(props.threadRef));
   const workspaceRoot = worktreePath ?? project?.workspaceRoot ?? null;
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
+  if (worksRemotely) return null;
   const resolved = props.images.map((entry) => ({
     ...entry,
     asset: entry.pending ? null : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),

@@ -568,6 +568,8 @@ export interface ComposerDraftWorkspaceSelection {
    * server's default applies.
    */
   readonly repositories?: ReadonlyArray<string>;
+  /** Base branch picked for a cloud agent, so `branch` and `mode` keep the choice for local models. */
+  readonly cloudBranch?: string;
 }
 
 export type ComposerDraftSettingsUpdate = Pick<
@@ -588,6 +590,7 @@ const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
   followsCurrentCheckout: Schema.optional(Schema.Boolean),
   repositories: Schema.optional(Schema.Array(Schema.String)),
+  cloudBranch: Schema.optional(Schema.String),
 });
 
 const ComposerDraftProjectSchema = Schema.Struct({
@@ -2362,18 +2365,20 @@ export function retargetNewTaskDraft(
     const { workspaceSelection, ...retained } = normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
     const base = options?.keepWorktreeBase ? newWorktreeBase(workspaceSelection) : null;
+    const cloudBranch = options?.keepWorktreeBase ? workspaceSelection?.cloudBranch : undefined;
     const keptWorkspaceSelection =
       options?.keepPullRequestWorkspace && workspaceSelection?.pullRequestReference !== undefined
         ? { ...workspaceSelection, worktreePath: null }
-        : base !== null
-          ? // Tracked repositories are paths on the old machine, so only the base goes along.
+        : workspaceSelection && (base !== null || cloudBranch !== undefined)
+          ? // Tracked repositories are paths on the old machine, so only the bases go along.
             {
-              mode: "worktree" as const,
+              mode: workspaceSelection.mode,
               branch: base,
               worktreePath: null,
-              ...(workspaceSelection?.startFromOrigin !== undefined
+              ...(workspaceSelection.startFromOrigin !== undefined
                 ? { startFromOrigin: workspaceSelection.startFromOrigin }
                 : {}),
+              ...(cloudBranch !== undefined ? { cloudBranch } : {}),
             }
           : undefined;
     // Keep bytes across environment moves but drop server-specific upload stamps.

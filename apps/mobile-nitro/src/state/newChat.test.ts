@@ -101,6 +101,7 @@ import {
   restoreUnsentNewChats,
   sendNewChat,
   startNewChat,
+  selectCloudBaseBranch,
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -190,6 +191,13 @@ it("keeps the pull request when the draft switches back to a new worktree", asyn
     workspaceMode: "worktree",
     pullRequestReference,
   });
+});
+
+it("starts a cloud chat from the picked branch instead of the pull request", async () => {
+  selectCloudBaseBranch("release");
+  await send();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ branch: "release" });
+  expect(enqueueNewChat.mock.calls[0]?.[0]).not.toHaveProperty("pullRequestReference");
 });
 
 it("drops the pull request when the project cannot take a worktree", async () => {

@@ -1290,7 +1290,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         : row.getFullDetail()
       : null;
   const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
-  const viewedImagePath = workEntryViewedImagePath(row.workEntry);
+  const viewedImagePath = expanded ? workEntryViewedImagePath(row.workEntry) : null;
+  const viewedImage = viewedImagePath
+    ? props.renderImage(viewedImagePath, workEntryViewedImageDimensions(row.workEntry))
+    : null;
   const fetchedOutput =
     !expanded || streamsOutput || reasoning !== null
       ? null
@@ -1300,7 +1303,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ? (turnItemOutputText(fetchedItem) ??
             (fetchedItem.type === "notification"
               ? fetchedItem.summary
-              : fullDetail || outputImages.length > 0 || viewedImagePath
+              : fullDetail || outputImages.length > 0 || viewedImage
                 ? null
                 : gt`No output.`))
           : fetchedDetail.error
@@ -1565,7 +1568,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         fullDetail ||
         call ||
         fetchedOutput ||
-        viewedImagePath ||
+        viewedImage ||
         outputImages.length > 0 ||
         row.workEntry.questionAnswer) ? (
         <Animated.View
@@ -1577,11 +1580,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           {history ? (
             <QuestionAnswerHistory environmentId={props.environmentId} entries={history.entries} />
           ) : null}
-          {viewedImagePath ? (
-            <View className="pb-1.5">
-              {props.renderImage(viewedImagePath, workEntryViewedImageDimensions(row.workEntry))}
-            </View>
-          ) : null}
+          {viewedImage ? <View className="pb-1.5">{viewedImage}</View> : null}
           <FilePreviewGallery
             value={outputImages.map((resource) => ({
               kind: "image",

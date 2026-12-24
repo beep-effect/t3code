@@ -19,6 +19,7 @@ vi.mock("./atom-registry", () => ({
     get: (atom: string) => (atom === "dispatching" ? state.dispatching : state.held),
   },
 }));
+vi.mock("./server", () => ({ serverEnvironment: { configValueAtom: () => "config" } }));
 vi.mock("./use-thread-outbox", () => ({
   dispatchingQueuedMessageIdsAtom: "dispatching",
   editingQueuedMessageIdsAtom: "editing",

@@ -81,7 +81,12 @@ import {
   type QueuedRunEdit,
 } from "../../state/queued-run-edit";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
-import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
+import {
+  useProject,
+  useProjects,
+  useThreadWorksRemotely,
+  useVisibleThreadShells,
+} from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
@@ -299,6 +304,7 @@ function SendActionButton(props: {
 }
 
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
+  const worksRemotely = useThreadWorksRemotely(props.isDraft ? null : props.selectedThread);
   const gt = useGT();
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
@@ -1167,22 +1173,26 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   hidden={props.hidden}
                   draftKey={composerDraftKey}
                   environmentId={props.environmentId}
-                  onOpenMention={(path) => {
-                    Keyboard.dismiss();
-                    if (props.isDraft) {
-                      navigation.navigate("NewTaskFile", {
-                        environmentId: String(props.environmentId),
-                        cwd: props.projectCwd ?? undefined,
-                        path: fileRoutePathSegments(path),
-                      });
-                    } else {
-                      navigation.navigate("ThreadFile", {
-                        environmentId: String(props.environmentId),
-                        threadId: String(props.selectedThread.id),
-                        path: fileRoutePathSegments(path),
-                      });
-                    }
-                  }}
+                  onOpenMention={
+                    worksRemotely
+                      ? undefined
+                      : (path) => {
+                          Keyboard.dismiss();
+                          if (props.isDraft) {
+                            navigation.navigate("NewTaskFile", {
+                              environmentId: String(props.environmentId),
+                              cwd: props.projectCwd ?? undefined,
+                              path: fileRoutePathSegments(path),
+                            });
+                          } else {
+                            navigation.navigate("ThreadFile", {
+                              environmentId: String(props.environmentId),
+                              threadId: String(props.selectedThread.id),
+                              path: fileRoutePathSegments(path),
+                            });
+                          }
+                        }
+                  }
                   onOpenAttachment={openDraftDocument}
                   chipsInert={!isExpanded}
                   onInertChipPress={() => inputRef.current?.focus()}

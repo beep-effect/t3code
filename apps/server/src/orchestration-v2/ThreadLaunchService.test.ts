@@ -57,6 +57,7 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -82,7 +83,8 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     prefix: "t3-launch-test-",
     name: "thread-launch",
     baseDir: options.workspaceRoot,
-    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    adapterRegistry:
+      options.adapterRegistry ?? ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
     ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
   });
   const overrides = Layer.mergeAll(
@@ -352,6 +354,97 @@ it.live(
         });
       }),
     ),
+);
+
+it.live("an agent in its provider's cloud gets a branch to start from and no local checkout", () =>
+  withGitRepo("launch-cloud-", ({ tmp, repo, git }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(
+        [
+          {
+            ...codexAdapter,
+            getCapabilities: () =>
+              Effect.succeed({
+                ...CodexProviderCapabilities,
+                checkpointing: {
+                  ...CodexProviderCapabilities.checkpointing,
+                  appCanCheckpointFilesystem: false,
+                },
+              }),
+          },
+        ],
+        { continuationKeys: {} },
+      ),
+    });
+    return Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const worktree = path.join(tmp, "feature");
+      const detached = path.join(tmp, "detached");
+      const origin = path.join(tmp, "origin.git");
+      for (const args of [
+        ["init", "--bare", origin],
+        ["remote", "add", "origin", origin],
+        ["push", origin, "main", "main:unfetched"],
+        ["update-ref", "refs/remotes/origin/main", "main"],
+        ["branch", "unfetched"],
+        ["branch", "local-only"],
+        ["worktree", "add", "-b", "feature", worktree],
+        ["worktree", "add", "--detach", detached],
+      ]) {
+        yield* git.execute({ operation: "launch-test", cwd: repo, args });
+      }
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const start = Effect.fnUntraced(function* (
+        name: string,
+        workspace: ThreadLaunch.ThreadLaunchInput["workspaceStrategy"],
+      ) {
+        const { threadId } = yield* launches.launch(
+          launchInput({ command: `command:launch:cloud:${name}`, workspace }),
+        );
+        const { branch, worktreePath } = (yield* threads.getThreadProjection(threadId)).thread;
+        return { branch, worktreePath };
+      });
+
+      assert.deepEqual(
+        yield* start("remote", { type: "worktree", baseRef: "main", startFromOrigin: true }),
+        { branch: "origin/main", worktreePath: null },
+      );
+      assert.deepEqual(
+        yield* start("unfetched", {
+          type: "worktree",
+          baseRef: "unfetched",
+          startFromOrigin: true,
+        }),
+        { branch: "origin/unfetched", worktreePath: null },
+      );
+      assert.deepEqual(
+        yield* start("local", { type: "worktree", baseRef: "local-only", startFromOrigin: true }),
+        { branch: "local-only", worktreePath: null },
+      );
+      assert.deepEqual(
+        yield* start("folder", { type: "existing_worktree", worktreePath: worktree }),
+        { branch: "feature", worktreePath: null },
+      );
+      assert.deepEqual(yield* start("head", { type: "worktree", baseRef: "HEAD" }), {
+        branch: "main",
+        worktreePath: null,
+      });
+      // The detached commit is the starting point, but the folder is not the agent's to set up.
+      const { threadId } = yield* launches.launch(
+        launchInput({
+          command: "command:launch:cloud:detached",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: detached },
+        }),
+      );
+      const { runs, thread } = yield* preparationSettled(threadId);
+      assert.equal(runs[0]?.status, "starting");
+      assert.equal(thread.worktreePath, detached);
+      assert.equal(fixture.setupCalls.length, 0);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
 );
 
 it.live("an agent's launch never starts work above the modes it asks for", () =>

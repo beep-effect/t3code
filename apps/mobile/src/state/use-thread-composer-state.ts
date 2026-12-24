@@ -88,6 +88,7 @@ import {
 import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
+import { resolveThreadRuntimeMode } from "../features/threads/thread-settings-options";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import {
   composerAttachmentUploadBlockReason,
@@ -401,7 +402,15 @@ export function useThreadComposerState(input: {
     [handoffSelection, providers, freshContext],
   );
   const pendingHandoff = useThreadStructureValue(selectedThreadDetailRef, selectPendingHandoff);
-  const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
+  const runtimeMode =
+    selectedThread && modelSelection
+      ? resolveThreadRuntimeMode({
+          draftMode: threadDraftSettings.runtimeMode,
+          thread: selectedThread,
+          modelSelection,
+          serverConfig,
+        })
+      : null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
   const canSwitchThreadProvider = threadAllowsProviderSwitch({
@@ -832,7 +841,12 @@ export function useThreadComposerState(input: {
               ),
             },
             {
-              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+              runtimeMode: resolveThreadRuntimeMode({
+                draftMode: draft.runtimeMode,
+                thread,
+                modelSelection,
+                serverConfig,
+              }),
               modelSelection,
             },
           );
@@ -999,7 +1013,12 @@ export function useThreadComposerState(input: {
       attachments,
       context: draft.context,
       modelSelection,
-      runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+      runtimeMode: resolveThreadRuntimeMode({
+        draftMode: draft.runtimeMode,
+        thread,
+        modelSelection,
+        serverConfig,
+      }),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }

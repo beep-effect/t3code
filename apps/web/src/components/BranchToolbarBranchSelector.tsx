@@ -96,6 +96,7 @@ export interface BranchToolbarBranchSelectorHandle {
 
 interface BranchToolbarBranchSelectorProps {
   forceNewWorktree?: boolean;
+  worksInCloud?: boolean;
   ref?: Ref<BranchToolbarBranchSelectorHandle>;
   className?: string;
   displayMode?: "toolbar" | "panel";
@@ -126,6 +127,7 @@ const pickerCheckoutKey = (environmentId: string, cwd: string) => `${environment
 
 export function BranchToolbarBranchSelector({
   forceNewWorktree = false,
+  worksInCloud = false,
   ref,
   className,
   displayMode = "toolbar",
@@ -187,11 +189,14 @@ export function BranchToolbarBranchSelector({
     activeThreadBranchOverride !== undefined
       ? activeThreadBranchOverride
       : (serverThread?.branch ?? draftThread?.branch ?? null);
-  const activeWorktreePath = forceNewWorktree
-    ? null
-    : serverThread
-      ? serverThread.worktreePath
-      : (draftThread?.worktreePath ?? null);
+  const activeWorktreePath =
+    forceNewWorktree || worksInCloud
+      ? null
+      : serverThread
+        ? serverThread.worktreePath
+        : (draftThread?.worktreePath ?? null);
+  // The provider's cloud owns this branch; switching it here would move the user's own checkout.
+  const branchReadOnly = worksInCloud && envLocked;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const branchCwd = activeWorktreePath ?? activeProjectCwd;
   const hasServerThread = serverThread !== null;
@@ -266,8 +271,8 @@ export function BranchToolbarBranchSelector({
     });
     setDraftThreadContext(draftId ?? threadRef, {
       branch,
-      worktreePath,
-      envMode: nextDraftEnvMode,
+      // A cloud model hides the workspace choice, so it must not change what a local one returns to.
+      ...(worksInCloud ? {} : { worktreePath, envMode: nextDraftEnvMode }),
       environmentSelection: resolveEnvironmentSelectionAfterBranchChange({
         automatic,
         remoteBase,
@@ -281,7 +286,7 @@ export function BranchToolbarBranchSelector({
   const [isBranchMenuOpen, setIsBranchMenuOpen] = useState(false);
   const [branchQuery, setBranchQuery] = useState("");
   // The server sets started threads' branches; defaulting here would detach the agent from its worktree.
-  const threadStarted = serverSession !== null;
+  const threadStarted = serverSession !== null || branchReadOnly;
   const needsDefaultWorktreeBaseBranch =
     !threadStarted && effectiveEnvMode === "worktree" && !activeWorktreePath && !activeThreadBranch;
   const shouldLoadBranches = isBranchMenuOpen || needsDefaultWorktreeBaseBranch;
@@ -759,6 +764,7 @@ export function BranchToolbarBranchSelector({
   ]);
 
   const handleOpenChange = (open: boolean) => {
+    if (open && branchReadOnly) return;
     setIsBranchMenuOpen(open);
     if (open && !isBranchMenuOpen && branchCwd !== null) {
       void refreshLocalStatusForPicker({
@@ -786,7 +792,7 @@ export function BranchToolbarBranchSelector({
   const triggerLabel = resolveBranchTriggerLabel(
     {
       activeWorktreePath,
-      effectiveEnvMode,
+      effectiveEnvMode: branchReadOnly ? "local" : effectiveEnvMode,
       resolvedActiveBranch,
       resolvedActiveBranchIsRemote,
       startFromOrigin,
@@ -1008,7 +1014,7 @@ export function BranchToolbarBranchSelector({
               )
             }
             className="min-w-0 max-w-full active:scale-100"
-            disabled={isInitialBranchesLoadPending || isBranchActionPending}
+            disabled={branchReadOnly || isInitialBranchesLoadPending || isBranchActionPending}
             // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
             aria-label={gt`Branch: ${{ branch: triggerLabel }}`}
           >

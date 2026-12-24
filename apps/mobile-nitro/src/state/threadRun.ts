@@ -80,6 +80,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  readThreadNextRuntimeMode,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -198,7 +199,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     },
     resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
-    runtimeMode: projection.thread.runtimeMode,
+    runtimeMode: readThreadNextRuntimeMode(ref, projection.thread, modelSelection),
     interactionMode: projection.thread.interactionMode,
     modelSelection,
     messageId: MessageId.make(randomUUID()),
