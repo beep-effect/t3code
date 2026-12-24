@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
@@ -43,6 +44,7 @@ import {
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -79,12 +81,48 @@ const makeStubAdapter = (
   openSession: () => Effect.die("ThreadManagementService test does not execute provider turns"),
 });
 
+const makeCloudAdapter = (
+  turnFolders: Array<{ readonly worktreePath: string | null }>,
+): ProviderAdapter.ProviderAdapter["Service"] => {
+  const capabilities = {
+    ...CodexProviderCapabilities,
+    checkpointing: {
+      ...CodexProviderCapabilities.checkpointing,
+      appCanCheckpointFilesystem: false,
+    },
+  };
+  return {
+    ...makeStubAdapter(codexInstanceId),
+    getCapabilities: () => Effect.succeed(capabilities),
+    openSession: ({ threadId, providerSessionId }) =>
+      Effect.map(
+        DateTime.now,
+        (now) =>
+          ({
+            instanceId: codexInstanceId,
+            driver,
+            providerSessionId,
+            providerSession: { ...makeProviderSession(providerSessionId, now), capabilities },
+            events: Stream.never,
+            ensureThread: () =>
+              Effect.succeed({
+                ...makeProviderThread(threadId, ProviderThreadId.make(`${threadId}:cloud`), now),
+                providerSessionId,
+              }),
+            startTurn: ({ appThread }: ProviderAdapter.ProviderAdapterTurnInput) =>
+              Effect.sync(() => void turnFolders.push({ worktreePath: appThread.worktreePath })),
+          }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
+      ),
+  };
+};
+
 const makeLayer = (options?: {
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
+  readonly worktreeSetup?: ProviderReplayHarness.ProviderReplayLayerOptions["worktreeSetup"];
 }) => {
   const layerDb = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.layerTest(options?.settings);
@@ -92,11 +130,13 @@ const makeLayer = (options?: {
     { name: "thread-management-test" },
     ProviderAdapterRegistry.layerFromAdapters(
       options?.adapters ?? [makeStubAdapter(codexInstanceId)],
+      { continuationKeys: {} },
     ),
     {
       databaseLayer: layerDb,
       runEffectWorker: options?.runEffectWorker ?? false,
       ...(options?.settings === undefined ? {} : { settings: options.settings }),
+      ...(options?.worktreeSetup === undefined ? {} : { worktreeSetup: options.worktreeSetup }),
     },
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
@@ -303,12 +343,19 @@ const startRunningTurn = Effect.fn(function* (threadId: ThreadId) {
 });
 
 it.effect.each([
-  { label: "fails a send that starts a turn", running: false },
-  { label: "still steers a running turn", running: true },
-])("sendToThread with an unrecoverable missing worktree $label", ({ running }) => {
-  const projectId = ProjectId.make(`project:worktree-gone:${running}`);
-  const threadId = ThreadId.make(`thread:worktree-gone:${running}`);
+  { label: "fails a send that starts a turn", running: false, cloud: false },
+  { label: "still steers a running turn", running: true, cloud: false },
+  { label: "starts a cloud agent's turn without the folder", running: false, cloud: true },
+])("sendToThread with an unrecoverable missing worktree $label", ({ running, cloud }) => {
+  const projectId = ProjectId.make(`project:worktree-gone:${running}:${cloud}`);
+  const threadId = ThreadId.make(`thread:worktree-gone:${running}:${cloud}`);
+  const cloudTurnFolders: Array<{ readonly worktreePath: string | null }> = [];
   const layer = makeLayer({
+    adapters: [cloud ? makeCloudAdapter(cloudTurnFolders) : makeStubAdapter(codexInstanceId)],
+    worktreeSetup: {
+      pending: () => Effect.die("a cloud agent's turn must not set up a folder here"),
+      run: () => Effect.die("a cloud agent's turn must not set up a folder here"),
+    },
     worktreeRestore: Layer.succeed(ThreadWorktreeRestore, {
       markSetupPending: () => Effect.void,
       pendingSetup: () => Effect.undefined,
@@ -363,13 +410,17 @@ it.effect.each([
       }),
     );
 
-    if (running) {
+    if (running || cloud) {
       expect(result._tag).toBe("Success");
     } else {
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {
         expect(result.failure._tag).toBe("ThreadManagementWorktreeRestoreError");
       }
+    }
+    if (cloud) {
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      expect(cloudTurnFolders).toEqual([{ worktreePath: null }]);
     }
   }).pipe(Effect.provide(layer));
 });

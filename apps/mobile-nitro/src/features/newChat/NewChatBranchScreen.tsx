@@ -14,7 +14,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { formatQueryError } from "../../state/forge.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  type NewChatDraft,
+  newChatDraftAtom,
+  selectCloudBaseBranch,
+  updateNewChat,
+} from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
@@ -203,7 +208,8 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
     if (switching !== null || project === null) return;
     dismissKeyboard();
     if (worktree) {
-      updateNewChat({ baseBranch: branch.name });
+      if (context.worksRemotely) selectCloudBaseBranch(branch.name);
+      else updateNewChat({ baseBranch: branch.name });
       navigation.goBack();
       return;
     }

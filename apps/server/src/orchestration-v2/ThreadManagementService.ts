@@ -84,6 +84,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -733,6 +734,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -1067,7 +1069,8 @@ const make = Effect.gen(function* () {
     }
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
-    // A live steer, a receipt replay without a target turn and a compaction need no workspace.
+    // A live steer, a receipt replay without a target turn, a compaction and a cloud agent need no
+    // workspace.
     if (
       !replaysWithoutTarget &&
       dispatchMode.type !== "steer_active" &&
@@ -1075,7 +1078,10 @@ const make = Effect.gen(function* () {
         role: "user",
         text: input.text,
         attachments: input.attachments,
-      })
+      }) &&
+      !(yield* ProviderAdapterRegistry.worksOutsideCheckout(adapters, {
+        providerInstanceId: (input.modelSelection ?? target.thread.modelSelection).instanceId,
+      }))
     ) {
       yield* worktreeRestore
         .restore(target.thread)
@@ -2727,6 +2733,7 @@ export const layer: Layer.Layer<
   ThreadManagementService,
   never,
   | Orchestrator.OrchestratorV2
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | ServerSettings.ServerSettingsService
   | CommandReceiptStore.CommandReceiptStoreV2
@@ -2743,6 +2750,7 @@ export const layerWithLegacyImporter: Layer.Layer<
   | LegacyV1ThreadImporter.LegacyV1ThreadImporter
   | ThreadWorktreeRestore
   | Orchestrator.OrchestratorV2
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | ServerSettings.ServerSettingsService
   | CommandReceiptStore.CommandReceiptStoreV2

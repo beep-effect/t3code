@@ -289,6 +289,14 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   });
 }
 
+/** A cloud agent starts from one branch, so picking it leaves the draft's pull request. */
+export function selectCloudBaseBranch(baseBranch: string): void {
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current === null) return;
+  const { pullRequestReference: _left, ...rest } = current;
+  appAtomRegistry.set(newChatDraftAtom, { ...rest, baseBranch });
+}
+
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {
   return resolveProjectSettings(
     config?.settings ?? DEFAULT_SERVER_SETTINGS,

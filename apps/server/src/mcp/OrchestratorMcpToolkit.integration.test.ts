@@ -194,6 +194,9 @@ describe("orchestrator MCP toolkit", () => {
         readonly threadId: ThreadId;
         readonly fields: ReadonlyArray<string>;
       }> = [];
+      const layerAdapterRegistry = CodexOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(
+        transcript,
+      ).pipe(Layer.provide(McpProviderSessions.layer));
       const layerThreads = Layer.effect(
         ThreadManagementService.ThreadManagementService,
         Effect.map(ThreadManagementService.ThreadManagementService, (service) =>
@@ -207,6 +210,7 @@ describe("orchestrator MCP toolkit", () => {
         ),
       ).pipe(
         Layer.provide(ThreadManagementService.layer),
+        Layer.provide(layerAdapterRegistry),
         Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
         Layer.provideMerge(
           ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
@@ -227,9 +231,6 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
       const layerProviderRegistry = ProviderRegistryMock.layer([codexProviderSnapshot]);
-      const layerAdapterRegistry = CodexOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(
-        transcript,
-      ).pipe(Layer.provide(McpProviderSessions.layer));
       const layerTest = Layer.mergeAll(
         McpHttpServer.layerOrchestratorToolkit,
         McpHttpServer.layerThreadToolkit,
