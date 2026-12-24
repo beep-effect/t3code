@@ -7606,6 +7606,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
                 : sql`t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
             AND (
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
