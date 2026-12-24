@@ -57,10 +57,7 @@ it.each([
     NodeFS.mkdirSync(dist, { recursive: true });
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 42;");
-    NodeFS.writeFileSync(
-      NodePath.join(dist, "server-fixture.mjs"),
-      "export const layerApplication = 43;",
-    );
+    NodeFS.writeFileSync(NodePath.join(dist, "server.mjs"), "export const answer = 43;");
     NodeFS.writeFileSync(
       helper,
       `module.exports = require(${JSON.stringify(NodeURL.fileURLToPath(new URL("./server-compile-cache.ts", import.meta.url)))});`,
@@ -104,7 +101,7 @@ it.each([
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       },
       {
-        module: "app.asar/apps/server/dist/server-fixture.mjs",
+        module: "app.asar/apps/server/dist/server.mjs",
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       },
     ]);
@@ -191,14 +188,10 @@ it.each(["app"])(
       NodeFS.mkdirSync(NodePath.dirname(NodePath.join(producer, relative)), { recursive: true });
       NodeFS.writeFileSync(
         NodePath.join(producer, relative),
-        "export const answer = 42; export const loadServer = () => import('./server-fixture.mjs');",
+        "export const answer = 42; export const loadServer = () => import('./server.mjs');",
       );
       NodeFS.writeFileSync(
-        NodePath.join(producer, `${archive}.asar/apps/server/dist/server-fixture.mjs`),
-        "export { answer as layerApplication } from './server-shared.mjs';",
-      );
-      NodeFS.writeFileSync(
-        NodePath.join(producer, `${archive}.asar/apps/server/dist/server-shared.mjs`),
+        NodePath.join(producer, `${archive}.asar/apps/server/dist/server.mjs`),
         "export const answer = 43;",
       );
       run(
@@ -207,14 +200,14 @@ it.each(["app"])(
       NodeFS.cpSync(producer, consumer, { recursive: true });
       const consume = (home: string, appImage = false) =>
         run(
-          `if (${appImage}) process.env.APPIMAGE = "fixture"; import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(!enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))})) throw Error('cache disabled'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); if(m.answer!==42 || (await m.loadServer()).layerApplication!==43) throw Error('source fallback failed');`,
+          `if (${appImage}) process.env.APPIMAGE = "fixture"; import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(!enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))})) throw Error('cache disabled'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); if(m.answer!==42 || (await m.loadServer()).answer!==43) throw Error('source fallback failed');`,
         );
       const prepared = NodePath.join(consumer, "server-compile-cache");
       NodeFS.chmodSync(prepared, 0o555);
       try {
         const first = consume("first-user");
         expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
-        expect(first).toMatch(/server-fixture\.mjs was accepted/);
+        expect(first).toMatch(/server\.mjs was accepted/);
 
         const server = NodePath.join(root, "first-user", "server");
         const install = NodePath.join(server, NodeFS.readdirSync(server)[0]!);
@@ -250,30 +243,21 @@ it.each(["app"])(
       NodeFS.rmSync(prepared, { recursive: true });
       expect(consume("third-user")).toContain("was not initialized");
 
-      for (const [file, source, error] of [
+      NodeFS.writeFileSync(
+        NodePath.join(producer, `${archive}.asar/apps/server/dist/binCli-stale.mjs`),
+        "export const answer = 41;",
+      );
+      const stale = spawnSync(
+        process.execPath,
         [
-          "server-stale.mjs",
-          "export const layerApplication = 41;",
-          "Ambiguous bundled server entry",
+          "--input-type=module",
+          "-e",
+          `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
         ],
-        ["binCli-stale.mjs", "export const answer = 41;", "Ambiguous bundled CLI entry"],
-      ] as const) {
-        NodeFS.writeFileSync(
-          NodePath.join(producer, `${archive}.asar/apps/server/dist/${file}`),
-          source,
-        );
-        const stale = spawnSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
-          ],
-          { encoding: "utf8" },
-        );
-        expect(stale.status).not.toBe(0);
-        expect(stale.stderr).toContain(error);
-      }
+        { encoding: "utf8" },
+      );
+      expect(stale.status).not.toBe(0);
+      expect(stale.stderr).toContain("Ambiguous bundled CLI entry");
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }

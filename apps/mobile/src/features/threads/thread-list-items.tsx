@@ -1207,6 +1207,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly rowLayout: SidebarRowLayout;
   readonly selected?: boolean;
   readonly project: EnvironmentProject | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly environmentLabel: string | null;
@@ -1292,6 +1293,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
     ),
     project: props.project,
+    projectDisplayName: props.projectDisplayName,
     projectIconFallbacks: props.projectIconFallbacks,
     branch: branch ?? null,
     isWorktree: false,
@@ -1454,6 +1456,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   /** The thread's machine snooze presets resolved at `snoozePresetMinute`. */
   readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly project: EnvironmentProject | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
@@ -2348,6 +2351,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       isRegeneratingTitle && "opacity-55",
     ),
     project: props.project,
+    projectDisplayName: props.projectDisplayName,
     projectIconFallbacks,
     branch: thread.branch,
     isWorktree: Boolean(thread.worktreePath?.trim()),
@@ -2923,6 +2927,7 @@ export interface ThreadRowItemContent {
         readonly title: string;
       })
     | null;
+  readonly projectDisplayName: string | null;
   readonly projectIconFallbacks?: ComponentProps<typeof ProjectFavicon>["fallbackProjects"];
   readonly branch: string | null;
   readonly isWorktree?: boolean;
@@ -3013,9 +3018,9 @@ export function threadRowItemNode(
         />
       ) : null;
     case "projectName":
-      return project ? (
+      return content.projectDisplayName ? (
         <Text className={cn("text-xs", tone.text)} numberOfLines={1}>
-          {project.title}
+          {content.projectDisplayName}
         </Text>
       ) : null;
     case "environment":
@@ -3211,10 +3216,6 @@ export function ThreadRowLines(props: {
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
-  // Same height reserves a wrapping title's second line so short and long titles match.
-  const reservesWrappedTitle =
-    layout.keepLines.length > 0 &&
-    layout[titleLine].some((token) => token.id === "title" && token.form === "wrap");
   const nodes = new Map<SidebarRowToken, ReactNode>();
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
@@ -3303,11 +3304,7 @@ export function ThreadRowLines(props: {
               )}
               style={{
                 // A kept line holds its height even when it has nothing to show.
-                minHeight: isTitleLine
-                  ? reservesWrappedTitle
-                    ? metrics.titleLineHeight * 2
-                    : metrics.titleLineHeight
-                  : metrics.metadataLineHeight,
+                minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
                 paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
               }}
             >
