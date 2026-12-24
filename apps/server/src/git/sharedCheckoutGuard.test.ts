@@ -64,6 +64,8 @@ const thread = (
     readonly activityRunStatus?: "preparing" | "starting" | "running" | "waiting" | null;
     readonly archived?: boolean;
     readonly instanceId?: ProviderInstanceId;
+    /** The agent of the live run, when the thread has since moved to another one. */
+    readonly runInstanceId?: ProviderInstanceId;
     /** The agent whose turn is still running. */
     readonly runningInstanceId?: ProviderInstanceId;
   } = {},
@@ -76,6 +78,7 @@ const thread = (
   activityRunStatus:
     overrides.activityRunStatus === undefined ? "running" : overrides.activityRunStatus,
   instanceId: overrides.instanceId ?? localInstanceId,
+  runInstanceId: overrides.runInstanceId,
   runningInstanceId: overrides.runningInstanceId,
 });
 
@@ -342,7 +345,7 @@ describe("assertCheckoutIdle", () => {
                 id: runId,
                 threadId: candidate.id,
                 ordinal: 1,
-                providerInstanceId: instanceId,
+                providerInstanceId: candidate.runInstanceId ?? instanceId,
                 modelSelection,
                 providerThreadId: null,
                 userMessageId: MessageId.make(`message:${candidate.id}`),
@@ -506,11 +509,18 @@ describe("assertCheckoutIdle", () => {
                 instanceId: cloudInstanceId,
                 runningInstanceId: localInstanceId,
               }),
+              thread("local starting", {
+                instanceId: cloudInstanceId,
+                runInstanceId: localInstanceId,
+                activityRunStatus: "starting",
+              }),
             ],
           }),
         ),
       );
-      expect(error.detail).toMatch(/^'still local' is still working/);
+      expect(error.detail).toMatch(
+        /^'(still local|local starting)' and '(still local|local starting)' are still working/,
+      );
     }),
   );
 

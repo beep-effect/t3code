@@ -73,15 +73,22 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const worksElsewhere = Effect.fnUntraced(
     function* (thread: OrchestrationV2ThreadShell) {
       if (!(yield* ProviderAdapterRegistry.worksOutsideCheckout(adapters, thread))) return false;
-      const { providerThreads, providerTurns } = yield* threadManagement.getThreadRecords(
+      const { runs, providerThreads, providerTurns } = yield* threadManagement.getThreadRecords(
         thread.id,
-        ["providerThreads", "providerTurns"],
-        { runningProviderTurnsOnly: true },
+        ["runs", "providerThreads", "providerTurns"],
+        {
+          runningProviderTurnsOnly: true,
+          runStatuses: ["preparing", "starting", "running", "waiting"],
+        },
       );
       return yield* Effect.forEach(
-        providerThreads.filter((agent) =>
-          providerTurns.some((turn) => turn.providerThreadId === agent.id),
-        ),
+        [
+          // A run that is still starting has no provider turn yet.
+          ...runs,
+          ...providerThreads.filter((agent) =>
+            providerTurns.some((turn) => turn.providerThreadId === agent.id),
+          ),
+        ],
         (agent) => ProviderAdapterRegistry.worksOutsideCheckout(adapters, agent),
       ).pipe(Effect.map((outside) => !outside.includes(false)));
     },

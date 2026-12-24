@@ -184,6 +184,8 @@ const openSession = Effect.fnUntraced(function* (
     readonly now: Deferred.Deferred<void>;
     readonly done: Fiber.Fiber<void>;
   } | null = null;
+  /** Stops what a request begins when Cursor takes very long to answer it. */
+  let lateStop: Fiber.Fiber<void> | null = null;
 
   const providerSession: OrchestrationV2ProviderSession = {
     id: input.providerSessionId,
@@ -557,6 +559,9 @@ const openSession = Effect.fnUntraced(function* (
       yield* Deferred.succeed(abandoned.now, undefined);
       yield* Fiber.await(abandoned.done);
       abandoned = null;
+      // This message may join the run that a late request begins, so nothing may stop it any more.
+      if (lateStop !== null) yield* Fiber.interrupt(lateStop);
+      lateStop = null;
     }
 
     const unreadRun = unreadRunOf(providerThread);
@@ -571,9 +576,9 @@ const openSession = Effect.fnUntraced(function* (
      * What the requests of this turn's start, which can outlive it, began in the cloud. A run that
      * Cursor did not name is newer than `after`. That one may be someone else's.
      */
-    let started: Effect.Effect<
-      CursorCloudRunId | { readonly after: CursorCloudRunId | null } | null
-    > = Effect.succeed(null);
+    type Begun = CursorCloudRunId | { readonly after: CursorCloudRunId | null } | null;
+    let started: Effect.Effect<Begun> = Effect.succeed(null);
+    let latestBeforeRequest: CursorCloudRunId | null = null;
     const request = <A>(
       effect: Effect.Effect<A, CursorCloudError>,
       startedRun: (answer: A) => CursorCloudStartedRun,
@@ -582,6 +587,7 @@ const openSession = Effect.fnUntraced(function* (
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const earlier = started;
+          latestBeforeRequest = latestBefore;
           const fiber = yield* Effect.forkIn(effect, work);
           started = Fiber.join(fiber).pipe(
             Effect.map(startedRun),
@@ -592,8 +598,6 @@ const openSession = Effect.fnUntraced(function* (
                   : null,
               ),
             ),
-            Effect.timeoutOption("60 seconds"),
-            Effect.map(Option.getOrElse(() => "unknown" as const)),
             Effect.filterOrElse(
               (run): run is CursorCloudRunId => run !== null && run !== "unknown",
               (run) =>
@@ -607,28 +611,45 @@ const openSession = Effect.fnUntraced(function* (
         }),
       );
 
+    const stopRuns = Effect.fnUntraced(function* (run: Begun, unread: CursorCloudRunId | null) {
+      const begun =
+        run === null || typeof run === "string"
+          ? run
+          : yield* readBriefly(client.latestRun(agentId)).pipe(
+              Effect.map((latest) => (latest === run.after ? null : latest)),
+              Effect.orElseSucceed(() => null),
+            );
+      yield* Effect.forEach(
+        Arr.dedupe([unread, begun].filter((id) => id !== null)),
+        (runId) => readBriefly(client.cancelRun({ agentId, runId })).pipe(Effect.ignore),
+        { discard: true },
+      );
+    });
+
     // A server that shuts down interrupts this as well, moments before it closes the session. The
     // pause tells the two apart: only a session that stays open belongs to a user who pressed Stop.
     const abandon = Effect.gen(function* () {
       const now = yield* Deferred.make<void>();
       const done = yield* Effect.gen(function* () {
         const [run] = yield* Effect.all(
-          [started, Deferred.await(now).pipe(Effect.timeoutOption("5 seconds"))],
+          [
+            started.pipe(Effect.timeoutOption("60 seconds")),
+            Deferred.await(now).pipe(Effect.timeoutOption("5 seconds")),
+          ],
           { concurrency: 2 },
         );
         if (closed) return;
-        const begun =
-          run === null || typeof run === "string"
-            ? run
-            : yield* readBriefly(client.latestRun(agentId)).pipe(
-                Effect.map((latest) => (latest === run.after ? null : latest)),
-                Effect.orElseSucceed(() => null),
-              );
-        yield* Effect.forEach(
-          Arr.dedupe([unreadRun, begun].filter((id) => id !== null)),
-          (runId) => readBriefly(client.cancelRun({ agentId, runId })).pipe(Effect.ignore),
-          { discard: true },
+        yield* stopRuns(
+          Option.getOrElse(run, () => ({ after: latestBeforeRequest })),
+          unreadRun,
         );
+        // Cursor may still begin a run. The next message need not wait for that.
+        if (Option.isNone(run)) {
+          lateStop = yield* started.pipe(
+            Effect.flatMap((begun) => stopRuns(begun, null)),
+            Effect.forkIn(work),
+          );
+        }
       }).pipe(Effect.forkIn(work));
       abandoned = { now, done };
     });

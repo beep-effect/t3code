@@ -163,7 +163,7 @@ describe("CursorCloudAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
   );
 
-  it.effect.each(["arrives", "is lost"])(
+  it.effect.each(["arrives", "is lost", "takes over a minute"])(
     "cancels a run that Cursor accepted only after Stop, when its answer %s",
     (answer) =>
       Effect.gen(function* () {
@@ -178,7 +178,7 @@ describe("CursorCloudAdapter", () => {
                 Effect.andThen(Deferred.await(accept)),
                 Effect.andThen(service.createAgent(prompt)),
                 Effect.filterOrFail(
-                  () => answer === "arrives",
+                  () => answer !== "is lost",
                   () => cloudError("network"),
                 ),
               ),
@@ -191,6 +191,7 @@ describe("CursorCloudAdapter", () => {
         const starting = yield* Effect.forkChild(thread.startTurn("Never mind"));
         yield* Deferred.await(accepting);
         yield* Fiber.interrupt(starting);
+        if (answer === "takes over a minute") yield* TestClock.adjust("2 minutes");
         yield* Deferred.succeed(accept, undefined);
         yield* Queue.take(cloud.started);
         yield* TestClock.adjust("5 seconds");

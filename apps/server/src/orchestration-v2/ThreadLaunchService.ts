@@ -1279,8 +1279,17 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
+      // A cloud agent has a folder only when that folder's commit is the starting point.
+      const inCloud =
+        worktreePath !== null &&
+        (yield* threads.getThreadRecords(threadId, []).pipe(
+          Effect.flatMap(({ thread }) =>
+            ProviderAdapterRegistry.worksOutsideCheckout(adapters, thread),
+          ),
+          Effect.mapError(mapError(input, "run-setup-script", threadId)),
+        ));
       const setup =
-        worktreePath === null || (yield* projectCommandsNow) !== "permitted"
+        worktreePath === null || inCloud || (yield* projectCommandsNow) !== "permitted"
           ? ({ status: "no-script" } as const)
           : yield* setupScripts
               .runForThread({

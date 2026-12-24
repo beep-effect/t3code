@@ -380,6 +380,7 @@ it.live("an agent in its provider's cloud gets a branch to start from and no loc
     return Effect.gen(function* () {
       const path = yield* Path.Path;
       const worktree = path.join(tmp, "feature");
+      const detached = path.join(tmp, "detached");
       const origin = path.join(tmp, "origin.git");
       for (const args of [
         ["init", "--bare", origin],
@@ -389,6 +390,7 @@ it.live("an agent in its provider's cloud gets a branch to start from and no loc
         ["branch", "unfetched"],
         ["branch", "local-only"],
         ["worktree", "add", "-b", "feature", worktree],
+        ["worktree", "add", "--detach", detached],
       ]) {
         yield* git.execute({ operation: "launch-test", cwd: repo, args });
       }
@@ -429,6 +431,18 @@ it.live("an agent in its provider's cloud gets a branch to start from and no loc
         branch: "main",
         worktreePath: null,
       });
+      // The detached commit is the starting point, but the folder is not the agent's to set up.
+      const { threadId } = yield* launches.launch(
+        launchInput({
+          command: "command:launch:cloud:detached",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: detached },
+        }),
+      );
+      const { runs, thread } = yield* preparationSettled(threadId);
+      assert.equal(runs[0]?.status, "starting");
+      assert.equal(thread.worktreePath, detached);
+      assert.equal(fixture.setupCalls.length, 0);
     }).pipe(Effect.provide(fixture.layer));
   }),
 );
