@@ -2068,12 +2068,13 @@ const codexMcpServerEnvironment = (environment: NodeJS.ProcessEnv): NodeJS.Proce
   );
 
 /**
- * The key a clashing T3 server gets instead of `name`: one no server in Codex's config has. T3's
- * names start with a lowercase letter, so none of its other servers has it either.
+ * The key a clashing T3 server gets instead of `name`: one no server in Codex's config has. The
+ * number stands before the first dash, so two names never get the same key, and T3's names start
+ * with a lowercase letter, so none of its other servers has it either.
  */
 function codexMcpAlias(name: string, definitions: ReadonlyMap<string, object>) {
   let alias = `T3-${name}`;
-  for (let suffix = 2; definitions.has(alias); suffix += 1) alias = `T3-${name}-${suffix}`;
+  for (let number = 2; definitions.has(alias); number += 1) alias = `T3_${number}-${name}`;
   return alias;
 }
 
@@ -3096,7 +3097,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         >();
         // By native thread. Startup reports can arrive while its load request is still open.
         const userLevelMcpServers = new Map<string, ReadonlySet<string>>();
-        /** By native thread: T3's names for the servers it gave Codex under an alias. */
+        /**
+         * By native thread: T3's names for the servers it gave Codex under an alias. Kept when the
+         * thread closes, since a sign-in started in it can still finish.
+         */
         const mcpAliases = new Map<string, ReadonlyMap<string, string>>();
         // An in-place resume keeps a loaded thread's servers, and so their aliases.
         const recordMcpAliases = (
@@ -3104,7 +3108,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           names: CodexMcpServerNames,
           config: Readonly<Record<string, Schema.Json>>,
         ) => {
-          if (!loadedConfig.has(id)) mcpAliases.set(id, codexMcpAliases(config, names));
+          if (loadedConfig.has(id)) return;
+          const aliases = codexMcpAliases(config, names);
+          if (aliases.size > 0) mcpAliases.set(id, aliases);
+          else mcpAliases.delete(id);
         };
         const codexMcpServerName = (nativeThreadId: string, server: string) =>
           [...(mcpAliases.get(nativeThreadId) ?? [])].find(([, name]) => name === server)?.[0] ??
@@ -6962,7 +6969,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
             userLevelMcpServers.delete(payload.threadId);
-            mcpAliases.delete(payload.threadId);
             const closedThread = rootProviderThreads.get(payload.threadId);
             if (closedThread !== undefined) threadCwds.delete(closedThread.id);
             yield* endOrphanTurn(payload.threadId);

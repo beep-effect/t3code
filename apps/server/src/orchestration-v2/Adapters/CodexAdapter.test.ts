@@ -2393,7 +2393,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         let statusCalls = 0;
         const authorizationUrl =
           "https://linear.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A50123%2Fcallback%2Fabc&state=s1";
-        const { harness, thread } = yield* openCodexHarness({
+        const { controller, harness, nativeThreadId, thread } = yield* openCodexHarness({
           scenario,
           client: {
             onRequest: (method, params, ctrl, fallback) => {
@@ -2442,6 +2442,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         const input = { providerThread: thread.currentProviderThread(), server: "linear" };
         assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl: null });
         assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl });
+        // The thread can unload while the person signs in.
+        yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
         yield* mcpSignIn.complete({
           ...input,
           callbackUrl: "127.0.0.1:50123/callback/abc?code=c1&state=s1",
@@ -2478,6 +2480,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           tools: {
             servers: [
               relayed("grafana"),
+              relayed("grafana-2"),
               relayed("runpod"),
               relayed("tracker"),
               relayed("plain"),
@@ -2504,6 +2507,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           hosted: { url: "https://hosted.example/mcp", http_headers: { "X-Key": "own" } },
           other: { command: "node" },
           "T3-grafana": { command: "node" },
+          "grafana-2": command,
         };
         const { controller, nativeThreadId } = yield* openCodexHarness({
           scenario,
@@ -2534,8 +2538,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             Object.entries(config).filter(([key]) => /^mcp_servers\.(?!t3-code)/.test(key)),
           ),
           {
-            "mcp_servers.T3-grafana-2": { ...policy, url: `${endpoint}/up/~grafana`, http_headers },
+            "mcp_servers.T3_2-grafana": { ...policy, url: `${endpoint}/up/~grafana`, http_headers },
             "mcp_servers.grafana.enabled": false,
+            "mcp_servers.T3-grafana-2": { url: `${endpoint}/up/~grafana-2`, http_headers },
+            "mcp_servers.grafana-2.enabled": false,
             "mcp_servers.T3-runpod": {
               tool_timeout_sec: 90,
               url: `${endpoint}/up/~runpod`,
@@ -2554,7 +2560,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           },
         );
 
-        for (const name of ["T3-grafana-2", "T3-grafana"]) {
+        for (const name of ["T3_2-grafana", "T3-grafana"]) {
           yield* controller.emitNotification("mcpServer/startupStatus/updated", {
             threadId: nativeThreadId(),
             name,
