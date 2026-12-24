@@ -105,7 +105,7 @@ import {
   providerInstanceNameLabel,
 } from "../../components/ProviderIcon";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
-import { resolveNewTaskModel } from "../../lib/modelOptions";
+import { resolveNewTaskModel, resolveNewTaskModelCandidates } from "../../lib/modelOptions";
 import { useStickyComposerModelSelection } from "../../state/use-composer-drafts";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -1264,15 +1264,22 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null);
   const stickySelection = useStickyComposerModelSelection();
   const now = useNowMinuteMs(isDraft);
-  const draftModel = isDraft
-    ? resolveNewTaskModel({
+  const draftModelCandidates = isDraft
+    ? resolveNewTaskModelCandidates({
         config: projectDefaults.serverConfig,
         projectId: props.project?.id ?? null,
         draftSelection: pendingTask.draft.modelSelection ?? null,
         projectDefaultSelection: projectDefaults.projectSettings.settings.defaultModelSelection,
         stickySelection,
+      })
+    : null;
+  const draftModel = draftModelCandidates
+    ? resolveNewTaskModel({
+        config: projectDefaults.serverConfig,
+        projectId: props.project?.id ?? null,
+        candidates: draftModelCandidates,
         now,
-      }).selectedModel
+      })
     : null;
   const draftDefaults = {
     canChooseWorkspace: !projectDefaults.isScratch,

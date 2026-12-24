@@ -31,6 +31,7 @@ import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
 import {
   groupByProvider,
   resolveNewTaskModel,
+  resolveNewTaskModelCandidates,
   resolveSelectableModelSelection,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
@@ -470,12 +471,18 @@ export function NewTaskFlowProvider(
       providerFor(instanceId),
     );
 
-  const { modelOptions, selectedModel } = resolveNewTaskModel({
+  const modelCandidates = resolveNewTaskModelCandidates({
     config: selectedEnvironmentServerConfig,
     projectId: selectedProject?.id ?? null,
     draftSelection: selectedProjectDraft.modelSelection ?? null,
     projectDefaultSelection: projectSettings.settings.defaultModelSelection,
     stickySelection: storedStickyModelSelection,
+  });
+  const { modelOptions } = modelCandidates;
+  const selectedModel = resolveNewTaskModel({
+    config: selectedEnvironmentServerConfig,
+    projectId: selectedProject?.id ?? null,
+    candidates: modelCandidates,
     now: modelSelectionNow,
   });
   const selectedModelKey = selectedModel

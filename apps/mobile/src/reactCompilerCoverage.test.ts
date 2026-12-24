@@ -186,7 +186,7 @@ describe("React Compiler coverage", () => {
   // value changed on every provider render and re-rendered every consumer.
   it("caches the new-task model options and host environments", () => {
     const file = "src/features/threads/new-task-flow-provider.tsx";
-    expect(compilerCachedCalls(file, "buildModelOptions")).toEqual([true]);
+    expect(compilerCachedCalls(file, "resolveNewTaskModelCandidates")).toEqual([true]);
     expect(compilerCachedCalls(file, "repositoryGroupingKeyOf")).toEqual([true, true]);
   });
 

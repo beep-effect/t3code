@@ -102,6 +102,7 @@ function bundledPath(viewBox) {
 }
 const packageClients = await Promise.all(
   [
+    "copilot/src/client.ts",
     "cursor/src/client.ts",
     "cursor/src/cloudClient.ts",
     "fx/src/client.ts",

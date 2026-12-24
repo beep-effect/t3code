@@ -627,6 +627,7 @@ describe("ThreadFeed previews", () => {
             threadId,
             detailRef: null,
             threadTitle: "preview",
+            worksRemotely: false,
             workspaceRoot: "/repo",
             feed: [
               {

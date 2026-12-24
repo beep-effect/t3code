@@ -311,14 +311,13 @@ export function resolveNewTaskModelSelection(input: {
   );
 }
 
-/** The model a new-task draft starts on, with the options its picker offers. */
-export function resolveNewTaskModel(input: {
+/** The models a new-task draft can start on, with the options its picker offers. */
+export function resolveNewTaskModelCandidates(input: {
   readonly config: T3ServerConfig | null | undefined;
   readonly projectId: ProjectId | null;
   readonly draftSelection: ModelSelection | null;
   readonly projectDefaultSelection: ModelSelection | null;
   readonly stickySelection: ModelSelection | null;
-  readonly now: number;
 }) {
   const { config, projectId } = input;
   // Antigravity keeps unavailable selections so sign-out or a catalog change
@@ -340,13 +339,20 @@ export function resolveNewTaskModel(input: {
     undefined,
     projectId,
   );
-  const selectedModel = resolveNewThreadModelSelection({
-    defaultSelection: resolveNewTaskModelSelection({
-      draftSelection,
-      projectDefaultSelection,
-      stickySelection,
-      modelOptions,
-    }),
+  return { draftSelection, projectDefaultSelection, stickySelection, modelOptions };
+}
+
+/** The model a new-task draft starts on. */
+export function resolveNewTaskModel(input: {
+  readonly config: T3ServerConfig | null | undefined;
+  readonly projectId: ProjectId | null;
+  readonly candidates: ReturnType<typeof resolveNewTaskModelCandidates>;
+  readonly now: number;
+}): ModelSelection | null {
+  const { config, projectId, candidates } = input;
+  const { draftSelection, projectDefaultSelection, stickySelection } = candidates;
+  return resolveNewThreadModelSelection({
+    defaultSelection: resolveNewTaskModelSelection(candidates),
     explicitSelection: draftSelection ?? (projectDefaultSelection ? null : stickySelection),
     fallbackSelection: config?.settings.fallbackModelSelection ?? null,
     providers: config?.providers ?? [],
@@ -354,7 +360,6 @@ export function resolveNewTaskModel(input: {
     projectId,
     now: input.now,
   }).selection;
-  return { modelOptions, selectedModel };
 }
 
 /** The thread's model, or the first usable one when its unstarted seed's agent can't run. */
