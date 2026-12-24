@@ -24,6 +24,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { makeFailoverHandler } from "./UsageLimitFailoverWorker.ts";
@@ -74,6 +75,7 @@ function makeProjection(overrides?: {
   readonly heldQueue?: boolean;
   readonly failureMessage?: string;
   readonly failedRunId?: RunId;
+  readonly failedOn?: ProviderInstanceId;
 }): OrchestrationV2ThreadProjection {
   const now = DateTime.makeUnsafe(NOW_MS);
   const runId = overrides?.failedRunId ?? limitedRunId;
@@ -83,7 +85,7 @@ function makeProjection(overrides?: {
       threadId,
       ordinal: 1,
       status: "failed",
-      providerInstanceId: claude1,
+      providerInstanceId: overrides?.failedOn ?? claude1,
       providerThreadId: null,
       rootNodeId,
       requestedAt: now,
@@ -446,6 +448,18 @@ describe("UsageLimitFailoverWorker", () => {
       back: false,
     },
     {
+      name: "stays out on an update of one window only",
+      mark: { until: LATER, resetAt: LATER, failedAtMs: FAILED_AT },
+      usage: {
+        usageLimits: applyUsageLimitsUpdate({
+          previous: reading(FAILED_AT - 1, 3, 97).usageLimits,
+          update: { windows: reading(0, 4).usageLimits.windows },
+          checkedAt: DateTime.formatIso(DateTime.makeUnsafe(FAILED_AT + 1)),
+        })!,
+      },
+      back: false,
+    },
+    {
       name: "stays out while another window is spent",
       mark: { until: LATER, resetAt: LATER, failedAtMs: FAILED_AT },
       usage: reading(FAILED_AT + 1, 3, 100),
@@ -505,33 +519,53 @@ describe("UsageLimitFailoverWorker", () => {
     }),
   );
 
+  it.effect("keeps a failed account's own mark, whose reset its thread can still wait for", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS + 2 * 60_000);
+      const harness = makeHarness({
+        settings: baseSettings,
+        providers: [makeProvider(claude1, "Claude One", "claudeAgent", reading(NOW_MS + 1, 3))],
+        projection: makeProjection(),
+      });
+      const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+      handler.spentInstances.set(claude1, { until: LATER, resetAt: LATER, failedAtMs: NOW_MS });
+      yield* handler.handleFailedRun(threadId, runId);
+      assert.deepEqual(
+        harness.armed.map(({ limitRecovery }) => limitRecovery.resetAt),
+        [LATER],
+      );
+    }),
+  );
+
   it.effect(
-    "doesn't trust readings again for an account that failed right after one cleared it",
+    "goes back to the old mark when an account fails again after a reading cleared it",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const input = {
           settings: baseSettings,
           providers: [makeProvider(claude1, "Claude One"), makeProvider(claude2, "Claude Two")],
-          projection: makeProjection(),
+          projection: makeProjection({ resetAt: LATER }),
         };
         const harness = makeHarness(input);
         const handler = yield* makeFailoverHandler.pipe(Effect.provide(harness.layer));
+        const fail = (name: string, failedOn: ProviderInstanceId) => {
+          const failedRunId = RunId.make(name);
+          input.projection = makeProjection({ failedRunId, failedOn });
+          return handler.handleFailedRun(threadId, failedRunId);
+        };
         yield* handler.handleFailedRun(threadId, runId);
-        assert.equal(handler.spentInstances.get(claude1)?.failedAtMs, NOW_MS);
 
         yield* TestClock.setTime(NOW_MS + 10 * 60_000);
         input.providers = [
           makeProvider(claude1, "Claude One", "claudeAgent", reading(NOW_MS + 5 * 60_000, 97)),
           makeProvider(claude2, "Claude Two"),
         ];
-        const failedRunId = RunId.make("run:limited-2");
-        input.projection = makeProjection({ failedRunId });
-        yield* handler.handleFailedRun(threadId, failedRunId);
-        assert.deepEqual(handler.spentInstances.get(claude1), {
-          until: "2026-12-09T19:10:00.000Z",
-          resetAt: null,
-        });
+        yield* fail("run:limited-2", claude2);
+        assert.isFalse(handler.spentInstances.has(claude1));
+
+        yield* fail("run:limited-3", claude1);
+        assert.deepEqual(handler.spentInstances.get(claude1), { until: LATER, resetAt: LATER });
       }),
   );
 

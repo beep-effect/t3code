@@ -24,6 +24,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -42,13 +43,16 @@ interface SpentMark extends UsageLimitSpentMark {
   readonly failedAtMs?: number;
 }
 
-/** Whether usage read after `sinceMs` has a window left and none exhausted. */
-function showsHeadroom(provider: ServerProvider | undefined, sinceMs: number, nowMs: number) {
-  const limits = provider?.usageLimits;
+/**
+ * Whether usage read after `sinceMs` has a window left and none exhausted. Only a full reading
+ * counts: a streamed update dates the snapshot anew but can leave the spent window as it was.
+ */
+function showsHeadroom(provider: ServerProvider, sinceMs: number, nowMs: number) {
+  const limits = provider.usageLimits;
   return (
     limits !== undefined &&
     limits.unavailable === undefined &&
-    Date.parse(limits.checkedAt) > sinceMs &&
+    Date.parse(usageProbeTime(provider) ?? "") > sinceMs &&
     limits.windows.some(
       ({ usedPercent, resetsAt }) =>
         usedPercent !== undefined &&
@@ -91,23 +95,30 @@ export const makeFailoverHandler = Effect.gen(function* () {
   const ids = yield* IdAllocator.IdAllocatorV2;
 
   const spentInstances = new Map<ProviderInstanceId, SpentMark>();
-  /** Marks a reading ended early, by when they would have ended. */
-  const endedEarly = new Map<ProviderInstanceId, number>();
+  /** Marks a reading ended early, until they would have ended. */
+  const endedEarly = new Map<ProviderInstanceId, SpentMark>();
   const handledRunIds = new Set<RunId>();
   const markedRunIds = new Set<RunId>();
   const inFlightRunIds = new Set<RunId>();
 
-  const clearRecovered = (providers: readonly ServerProvider[], nowMs: number) => {
-    for (const [instanceId, { until, failedAtMs }] of spentInstances) {
-      const untilMs = until === null ? Number.POSITIVE_INFINITY : Date.parse(until);
-      if (untilMs <= nowMs) {
-        spentInstances.delete(instanceId);
-        continue;
+  const clearRecovered = (
+    providers: readonly ServerProvider[],
+    failedInstanceId: ProviderInstanceId,
+    nowMs: number,
+  ) => {
+    for (const marks of [spentInstances, endedEarly]) {
+      for (const [instanceId, { until }] of marks) {
+        if (until !== null && Date.parse(until) <= nowMs) marks.delete(instanceId);
       }
-      const provider = providers.find((entry) => entry.instanceId === instanceId);
-      if (failedAtMs === undefined || !showsHeadroom(provider, failedAtMs, nowMs)) continue;
+    }
+    for (const provider of providers) {
+      const { instanceId } = provider;
+      const mark = spentInstances.get(instanceId);
+      // The failed account is no switch target, and its mark holds the reset its thread waits for.
+      if (instanceId === failedInstanceId || mark?.failedAtMs === undefined) continue;
+      if (!showsHeadroom(provider, mark.failedAtMs, nowMs)) continue;
       spentInstances.delete(instanceId);
-      endedEarly.set(instanceId, untilMs);
+      endedEarly.set(instanceId, mark);
     }
   };
 
@@ -220,13 +231,13 @@ export const makeFailoverHandler = Effect.gen(function* () {
       if (failure?.class !== "usage_limit") return;
 
       const providers = yield* providerRegistry.getProviders;
-      // Before this run's own mark, whose reset the decision below can wait for.
-      clearRecovered(providers, nowMs);
+      clearRecovered(providers, latest.providerInstanceId, nowMs);
 
       // Marked once a run: the sweep calls this again and must not push the cooldown out.
       if (!markedRunIds.has(runId)) {
         remember(markedRunIds, runId);
-        const previous = spentInstances.get(latest.providerInstanceId);
+        const retried = endedEarly.get(latest.providerInstanceId);
+        const previous = spentInstances.get(latest.providerInstanceId) ?? retried;
         const parsedReset = failure.resetAt ? Date.parse(failure.resetAt) : Number.NaN;
         const reported =
           failure.resetAt && Number.isFinite(parsedReset) && parsedReset > nowMs
@@ -238,7 +249,7 @@ export const makeFailoverHandler = Effect.gen(function* () {
         const readable =
           !spentQuota &&
           (previous === undefined || previous.failedAtMs !== undefined) &&
-          !((endedEarly.get(latest.providerInstanceId) ?? 0) > nowMs);
+          retried === undefined;
         const cooldownUntil = DateTime.formatIso(
           DateTime.addDuration(
             now,
