@@ -57,6 +57,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
@@ -522,6 +523,7 @@ export function routeProviderEvent(
       ];
     }
     case "thread_model_selection.updated":
+    case "thread_branch.updated":
       return [event.threadId === input.threadId, state];
     case "provider_thread.updated": {
       const belongs =
@@ -800,6 +802,7 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | McpAppModelContext.McpAppModelContext
   | PreviewAgentActivity.PreviewAgentActivity
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
   | Path.Path
@@ -810,6 +813,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const launches = yield* DelegateLaunches.DelegateLaunches;
+    const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
     const viewers = yield* ThreadViewers;
     const eventSink = yield* EventSink.EventSinkV2;
@@ -1271,6 +1275,7 @@ export const layer: Layer.Layer<
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
       if (input.appThread.lineage.sideChat === true) return;
+      if (yield* ProviderAdapterRegistry.worksOutsideCheckout(adapters, input.run)) return;
       yield* checkpointService
         .captureBaseline({
           scope: input.checkpointScope,

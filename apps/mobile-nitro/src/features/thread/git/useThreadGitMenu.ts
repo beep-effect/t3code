@@ -144,7 +144,7 @@ export function useThreadGitMenu(input: {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
-  const { status, target, shell } = git;
+  const { status, target, shell, worksRemotely } = git;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
   const supportsPullRequestLinks = useAtomValue(
     environmentServerConfigsAtom,
@@ -299,7 +299,7 @@ export function useThreadGitMenu(input: {
       : []),
   ];
   const items: MenuItem[] = [
-    ...(repositoriesOnly
+    ...(repositoriesOnly || worksRemotely
       ? // A worktree thread of such a folder still has a branch: its repositories are on it.
         shell?.branch == null
         ? []
@@ -309,7 +309,7 @@ export function useThreadGitMenu(input: {
               title: compactBranchLabel(shell.branch),
               icon: "point.topleft.down.curvedto.point.bottomright.up",
               disabled: true,
-              subtitle: m(msg("Repository worktrees")),
+              ...(worksRemotely ? {} : { subtitle: m(msg("Repository worktrees")) }),
               onPress: () => {},
             },
           ]
@@ -324,7 +324,7 @@ export function useThreadGitMenu(input: {
           },
         ]),
     ...linkedPrMenuItems,
-    ...(!repositoriesOnly && !linkedPrPlan.quickActionDuplicatesLinkedPr
+    ...(!repositoriesOnly && !worksRemotely && !linkedPrPlan.quickActionDuplicatesLinkedPr
       ? [
           {
             id: "git-quick-action",
@@ -338,15 +338,23 @@ export function useThreadGitMenu(input: {
           },
         ]
       : []),
-    {
-      id: "git-review",
-      title: m(msg("Review changes")),
-      icon: "text.bubble",
-      disabled: !(isRepo || repositoriesOnly),
-      subtitle: repositoriesOnly ? m(msg("Turn diffs")) : m(msg("Turn diffs and worktree changes")),
-      onPress: () =>
-        input.onOpenReview ? input.onOpenReview() : navigation.push("ThreadReview", threadRef),
-    },
+    ...(worksRemotely
+      ? []
+      : [
+          {
+            id: "git-review",
+            title: m(msg("Review changes")),
+            icon: "text.bubble",
+            disabled: !(isRepo || repositoriesOnly),
+            subtitle: repositoriesOnly
+              ? m(msg("Turn diffs"))
+              : m(msg("Turn diffs and worktree changes")),
+            onPress: () =>
+              input.onOpenReview
+                ? input.onOpenReview()
+                : navigation.push("ThreadReview", threadRef),
+          },
+        ]),
     ...(mergeBackTarget !== null && mergeBackRun !== null
       ? [
           {
@@ -358,20 +366,24 @@ export function useThreadGitMenu(input: {
           },
         ]
       : []),
-    {
-      id: "git-more",
-      title: m(msg({ context: "menu item that opens more git actions" })`More`),
-      icon: "ellipsis",
-      subtitle: repositoriesOnly
-        ? m(msg("Repositories"))
-        : tracksRepositories
-          ? m(msg("Commit, branches, repositories"))
-          : m(msg("Commit, files, branches")),
-      onPress: () =>
-        input.onOpenGitOverview
-          ? input.onOpenGitOverview()
-          : navigation.push("GitOverview", threadRef),
-    },
+    ...(worksRemotely
+      ? []
+      : [
+          {
+            id: "git-more",
+            title: m(msg({ context: "menu item that opens more git actions" })`More`),
+            icon: "ellipsis",
+            subtitle: repositoriesOnly
+              ? m(msg("Repositories"))
+              : tracksRepositories
+                ? m(msg("Commit, branches, repositories"))
+                : m(msg("Commit, files, branches")),
+            onPress: () =>
+              input.onOpenGitOverview
+                ? input.onOpenGitOverview()
+                : navigation.push("GitOverview", threadRef),
+          },
+        ]),
   ];
   return {
     title: m(msg("Git controls")),

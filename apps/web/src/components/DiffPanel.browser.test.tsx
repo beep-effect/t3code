@@ -88,6 +88,7 @@ vi.mock("~/state/entities", () => ({
   useQuietThreadProjection: () => null,
   useEnvironmentSupportsReviewFileGroups: () => true,
 }));
+vi.mock("~/hooks/useThreadWorksRemotely", () => ({ useThreadWorksRemotely: () => false }));
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
   filesystemEnvironment: { taskFolder: () => state.taskFolder },

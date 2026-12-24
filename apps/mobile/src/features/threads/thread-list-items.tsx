@@ -116,6 +116,7 @@ import {
   resolvePendingDraftBranch,
 } from "../../state/pending-new-tasks-model";
 import { useBranches } from "../../state/queries";
+import { providerWorksRemotely } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import {
   presentThreadLinkedPullRequests,
@@ -1258,10 +1259,19 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const projectCwd = props.project?.workspaceRoot || null;
   // Drafts only; the reads are shared per-project atoms, and queued rows skip them.
   const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null);
+  const draftModelSelection = isDraft
+    ? (pendingTask.draft.modelSelection ??
+      projectDefaults.projectSettings.settings.defaultModelSelection)
+    : null;
   const draftDefaults = {
     canChooseWorkspace: !projectDefaults.isScratch,
     defaultMode: projectDefaults.defaultWorkspaceMode,
     defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
+    worksRemotely: providerWorksRemotely(
+      projectDefaults.serverConfig?.providers.find(
+        (provider) => provider.instanceId === draftModelSelection?.instanceId,
+      ),
+    ),
   };
   const draftBranchRefs = useBranches({
     environmentId: pendingTask.environmentId,

@@ -362,6 +362,7 @@ describe("assertCheckoutIdle", () => {
       layerProjects,
       layerThreadManagement,
       layerTaskFolders,
+      ProviderAdapterRegistry.layerFromAdapters([]),
     );
     return seed.pipe(Layer.provideMerge(services));
   };

@@ -75,17 +75,19 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   const createRef = useAtomCommand(vcsEnvironment.createRef, { reportFailure: false });
   const createWorktree = useAtomCommand(vcsEnvironment.createWorktree, { reportFailure: false });
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
-  const { selectedThread, selectedThreadProject } = useThreadSelection();
+  const { selectedThread, selectedThreadProject, selectedThreadWorksRemotely } =
+    useThreadSelection();
   const threadRef = selectedThread
     ? { environmentId: selectedThread.environmentId, threadId: selectedThread.id }
     : null;
   const reportGitActionResult = (result: GitActionResultNotification) => {
     if (threadRef !== null) showGitActionResult({ ...result, threadRef });
   };
-  const canWriteSourceControl = useEnvironmentScope(
+  const hasSourceControlWriteScope = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
     AuthSourceControlWriteScope,
   );
+  const canWriteSourceControl = hasSourceControlWriteScope && !selectedThreadWorksRemotely;
   const canOperateThread = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,

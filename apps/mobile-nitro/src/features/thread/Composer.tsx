@@ -152,7 +152,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { sendMessage, threadWorksRemotelyAtom } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1742,7 +1742,11 @@ export const Composer = memo(function Composer(props: {
     const token = reference ? undefined : collectComposerInlineTokens(`${source} `)[0];
     const path =
       record?.kind === "mention" ? record.path : token?.type === "mention" ? token.value : null;
-    if (path !== null && props.run !== undefined) {
+    if (
+      path !== null &&
+      props.run !== undefined &&
+      !appAtomRegistry.get(threadWorksRemotelyAtom(props.threadRef))
+    ) {
       navigation.push("ThreadFile", { ...props.threadRef, path });
     }
   };

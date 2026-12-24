@@ -421,7 +421,8 @@ function useThreadFilesWorkspace(params: {
   const routeThreadId = firstRouteParam(params.threadId);
   const routeCwd = firstRouteParam(params.cwd);
   const routeProjectName = firstRouteParam(params.projectName);
-  const { selectedThread, selectedThreadProject } = useThreadSelection();
+  const { selectedThread, selectedThreadProject, selectedThreadWorksRemotely } =
+    useThreadSelection();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const environmentId =
     routeEnvironmentId !== null
@@ -434,7 +435,9 @@ function useThreadFilesWorkspace(params: {
   } | null;
 
   return {
-    cwd: routeCwd ?? selectedThreadCwd ?? project?.workspaceRoot ?? null,
+    cwd: selectedThreadWorksRemotely
+      ? null
+      : (routeCwd ?? selectedThreadCwd ?? project?.workspaceRoot ?? null),
     environmentId,
     projectName: routeProjectName ?? project?.title ?? "Files",
     relativePath: normalizeRoutePath(params.path),

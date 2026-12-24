@@ -9,6 +9,8 @@ import codexLight from "./codex-light.svg";
 import codexDark from "./codex-dark.svg";
 import cursorLight from "./cursor-light.svg";
 import cursorDark from "./cursor-dark.svg";
+import cursorCloudLight from "./cursorCloud-light.svg";
+import cursorCloudDark from "./cursorCloud-dark.svg";
 import fxLight from "./fx-light.svg";
 import fxDark from "./fx-dark.svg";
 import grokLight from "./grok-light.svg";
@@ -30,6 +32,7 @@ export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoad
   claudeAgent: { light: claudeAgentLight, dark: claudeAgentDark },
   codex: { light: codexLight, dark: codexDark },
   cursor: { light: cursorLight, dark: cursorDark },
+  cursorCloud: { light: cursorCloudLight, dark: cursorCloudDark },
   fx: { light: fxLight, dark: fxDark },
   grok: { light: grokLight, dark: grokDark },
   kiro: { light: kiroLight, dark: kiroDark },

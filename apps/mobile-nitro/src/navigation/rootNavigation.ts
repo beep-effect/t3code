@@ -29,7 +29,11 @@ import type { TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
-import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  threadWorksRemotelyAtom,
+} from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
@@ -469,11 +473,13 @@ export function openAppLink(link: AppLink): void {
       if (link.kind === "thread" && link.promptSearch) {
         takeThreadPromptLink(ref, link.promptSearch);
       }
+      const worksRemotely = appAtomRegistry.get(threadWorksRemotelyAtom(ref));
       const detail = (() => {
         switch (link.kind) {
           case "thread":
             return null;
           case "thread-review":
+            if (worksRemotely) return null;
             return { name: "ThreadReview" as const, params: ref };
           case "thread-device":
             return {
@@ -481,13 +487,16 @@ export function openAppLink(link: AppLink): void {
               params: link.deviceKey ? { ...ref, deviceKey: link.deviceKey } : ref,
             };
           case "thread-terminal":
+            if (worksRemotely) return null;
             return {
               name: "ThreadTerminal" as const,
               params: link.terminalId ? { ...ref, terminalId: link.terminalId } : ref,
             };
           case "thread-files":
+            if (worksRemotely) return null;
             return { name: "ThreadFiles" as const, params: ref };
           case "thread-file":
+            if (worksRemotely) return null;
             return { name: "ThreadFile" as const, params: { ...ref, path: link.path } };
           case "thread-browser":
             return {
@@ -495,10 +504,13 @@ export function openAppLink(link: AppLink): void {
               params: link.tabId ? { ...ref, tabId: link.tabId } : ref,
             };
           case "thread-git":
+            if (worksRemotely) return null;
             return { name: "GitOverview" as const, params: ref };
           case "thread-git-commit":
+            if (worksRemotely) return null;
             return { name: "GitCommit" as const, params: ref };
           case "thread-git-branches":
+            if (worksRemotely) return null;
             return { name: "GitBranches" as const, params: ref };
           case "thread-mcp-app":
             return {

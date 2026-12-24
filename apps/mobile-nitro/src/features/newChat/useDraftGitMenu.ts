@@ -34,11 +34,13 @@ const NO_STATUS = Atom.make(AsyncResult.initial<VcsStatusResult | null>()).pipe(
 
 /**
  * apps/mobile's DraftThreadHeader git menu: the project checkout's branch and status with its
- * quick action. Review and More need a saved thread, so they wait for the first message.
+ * quick action. Review and More need a saved thread, so they wait for the first message; a thread
+ * that works in the provider's cloud never gets them.
  */
 export function useDraftGitMenu(
   project: EnvironmentProject | null,
   navigation: StackNavigationProp<DetailRoutes>,
+  worksRemotely: boolean,
 ): HeaderMenu | null {
   const m = useMessages();
   const cwd = project === null || project.workspaceRoot === "" ? null : project.workspaceRoot;
@@ -170,22 +172,26 @@ export function useDraftGitMenu(
               onPress: () => void runQuickAction(),
             },
           ]),
-      {
-        id: "git-review",
-        title: m(msg("Review changes")),
-        icon: "text.bubble",
-        disabled: true,
-        subtitle: afterFirstMessage,
-        onPress: () => {},
-      },
-      {
-        id: "git-more",
-        title: m(msg({ context: "menu item that opens more git actions" })`More`),
-        icon: "ellipsis",
-        disabled: true,
-        subtitle: afterFirstMessage,
-        onPress: () => {},
-      },
+      ...(worksRemotely
+        ? []
+        : [
+            {
+              id: "git-review",
+              title: m(msg("Review changes")),
+              icon: "text.bubble",
+              disabled: true,
+              subtitle: afterFirstMessage,
+              onPress: () => {},
+            },
+            {
+              id: "git-more",
+              title: m(msg({ context: "menu item that opens more git actions" })`More`),
+              icon: "ellipsis",
+              disabled: true,
+              subtitle: afterFirstMessage,
+              onPress: () => {},
+            },
+          ]),
     ],
   };
 }

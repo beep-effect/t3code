@@ -81,6 +81,7 @@ import {
   atomCommandFailureMessage,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { supportedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
 import {
   getMessages,
   msg,
@@ -1905,6 +1906,11 @@ function ScheduledTaskEditorForm({
               baseRef: worktreeBaseRef,
               startFromOrigin: draft.startFromOrigin,
             };
+    const runtimeMode = supportedRuntimeMode(
+      draft.runtimeMode,
+      providers.find((provider) => provider.instanceId === selection.instanceId)
+        ?.supportedRuntimeModes,
+    );
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
       title: draft.title.trim(),
@@ -1921,8 +1927,8 @@ function ScheduledTaskEditorForm({
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
       runtimeMode:
-        clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
-        draft.runtimeMode,
+        clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, runtimeMode) ??
+        runtimeMode,
       interactionMode: draft.interactionMode,
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: "web",

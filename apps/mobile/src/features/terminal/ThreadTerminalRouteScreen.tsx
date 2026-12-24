@@ -367,6 +367,17 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
     );
   }
 
+  if (selection.selectedThreadWorksRemotely) {
+    return (
+      <View className="flex-1 bg-screen">
+        <EmptyState
+          title={gt`Terminal unavailable`}
+          detail={gt`This thread does not have an active workspace path.`}
+        />
+      </View>
+    );
+  }
+
   return (
     <ThreadTerminal
       key={`${selectedThread.environmentId}:${selectedThread.id}:${terminalId}`}

@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Semaphore from "effect/Semaphore";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -62,12 +63,19 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const projectService = yield* ProjectService.ProjectService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   // Archiving does not stop a run, so archived threads can still be working. Fails open.
   const activeSnapshot = yield* threadManagement
     .getShellSnapshot({ activityCandidatesOnly: true })
     .pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] })));
-  const activeThreads = [...activeSnapshot.threads, ...activeSnapshot.archivedThreads].filter(
-    (thread) => (thread.activityRunStatus ?? null) !== null,
+  const activeThreads = yield* Effect.filter(
+    [...activeSnapshot.threads, ...activeSnapshot.archivedThreads].filter(
+      (thread) => (thread.activityRunStatus ?? null) !== null,
+    ),
+    (thread) =>
+      ProviderAdapterRegistry.worksOutsideCheckout(adapters, thread).pipe(
+        Effect.map((outside) => !outside),
+      ),
   );
   if (activeThreads.length === 0) return;
   // Touching a network path from Windows signs in to its host, so those stay as written.

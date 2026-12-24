@@ -5,6 +5,7 @@ import {
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { supportedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
@@ -62,6 +63,7 @@ import {
   environmentThreadShells,
   selectThreadModel,
   setComposerRuntimeMode,
+  threadNextRuntimeMode,
 } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -146,10 +148,20 @@ export function useThreadPicks(ref: ThreadRef | null) {
     options,
     selection,
     current,
-    runtimeMode:
-      settings.runtimeMode ??
-      shell?.runtimeMode ??
-      (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
+    runtimeMode: shell
+      ? threadNextRuntimeMode({
+          config,
+          project,
+          thread: shell,
+          picked: settings.runtimeMode,
+          selection,
+        })
+      : supportedRuntimeMode(
+          settings.runtimeMode ??
+            (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
+          config?.providers.find((provider) => provider.instanceId === selection?.instanceId)
+            ?.supportedRuntimeModes,
+        ),
   };
 }
 const NO_SHELL = Atom.make(null);

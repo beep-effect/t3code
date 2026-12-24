@@ -6,6 +6,7 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -79,6 +80,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  providerWorksRemotely,
+  supportedRuntimeMode,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
 import { readRefExists, type VcsRef } from "@t3tools/client-runtime/state/vcs";
 import {
   buildHomeProjectScopes,
@@ -166,7 +171,10 @@ type NewTaskFlowContextValue = {
   readonly workspaceCwd: string | null;
   readonly resolveWorkspaceSelection: (
     selection: ComposerDraftWorkspaceSelection | undefined,
+    instanceId: ProviderInstanceId,
   ) => ComposerDraftWorkspaceSelection;
+  /** The selected model's agent works on a copy of this Git project in the provider's cloud. */
+  readonly worksRemotely: boolean;
   readonly startFromOrigin: boolean;
   readonly pullRequestReference: string | undefined;
   readonly draftKey: string | null;
@@ -431,7 +439,12 @@ export function NewTaskFlowProvider(
     Arr.filter((branch) => !branch.isRemote),
   );
 
-  const resolveWorkspaceSelection = (selection: ComposerDraftWorkspaceSelection | undefined) =>
+  const providerFor = (instanceId: ProviderInstanceId | undefined) =>
+    projectDefaults.serverConfig?.providers.find((provider) => provider.instanceId === instanceId);
+  const resolveWorkspaceSelection = (
+    selection: ComposerDraftWorkspaceSelection | undefined,
+    instanceId?: ProviderInstanceId,
+  ) =>
     resolveNewTaskDraftWorkspace({
       selection,
       canChooseWorkspace,
@@ -441,38 +454,38 @@ export function NewTaskFlowProvider(
       tracksGitRepositories,
       branches: allBranchRefs,
       projectCwd: selectedProject?.workspaceRoot ?? null,
+      worksRemotely: providerWorksRemotely(providerFor(instanceId)),
     });
-  const workspaceSelection = resolveWorkspaceSelection(selectedProjectDraft.workspaceSelection);
-  const workspaceMode = workspaceSelection.mode;
-  const selectedBranchName = workspaceSelection.branch;
-  const selectedWorktreePath = workspaceSelection.worktreePath;
   // A new worktree does not exist yet, so the project root stands in for it.
-  const workspaceCwd =
-    (workspaceMode === "worktree"
+  const cwdOf = (selection: ComposerDraftWorkspaceSelection) =>
+    (selection.mode === "worktree"
       ? selectedProject?.workspaceRoot
-      : (selectedWorktreePath ?? selectedProject?.workspaceRoot)) || null;
+      : (selection.worktreePath ?? selectedProject?.workspaceRoot)) || null;
+  // What the draft holds for local models. It picks the config the model is resolved from, so it
+  // cannot depend on that model.
+  const localWorkspaceSelection = resolveWorkspaceSelection(
+    selectedProjectDraft.workspaceSelection,
+  );
   const selectedEnvironmentServerConfig = serverConfigForCwd(
     projectDefaults.serverConfig,
-    workspaceCwd,
+    cwdOf(localWorkspaceSelection),
   );
   // Keep the user's explicit choice separate from the resolved display value:
   // only the explicit flag is ever written back to the draft, so the resolved
   // value keeps tracking the server setting when the config loads late.
   const draftStartFromOrigin = selectedProjectDraft.workspaceSelection?.startFromOrigin;
-  const draftRepositories = workspaceSelection.repositories;
-  const worktreeRepositorySelection = resolveWorktreeRepositorySelection(
-    { choices: worktreeRepositoryChoices, chosen: draftRepositories },
-    messages,
-  );
   const startFromOrigin =
     isGitRepo && (draftStartFromOrigin ?? projectSettings.settings.newWorktreesStartFromOrigin);
   const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
   const managedPolicy = selectedEnvironmentServerConfig?.managedPolicy;
-  const runtimeMode = resolveNewThreadRuntimeMode(
-    selectedProjectDraft.runtimeMode,
-    defaultRuntimeMode,
-    managedPolicy,
-  );
+  const resolveRuntimeMode = (
+    draftMode: RuntimeMode | undefined,
+    instanceId: ProviderInstanceId | undefined,
+  ) =>
+    supportedRuntimeMode(
+      resolveNewThreadRuntimeMode(draftMode, defaultRuntimeMode, managedPolicy),
+      providerFor(instanceId)?.supportedRuntimeModes,
+    );
 
   // Antigravity keeps unavailable selections so sign-out or a catalog change
   // cannot switch the user's model.
@@ -531,6 +544,24 @@ export function NewTaskFlowProvider(
     selectedEnvironmentServerConfig?.providers.find(
       (provider) => provider.instanceId === selectedModel?.instanceId,
     ) ?? null;
+  const runtimeMode = resolveRuntimeMode(
+    selectedProjectDraft.runtimeMode,
+    selectedModel?.instanceId,
+  );
+  const worksRemotely =
+    canChooseWorkspace && isGitRepo && providerWorksRemotely(selectedProviderStatus);
+  const workspaceSelection = worksRemotely
+    ? resolveWorkspaceSelection(selectedProjectDraft.workspaceSelection, selectedModel?.instanceId)
+    : localWorkspaceSelection;
+  const workspaceMode = workspaceSelection.mode;
+  const selectedBranchName = workspaceSelection.branch;
+  const selectedWorktreePath = workspaceSelection.worktreePath;
+  const workspaceCwd = cwdOf(workspaceSelection);
+  const draftRepositories = workspaceSelection.repositories;
+  const worktreeRepositorySelection = resolveWorktreeRepositorySelection(
+    { choices: worktreeRepositoryChoices, chosen: draftRepositories },
+    messages,
+  );
   const setSelectedModelKey = (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -645,30 +676,43 @@ export function NewTaskFlowProvider(
       environmentId,
       projectKey: match ? scopedProjectKey(match.environmentId, match.id) : null,
     });
-    const base =
-      match && draftKey !== null
-        ? newWorktreeBase(getComposerDraftSnapshot(draftKey).workspaceSelection)
-        : null;
-    if (!match || draftKey === null || base === null || match.workspaceRoot === "") return;
+    if (!match || draftKey === null || match.workspaceRoot === "") return;
+    const moved = getComposerDraftSnapshot(draftKey).workspaceSelection;
     // A base the destination lacks falls back to its default branch.
-    void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
-      environmentId: match.environmentId,
-      cwd: match.workspaceRoot,
-      name: base,
-    }).then((exists) => {
-      const { project, workspaceSelection } = getComposerDraftSnapshot(draftKey);
-      if (
-        exists !== false ||
-        workspaceSelection === undefined ||
-        project?.environmentId !== match.environmentId ||
-        project.projectId !== match.id ||
-        newWorktreeBase(workspaceSelection) !== base
-      )
-        return;
-      updateComposerDraftSettings(draftKey, {
-        workspaceSelection: { ...workspaceSelection, branch: null },
+    const checkBase = (
+      base: string | null | undefined,
+      baseOf: (selection: ComposerDraftWorkspaceSelection) => string | null | undefined,
+      withoutBase: (selection: ComposerDraftWorkspaceSelection) => ComposerDraftWorkspaceSelection,
+    ) => {
+      if (base === null || base === undefined) return;
+      void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
+        environmentId: match.environmentId,
+        cwd: match.workspaceRoot,
+        name: base,
+      }).then((exists) => {
+        const { project, workspaceSelection } = getComposerDraftSnapshot(draftKey);
+        if (
+          exists !== false ||
+          workspaceSelection === undefined ||
+          project?.environmentId !== match.environmentId ||
+          project.projectId !== match.id ||
+          baseOf(workspaceSelection) !== base
+        )
+          return;
+        updateComposerDraftSettings(draftKey, {
+          workspaceSelection: withoutBase(workspaceSelection),
+        });
       });
-    });
+    };
+    checkBase(newWorktreeBase(moved), newWorktreeBase, (selection) => ({
+      ...selection,
+      branch: null,
+    }));
+    checkBase(
+      moved?.cloudBranch,
+      (selection) => selection.cloudBranch,
+      ({ cloudBranch: _missing, ...selection }) => selection,
+    );
   };
 
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
@@ -753,8 +797,26 @@ export function NewTaskFlowProvider(
     });
   };
 
+  const updateCloudWorkspace = (
+    patch: Pick<ComposerDraftWorkspaceSelection, "cloudBranch" | "startFromOrigin">,
+  ) => {
+    if (!selectedProjectDraftKey) return;
+    const stored = selectedProjectDraft.workspaceSelection ?? {
+      mode: localWorkspaceSelection.mode,
+      branch: null,
+      worktreePath: null,
+    };
+    updateComposerDraftSettings(selectedProjectDraftKey, {
+      workspaceSelection: { ...stored, ...patch },
+    });
+  };
+
   const selectBranch = (branch: VcsRef) => {
     if (!selectedProject || !selectedProjectDraftKey) {
+      return;
+    }
+    if (worksRemotely) {
+      updateCloudWorkspace({ cloudBranch: branch.name });
       return;
     }
     updateComposerDraftSettings(selectedProjectDraftKey, {
@@ -774,6 +836,10 @@ export function NewTaskFlowProvider(
 
   const setStartFromOrigin = (value: boolean) => {
     if (!selectedProjectDraftKey) {
+      return;
+    }
+    if (worksRemotely) {
+      updateCloudWorkspace({ startFromOrigin: value });
       return;
     }
     updateComposerDraftSettings(selectedProjectDraftKey, {
@@ -860,7 +926,14 @@ export function NewTaskFlowProvider(
     ) {
       return null;
     }
-    const workspaceSelection = resolveWorkspaceSelection(draft.workspaceSelection);
+    const worksRemotely =
+      canChooseWorkspace &&
+      isGitRepo &&
+      providerWorksRemotely(providerFor(draftModelSelection.instanceId));
+    const workspaceSelection = resolveWorkspaceSelection(
+      draft.workspaceSelection,
+      draftModelSelection.instanceId,
+    );
     const mode = workspaceSelection.mode;
     return {
       environmentId: selectedProject.environmentId,
@@ -871,11 +944,7 @@ export function NewTaskFlowProvider(
       attachments: draft.attachments,
       context: draft.context,
       modelSelection: draftModelSelection,
-      runtimeMode: resolveNewThreadRuntimeMode(
-        draft.runtimeMode,
-        defaultRuntimeMode,
-        managedPolicy,
-      ),
+      runtimeMode: resolveRuntimeMode(draft.runtimeMode, draftModelSelection.instanceId),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       creation: {
         projectId: selectedProject.id,
@@ -895,7 +964,9 @@ export function NewTaskFlowProvider(
         ...((workspaceSelection?.startFromOrigin ?? startFromOrigin)
           ? { startFromOrigin: true }
           : {}),
-        ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(mode === "worktree" && !worksRemotely
+          ? worktreeCreation(workspaceSelection.repositories)
+          : {}),
       },
       createdAt: metadata.createdAt,
     };
@@ -976,7 +1047,7 @@ export function NewTaskFlowProvider(
     (selectedProject?.trackedFolders?.length ?? 0) > 0 &&
     (worktreeRepositoryChoices === null || worktreeRepositoryChoices.length === 0);
   const offersNoRepositoryChoice =
-    workspaceMode === "worktree" && worktreeRepositoryChoices?.length === 0;
+    workspaceMode === "worktree" && !worksRemotely && worktreeRepositoryChoices?.length === 0;
   const refreshRepositoryChoices = useEffectEvent(refreshWorktreeRepositoryChoices);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden repository picker has nothing to press; re-read the folders when it is offered, as a repository may have had its first commit since
   useEffect(() => {
@@ -1007,9 +1078,12 @@ export function NewTaskFlowProvider(
     selectedWorktreePath,
     workspaceCwd,
     resolveWorkspaceSelection,
+    worksRemotely,
     startFromOrigin,
     draftKey: selectedProjectDraftKey,
-    pullRequestReference: selectedProjectDraft.workspaceSelection?.pullRequestReference,
+    pullRequestReference: worksRemotely
+      ? workspaceSelection.pullRequestReference
+      : selectedProjectDraft.workspaceSelection?.pullRequestReference,
     prompt,
     attachments,
     submitting,

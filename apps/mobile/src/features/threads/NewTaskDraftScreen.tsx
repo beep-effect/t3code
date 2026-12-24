@@ -590,6 +590,7 @@ export function NewTaskDraftScreen(props: {
     {
       workspaceMode: flow.workspaceMode,
       worktreePath: flow.selectedWorktreePath,
+      worksRemotely: flow.worksRemotely,
     },
     m,
   );
@@ -634,14 +635,17 @@ export function NewTaskDraftScreen(props: {
         draft.modelSelection ?? null,
         selectedProject.id,
       ) ?? flow.selectedModel;
-    const workspaceSelection = flow.resolveWorkspaceSelection(draft.workspaceSelection);
+    if (!modelSelection) return null;
+    const workspaceSelection = flow.resolveWorkspaceSelection(
+      draft.workspaceSelection,
+      modelSelection.instanceId,
+    );
     const workspaceMode = workspaceSelection.mode;
     const selectedBranchName = workspaceSelection.branch;
     const initialMessageText = draft.text.trim();
 
     if (
       attachmentBlockReason !== null ||
-      !modelSelection ||
       (initialMessageText.length === 0 && draft.attachments.length === 0) ||
       flow.submitting ||
       (workspaceMode === "worktree" && flow.isGitRepo && !selectedBranchName)
@@ -749,7 +753,9 @@ export function NewTaskDraftScreen(props: {
           ? gt`Starting the thread…`
           : flow.workspaceMode === "worktree" &&
               (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
-            ? gt`Choose a base branch before creating a worktree.`
+            ? flow.worksRemotely
+              ? gt`Choose branch`
+              : gt`Choose a base branch before creating a worktree.`
             : null
       : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
@@ -932,29 +938,43 @@ export function NewTaskDraftScreen(props: {
 
   const startsNewWorktree = flow.workspaceMode === "worktree";
   const offersRepositoryChoice =
-    startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
+    startsNewWorktree && !flow.worksRemotely && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
   const workspaceControls = (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
-      <ComposerInlineControl
-        accessibilityHint={
-          flow.workspaceMode === "local"
-            ? gt`Switches to a new worktree`
-            : gt`Switches to the current checkout`
-        }
-        accessibilityLabel={workspaceLabel}
-        disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
-        renderIcon={(size) => (
-          <NewTaskWorkspaceIcon
-            workspaceMode={flow.workspaceMode}
-            worktreePath={flow.selectedWorktreePath}
-            size={size}
+      {flow.worksRemotely ? (
+        <View className="min-h-8 shrink-0 flex-row items-center gap-1.5 px-2">
+          <SymbolView
+            name="cloud"
+            size={16}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
           />
-        )}
-        label={workspaceLabel}
-        maxWidth="100%"
-        onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
-        showChevron={false}
-      />
+          <Text className="text-sm text-foreground-muted">{workspaceLabel}</Text>
+        </View>
+      ) : (
+        <ComposerInlineControl
+          accessibilityHint={
+            flow.workspaceMode === "local"
+              ? gt`Switches to a new worktree`
+              : gt`Switches to the current checkout`
+          }
+          accessibilityLabel={workspaceLabel}
+          disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
+          renderIcon={(size) => (
+            <NewTaskWorkspaceIcon
+              workspaceMode={flow.workspaceMode}
+              worktreePath={flow.selectedWorktreePath}
+              size={size}
+            />
+          )}
+          label={workspaceLabel}
+          maxWidth="100%"
+          onPress={() =>
+            flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")
+          }
+          showChevron={false}
+        />
+      )}
 
       {offersRepositoryChoice ? (
         <View className="min-w-0 shrink">
@@ -997,6 +1017,14 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       )}
+      {flow.worksRemotely ? (
+        <Text className="w-full px-2 text-xs text-foreground-muted">
+          <T>
+            Works on a copy of the repository in the provider's cloud. Push the commits it needs
+            first.
+          </T>
+        </Text>
+      ) : null}
     </View>
   );
 
@@ -1082,7 +1110,12 @@ export function NewTaskDraftScreen(props: {
       <ThreadScreenBinding
         environmentId={selectedProject.environmentId}
         header={
-          <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
+          <DraftThreadHeader
+            thread={thread}
+            project={selectedProject}
+            cwd={flow.workspaceCwd}
+            worksRemotely={flow.worksRemotely}
+          />
         }
         draftMode={{
           content: heroViewport,

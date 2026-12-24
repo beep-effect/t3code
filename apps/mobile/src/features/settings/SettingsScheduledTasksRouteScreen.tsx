@@ -31,6 +31,7 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { supportedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   DEFAULT_WEBHOOK_PROMPT,
@@ -851,6 +852,12 @@ function TaskForm({
       Dialog.alert(gt`Project unavailable`, gt`Choose a project in this environment.`);
       return;
     }
+    const { instanceId } = draft.modelSelection;
+    const runtimeMode = supportedRuntimeMode(
+      draft.runtimeMode,
+      config?.providers.find((provider) => provider.instanceId === instanceId)
+        ?.supportedRuntimeModes,
+    );
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
       title: draft.title.trim(),
@@ -874,8 +881,7 @@ function TaskForm({
                 startFromOrigin: draft.startFromOrigin,
               },
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
-      runtimeMode:
-        clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
+      runtimeMode: clampManagedRuntimeMode(config?.managedPolicy, runtimeMode) ?? runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: draft.task?.creationSource ?? "mobile",

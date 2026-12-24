@@ -77,6 +77,7 @@ export function fileChipMenu(
   resolveLibraryKind?: (mimeType: string) => "image" | "video" | null,
   /** Whether a turn of the thread changed the file, so its diff can open at it. */
   canOpenInDiff = false,
+  canOpenFile = true,
 ): MarkdownFileContextMenu {
   const metadata = fileChipMetadata(target);
   const libraryKind = metadata ? (resolveLibraryKind?.(metadata.mimeType) ?? null) : null;
@@ -88,7 +89,7 @@ export function fileChipMenu(
       ...(target.relativePath
         ? [{ id: "copy-relative-path", title: resolve(msg("Copy relative path")) }]
         : []),
-      { id: "open-file", title: resolve(msg("Open in file viewer")) },
+      ...(canOpenFile ? [{ id: "open-file", title: resolve(msg("Open in file viewer")) }] : []),
       ...(libraryKind !== null
         ? [
             {

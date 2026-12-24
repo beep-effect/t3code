@@ -69,6 +69,7 @@ import {
 } from "./thread-outbox";
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
+  handedBackRuntimeMode,
   isQueuedThreadCreationSendable,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
@@ -105,6 +106,10 @@ import { clearThreadComposerError, setThreadComposerError } from "./thread-compo
 import { workspaceConnections } from "./workspace";
 
 const threadOutboxDebug = createDebugLogger("thread-outbox");
+
+function environmentProviders(environmentId: EnvironmentId) {
+  return appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.providers;
+}
 
 function isRpcClientDecodeDefect(error: unknown): boolean {
   if (
@@ -434,7 +439,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
       );
       updateComposerDraftSettings(draftKey, {
         ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
-        ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
+        ...handedBackRuntimeMode(kept, environmentProviders(kept.environmentId)),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
       // Flush before removal: append only schedules persistence, leaving the queue as the sole durable copy.
@@ -541,7 +546,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
       updateComposerDraftSettings(draftKey, {
         ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
-        ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
+        ...handedBackRuntimeMode(queuedMessage, environmentProviders(queuedMessage.environmentId)),
         ...(queuedMessage.interactionMode
           ? { interactionMode: queuedMessage.interactionMode }
           : {}),

@@ -101,14 +101,20 @@ function bundledPath(viewBox) {
   return path;
 }
 const packageClients = await Promise.all(
-  ["cursor", "fx", "kiro", "muse", "opencode", "pi"].map(async (name) => {
+  [
+    "cursor/src/client.ts",
+    "cursor/src/cloudClient.ts",
+    "fx/src/client.ts",
+    "kiro/src/client.ts",
+    "muse/src/client.ts",
+    "opencode/src/client.ts",
+    "pi/src/client.ts",
+  ].map(async (path) => {
     const module = await import(
-      NodeURL.pathToFileURL(
-        NodePath.join(repositoryRoot, `packages/provider-${name}/src/client.ts`),
-      ).href
+      NodeURL.pathToFileURL(NodePath.join(repositoryRoot, `packages/provider-${path}`)).href
     );
     const client = Object.values(module).find((value) => value?.icon && value?.driverKind);
-    if (!client) throw new Error(`packages/provider-${name} exports no client with an icon`);
+    if (!client) throw new Error(`packages/provider-${path} exports no client with an icon`);
     return client;
   }),
 );

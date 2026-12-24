@@ -30,6 +30,7 @@ import {
   resolveThreadProviderStack,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
+import { providerWorksRemotely } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -37,6 +38,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ProjectIconColor } from "@t3tools/contracts/project";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
@@ -188,7 +190,7 @@ export type SidebarProviderEntry = Pick<
   | "acpRegistryAgentId"
   | "acpRegistryIconUrl"
   | "models"
->;
+> & { readonly snapshot: Pick<ServerProvider, "remoteWorkspace"> };
 function PendingSyncLabel() {
   return (
     <SharedTooltipTrigger
@@ -1171,16 +1173,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   });
   const isWokeStatus = topStatus?.icon === "woke";
 
-  const branchMismatch = resolveLocalCheckoutBranchMismatch({
-    effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
-    activeWorktreePath: thread.worktreePath,
-    activeThreadBranch: thread.branch,
-    currentGitBranch: visibleGitStatus?.refName ?? null,
-  });
   const prStatus = prStatusIndicator(pr, linkedPullRequestStatus?.sourceControlProvider, messages);
 
   const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
+  const branchMismatch = providerWorksRemotely(providerEntry?.snapshot)
+    ? null
+    : resolveLocalCheckoutBranchMismatch({
+        effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
+        activeWorktreePath: thread.worktreePath,
+        activeThreadBranch: thread.branch,
+        currentGitBranch: visibleGitStatus?.refName ?? null,
+      });
   const showInstanceBadge =
     providerEntry !== null &&
     shouldShowInstanceBadge(providerEntry, props.providerEntryByInstanceId.values());
@@ -2471,14 +2475,16 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   );
   const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
-  const branchMismatch = resolveLocalCheckoutBranchMismatch({
-    effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
-    activeWorktreePath: thread.worktreePath,
-    activeThreadBranch: thread.branch,
-    currentGitBranch: visibleGitStatus?.refName ?? null,
-  });
   const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
+  const branchMismatch = providerWorksRemotely(providerEntry?.snapshot)
+    ? null
+    : resolveLocalCheckoutBranchMismatch({
+        effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
+        activeWorktreePath: thread.worktreePath,
+        activeThreadBranch: thread.branch,
+        currentGitBranch: visibleGitStatus?.refName ?? null,
+      });
   const showInstanceBadge =
     providerEntry !== null &&
     shouldShowInstanceBadge(providerEntry, props.providerEntryByInstanceId.values());

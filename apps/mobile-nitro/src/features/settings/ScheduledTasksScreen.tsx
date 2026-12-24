@@ -30,6 +30,7 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { supportedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ProjectId, trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -37,7 +38,10 @@ import {
   clampManagedRuntimeMode,
   managedRuntimeModeDenial,
 } from "@t3tools/contracts/managedPolicy";
-import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
@@ -566,13 +570,23 @@ function ScheduledTaskEditor(props: {
     shownSelection?.model ??
     (modelOptions.length > 0 ? m(msg("Choose model")) : m(msg("No models available")));
 
+  const modeForModel = ({ modelSelection }: ScheduledTaskDraft, mode: RuntimeMode) =>
+    supportedRuntimeMode(
+      mode,
+      config?.providers.find((provider) => provider.instanceId === modelSelection?.instanceId)
+        ?.supportedRuntimeModes,
+    );
+  const savedRuntimeMode = (current: ScheduledTaskDraft) => {
+    const mode = modeForModel(current, current.runtimeMode);
+    return clampManagedRuntimeMode(config?.managedPolicy, mode) ?? mode;
+  };
   const allowedRuntimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>
-      managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
-      choice.mode === draft.runtimeMode,
+      modeForModel(draft, choice.mode) === choice.mode &&
+      (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
+        choice.mode === draft.runtimeMode),
   );
-  const effectiveRuntimeMode =
-    clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode;
+  const effectiveRuntimeMode = savedRuntimeMode(draft);
   const runtimeModeLabel =
     RUNTIME_MODE_CHOICES.find((choice) => choice.mode === effectiveRuntimeMode)?.label ??
     effectiveRuntimeMode;
@@ -740,9 +754,7 @@ function ScheduledTaskEditor(props: {
                 baseRef: worktreeBaseRef,
                 startFromOrigin: currentDraft.startFromOrigin,
               },
-      runtimeMode:
-        clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
-        currentDraft.runtimeMode,
+      runtimeMode: savedRuntimeMode(currentDraft),
       interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",

@@ -522,6 +522,7 @@ function missingProviderPrograms(
   if (
     draft.chatGptId !== undefined ||
     draft.driver === ACP_REGISTRY_DRIVER ||
+    providerClients.get(draft.driver)?.needsProgram === false ||
     hasOwnProgram(draft.config)
   ) {
     return { missing: [], installable: false, unchecked: false };

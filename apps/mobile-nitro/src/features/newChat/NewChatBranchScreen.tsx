@@ -272,6 +272,21 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
             </GroupedSection>
           </View>
         ) : null}
+        {context.worksRemotely ? (
+          <Text
+            key="cloud"
+            fontSize={13}
+            color={theme.secondary}
+            numberOfLines={0}
+            layout={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 12 }}
+          >
+            {m(
+              msg(
+                "Works on a copy of the repository in the provider's cloud. Push the commits it needs first.",
+              ),
+            )}
+          </Text>
+        ) : null}
         {!worktree && !canSwitch ? (
           <Text
             key="readonly"

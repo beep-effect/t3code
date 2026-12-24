@@ -63,6 +63,18 @@ export class ProviderAdapterRegistryV2 extends Context.Service<
   ProviderAdapterRegistryV2Shape
 >()("t3/orchestration-v2/ProviderAdapterRegistry/ProviderAdapterRegistryV2") {}
 
+/** True for an agent working in its provider's cloud: a snapshot of the folder would show other edits. */
+export const worksOutsideCheckout = (
+  adapters: ProviderAdapterRegistryV2["Service"],
+  run: { readonly providerInstanceId: ProviderInstanceId },
+): Effect.Effect<boolean> =>
+  adapters.getMetadata === undefined
+    ? Effect.succeed(false)
+    : adapters.getMetadata(run.providerInstanceId).pipe(
+        Effect.map(({ capabilities }) => !capabilities.checkpointing.appCanCheckpointFilesystem),
+        Effect.orElseSucceed(() => false),
+      );
+
 export const layerFromProviderInstanceRegistry: Layer.Layer<
   ProviderAdapterRegistryV2,
   never,

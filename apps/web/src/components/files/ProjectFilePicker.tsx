@@ -8,8 +8,10 @@ import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useAct
 import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { useTheme } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { useThreadWorksRemotely } from "~/hooks/useThreadWorksRemotely";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
+import { CLOUD_FILES_UNAVAILABLE } from "../BranchToolbar.logic";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { Spinner } from "../ui/spinner";
 import { CommandPaletteContent } from "../CommandPaletteContent";
@@ -68,8 +70,9 @@ function getEmptyStateMessage(
     : resolve(msg("No files found."));
 }
 
-function EmptyProjectFilePicker() {
+function EmptyProjectFilePicker(props: { readonly worksRemotely: boolean }) {
   const gt = useGT();
+  const messages = useMessages();
   return (
     <CommandPaletteContent
       aria-label={gt`File picker`}
@@ -81,7 +84,11 @@ function EmptyProjectFilePicker() {
       value=""
     >
       <div className="py-10 text-center text-sm text-muted-foreground">
-        <T>Open a project to search its files.</T>
+        {props.worksRemotely ? (
+          messages(CLOUD_FILES_UNAVAILABLE)
+        ) : (
+          <T>Open a project to search its files.</T>
+        )}
       </div>
     </CommandPaletteContent>
   );
@@ -193,9 +200,10 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
 
 export function ProjectFilePicker(props: ProjectFilePickerProps) {
   const target = useActiveProjectTarget();
+  const worksRemotely = useThreadWorksRemotely(target?.threadRef ?? null);
 
-  if (!target) {
-    return <EmptyProjectFilePicker />;
+  if (!target || worksRemotely) {
+    return <EmptyProjectFilePicker worksRemotely={worksRemotely} />;
   }
 
   return <OpenProjectFilePicker setOpen={props.setOpen} target={target} />;

@@ -17,7 +17,7 @@ import {
 import * as Atom from "effect/reactivity/Atom";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { useProject, useQuietThreadShell } from "./entities";
+import { useProject, useQuietThreadShell, useThreadWorksRemotely } from "./entities";
 import { environmentThreadDetails } from "./threads";
 import {
   resolvePendingThreadCreation,
@@ -207,6 +207,7 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
           projectId: selectedThread.projectId,
         };
   const selectedThreadProject = useProject(selectedProjectRef);
+  const selectedThreadWorksRemotely = useThreadWorksRemotely(selectedThread);
   const selectedEnvironmentId = selectedThread?.environmentId ?? null;
   const selectedEnvironmentConnection = useSavedRemoteConnection(selectedEnvironmentId);
   const selectedEnvironmentRuntime = useRemoteEnvironmentRuntime(selectedEnvironmentId);
@@ -219,6 +220,7 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
     selectedThreadCreation,
     selectedThreadDetailRef,
     selectedThreadProject,
+    selectedThreadWorksRemotely,
     selectedEnvironmentConnection,
     selectedEnvironmentRuntime,
   };

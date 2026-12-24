@@ -25,6 +25,7 @@ import {
   type RuntimeMode as RuntimeModeType,
 } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import { providerWorksRemotely } from "@t3tools/client-runtime/state/thread-workspace-location";
 import {
   shouldRetryThreadOutboxDelivery,
   type ThreadOutboxDeliveryAction,
@@ -281,3 +282,19 @@ export type AcknowledgedThreadMessage = QueuedThreadMessage & {
   /** The server sequence that committed the message; older servers do not report it. */
   readonly sequence?: number;
 };
+
+/**
+ * The access mode a message handed back to a composer draft brings along. A cloud agent runs only
+ * in Full access, which the user never picked and must not keep for a local model.
+ */
+export function handedBackRuntimeMode(
+  message: Pick<QueuedThreadMessage, "modelSelection" | "runtimeMode">,
+  providers: ReadonlyArray<ServerProvider> | undefined,
+): { readonly runtimeMode?: RuntimeModeType } {
+  const provider = providers?.find(
+    (candidate) => candidate.instanceId === message.modelSelection?.instanceId,
+  );
+  return message.runtimeMode === undefined || providerWorksRemotely(provider)
+    ? {}
+    : { runtimeMode: message.runtimeMode };
+}

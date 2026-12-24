@@ -24,6 +24,13 @@ export type HardwareKeyboardCommand =
   | "threadJumpHold"
   | "threadJumpRelease";
 
+/** Unavailable for a thread whose agent works in its provider's cloud. */
+export const LOCAL_FOLDER_COMMANDS: ReadonlySet<HardwareKeyboardCommand> = new Set([
+  "files",
+  "terminal",
+  "review",
+]);
+
 type CommandHandler = (command: HardwareKeyboardCommand) => boolean | void;
 
 const handlers = new Map<HardwareKeyboardCommand, Set<CommandHandler>>();

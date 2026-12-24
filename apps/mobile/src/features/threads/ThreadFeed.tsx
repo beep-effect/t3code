@@ -3886,7 +3886,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const screenColor = theme["--color-screen"];
   const userBubbleColor = theme["--color-user-bubble"];
+  // Without a local folder, as for a cloud agent, the file viewer has nothing to show.
+  const canOpenFiles = Boolean(props.workspaceRoot);
   const openSkillInstructions = (path: string) => {
+    if (!canOpenFiles) return;
     void Haptics.selectionAsync();
     navigation.navigate("ThreadFile", {
       environmentId: String(props.environmentId),
@@ -4145,6 +4148,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           .then(async (result) => {
             if (request.signal.aborted) return;
             if (result._tag === "Success" && result.value?.kind === "directory") {
+              if (!canOpenFiles) return;
               navigation.navigate("ThreadFile", {
                 environmentId: String(props.environmentId),
                 threadId: String(props.threadId),
@@ -4184,7 +4188,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const presentation = resolveMarkdownLinkPresentation(href);
     if (presentation.kind === "file") {
       const path = resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory());
-      if (path === null) return;
+      if (path === null || !canOpenFiles) return;
       void findFileLinkTarget(presentation.path, path, request.signal, reply).then((target) => {
         if (request.signal.aborted) return;
         void Haptics.selectionAsync();
@@ -4250,7 +4254,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             {
               id: "open-skill",
               title: gt`View instructions`,
-              disabled: !enrichedSkillInstructionsPath(skill),
+              disabled: !canOpenFiles || !enrichedSkillInstructionsPath(skill),
             },
             { id: "copy-skill", title: gt`Copy skill` },
           ],
@@ -4285,6 +4289,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             m,
             mediaLibraryKind,
             latestTurnChangingFile(target, diffThreadRef(reply), checkpoints) !== null,
+            canOpenFiles,
           )
         : undefined;
     },

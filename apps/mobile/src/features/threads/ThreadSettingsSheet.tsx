@@ -106,6 +106,7 @@ import type { AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
 import {
   compatibleRuntimeModeForChoices,
+  resolveThreadRuntimeMode,
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
   withProviderRuntimeModeLimits,
@@ -558,14 +559,7 @@ function ThreadSettingsSessionProvider(
       return;
     }
     void Haptics.selectionAsync();
-    if (selection) {
-      props.onSelectModel(selection);
-      const mode = compatibleRuntimeModeForChoices(
-        props.runtimeMode,
-        runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
-      );
-      if (mode !== props.runtimeMode) props.onUpdateRuntimeMode(mode);
-    }
+    if (selection) props.onSelectModel(selection);
     props.onClose();
   };
 
@@ -1282,9 +1276,14 @@ export function ExistingThreadSettingsRouteScreen({
   const m = useMessages();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
-  const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
-    useThreadSelection();
-  const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const {
+    selectedThread,
+    selectedThreadDetailRef,
+    selectedThreadProject,
+    selectedEnvironmentRuntime,
+  } = useThreadSelection();
+  const cwd =
+    useSelectedThreadWorktree().selectedThreadCwd ?? selectedThreadProject?.workspaceRoot ?? null;
   // Streamed text would otherwise re-render the whole model picker on every delta.
   const structure = useQuietThreadStructure(selectedThreadDetailRef);
   const reportedModelSelection = useThreadReportedModelSelection(selectedThreadDetailRef);
@@ -1300,10 +1299,7 @@ export function ExistingThreadSettingsRouteScreen({
     return <View className="flex-1 bg-sheet" />;
   }
 
-  const serverConfig = serverConfigForCwd(
-    selectedEnvironmentRuntime?.serverConfig ?? null,
-    selectedThreadCwd,
-  );
+  const serverConfig = serverConfigForCwd(selectedEnvironmentRuntime?.serverConfig ?? null, cwd);
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
     thread: selectedThread,
@@ -1325,7 +1321,7 @@ export function ExistingThreadSettingsRouteScreen({
       key={draftKey}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
-      cwd={selectedThreadCwd}
+      cwd={cwd}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
@@ -1342,7 +1338,12 @@ export function ExistingThreadSettingsRouteScreen({
         rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
         updateModelSelection({ ...modelSelection, options });
       }}
-      runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
+      runtimeMode={resolveThreadRuntimeMode({
+        draftMode: threadDraftSettings.runtimeMode,
+        thread: selectedThread,
+        modelSelection,
+        serverConfig,
+      })}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
       onClose={() => navigation.goBack()}
     />

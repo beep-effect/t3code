@@ -2136,7 +2136,7 @@ function ThreadDetailBody(
                     {props.canOperateThread ? (
                       <ManagedRuntimeModeNotice
                         threadKey={selectedThreadKey}
-                        threadRuntimeMode={props.selectedThread.runtimeMode}
+                        runtimeMode={props.selectedThread.runtimeMode}
                         supportedRuntimeModes={
                           props.serverConfig?.providers.find(
                             (provider) =>

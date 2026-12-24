@@ -43,6 +43,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  threadWorksRemotelyAtom,
 } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { EnvironmentConnectionNotice } from "../../ui/EnvironmentConnectionNotice.tsx";
@@ -252,7 +253,9 @@ function ThreadTerminal(props: {
     environmentId,
     threadId,
   });
-  const workspaceRoot = project?.workspaceRoot ?? null;
+  // A link can open this screen for a cloud agent's thread, whose folder is not on this machine.
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom({ environmentId, threadId }));
+  const workspaceRoot = worksRemotely ? null : (project?.workspaceRoot ?? null);
   const terminalKey = `${environmentId}:${threadId}:${terminalId}`;
   const activeKnownSession =
     knownSessions?.find((session) => session.target.terminalId === terminalId) ?? null;

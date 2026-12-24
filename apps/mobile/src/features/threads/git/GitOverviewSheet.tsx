@@ -89,8 +89,12 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     closeInspectorSheet ? closeInspectorSheet(present) : present();
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
-  const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
-    useThreadSelection();
+  const {
+    selectedThread,
+    selectedThreadProject,
+    selectedThreadWorksRemotely,
+    selectedEnvironmentRuntime,
+  } = useThreadSelection();
   const openPullRequest = useOpenPullRequest({
     replace: presentation === "sheet",
     context: selectedThread ?? undefined,
@@ -140,7 +144,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   );
   const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
   // Also for a project that tracks nothing: a thread can change a submodule.
-  const listsRepositories = repository === undefined && selectedThreadProject !== null;
+  const listsRepositories =
+    repository === undefined && selectedThreadProject !== null && !selectedThreadWorksRemotely;
   const reachesTracked =
     projectRepositoryCount > 0 && (selectedThreadWorktreePath === null || taskFolder !== null);
   const currentBranchLabel =
@@ -181,7 +186,10 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const hasPrimaryRemote = gitStatus.data?.hasPrimaryRemote ?? false;
   const isDefaultRef = gitStatus.data?.isDefaultRef ?? false;
 
-  const menuItems = isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m) : [];
+  const menuItems =
+    isRepo && !selectedThreadWorksRemotely
+      ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m)
+      : [];
 
   const sheetMenuItems = menuItems.map((item) => ({
     item: {
@@ -484,48 +492,53 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         />
       ) : null}
 
-      {repository === undefined || isPinnedRepository ? (
+      {(repository === undefined && (!selectedThreadWorksRemotely || linkedPrActions.canLink)) ||
+      isPinnedRepository ? (
         <ListSection>
           {repository === undefined ? (
             <>
-              <ListRow
-                icon="text.bubble"
-                label={gt`Review changes`}
-                description={
-                  trackedRepositoryCount > 0
-                    ? gt`Inspect turn diffs`
-                    : gt`Inspect changes, uncommitted edits, and turn diffs`
-                }
-                disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
-                onPress={() => {
-                  const params = { environmentId, threadId };
-                  if (presentation === "sheet") {
-                    navigation.dispatch(StackActions.replace("ThreadReview", params));
-                  } else {
-                    presentRoute(() =>
-                      navigation.dispatch(CommonActions.navigate("ThreadReview", params)),
-                    );
-                  }
-                }}
-              />
-              <ListRow
-                icon="point.topleft.down.curvedto.point.bottomright.up"
-                label={gt`Branches & worktrees`}
-                description={
-                  canChangeThreadBranch
-                    ? gt`Switch branch, create branch, or move to a worktree`
-                    : gt`View branches and worktrees`
-                }
-                disabled={busy || !isRepo}
-                onPress={() =>
-                  presentRoute(() =>
-                    navigation.navigate("GitBranches", {
-                      environmentId: String(environmentId),
-                      threadId: String(threadId),
-                    }),
-                  )
-                }
-              />
+              {selectedThreadWorksRemotely ? null : (
+                <>
+                  <ListRow
+                    icon="text.bubble"
+                    label={gt`Review changes`}
+                    description={
+                      trackedRepositoryCount > 0
+                        ? gt`Inspect turn diffs`
+                        : gt`Inspect changes, uncommitted edits, and turn diffs`
+                    }
+                    disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
+                    onPress={() => {
+                      const params = { environmentId, threadId };
+                      if (presentation === "sheet") {
+                        navigation.dispatch(StackActions.replace("ThreadReview", params));
+                      } else {
+                        presentRoute(() =>
+                          navigation.dispatch(CommonActions.navigate("ThreadReview", params)),
+                        );
+                      }
+                    }}
+                  />
+                  <ListRow
+                    icon="point.topleft.down.curvedto.point.bottomright.up"
+                    label={gt`Branches & worktrees`}
+                    description={
+                      canChangeThreadBranch
+                        ? gt`Switch branch, create branch, or move to a worktree`
+                        : gt`View branches and worktrees`
+                    }
+                    disabled={busy || !isRepo}
+                    onPress={() =>
+                      presentRoute(() =>
+                        navigation.navigate("GitBranches", {
+                          environmentId: String(environmentId),
+                          threadId: String(threadId),
+                        }),
+                      )
+                    }
+                  />
+                </>
+              )}
               {linkedPrActions.canLink ? (
                 <ListRow
                   icon="link"
@@ -574,17 +587,23 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     </NativeScrollView>
   );
 
-  const refresh = {
-    accessibilityLabel: gt`Refresh repository status`,
-    disabled: busy || isRefreshing,
-    onPress: () => void handleRefresh(),
-  };
+  const refresh = selectedThreadWorksRemotely
+    ? undefined
+    : {
+        accessibilityLabel: gt`Refresh repository status`,
+        disabled: busy || isRefreshing,
+        onPress: () => void handleRefresh(),
+      };
 
   return (
     <SheetPane surface={isInspector ? "screen" : "sheet"}>
       <AppBar
-        title={currentBranchLabel}
-        subtitle={currentStatusSummary}
+        title={
+          selectedThreadWorksRemotely
+            ? (selectedThread?.branch ?? selectedThread?.title ?? "")
+            : currentBranchLabel
+        }
+        subtitle={selectedThreadWorksRemotely ? undefined : currentStatusSummary}
         hideBottomBorder={!isInspector}
         onClose={isInspector ? undefined : () => navigation.goBack()}
         refresh={refresh}

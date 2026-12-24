@@ -1,5 +1,9 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  providerWorksRemotely,
+  supportedRuntimeMode,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
@@ -361,15 +365,23 @@ export async function startNewChat(input: {
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
-  const runtimeMode =
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === modelSelection.instanceId,
+  );
+  const runtimeMode = supportedRuntimeMode(
     settings.runtimeMode !== undefined &&
-    managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
+      managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
       ? settings.runtimeMode
-      : defaultNewThreadRuntimeMode(config, project);
+      : defaultNewThreadRuntimeMode(config, project),
+    provider?.supportedRuntimeModes,
+  );
+  const worksRemotely = input.isGitRepo !== false && providerWorksRemotely(provider);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const workspaceMode = worksRemotely
+    ? "worktree"
+    : canWorktree
+      ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+      : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const startFromOrigin =
@@ -405,7 +417,7 @@ export async function startNewChat(input: {
     workspaceMode,
     branch,
     startFromOrigin,
-    ...(workspaceMode === "worktree" && draft.repositories !== null
+    ...(workspaceMode === "worktree" && !worksRemotely && draft.repositories !== null
       ? { repositories: draft.repositories }
       : {}),
     createdAt: new Date().toISOString(),

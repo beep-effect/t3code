@@ -336,6 +336,7 @@ function sameSidebarProviderEntries(
       other.accentColor !== entry.accentColor ||
       other.acpRegistryAgentId !== entry.acpRegistryAgentId ||
       other.acpRegistryIconUrl !== entry.acpRegistryIconUrl ||
+      other.snapshot.remoteWorkspace !== entry.snapshot.remoteWorkspace ||
       other.models !== entry.models
     ) {
       return false;

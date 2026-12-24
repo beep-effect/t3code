@@ -176,11 +176,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   } = context;
   const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
     context;
-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const canReadFiles =
+    useEnvironmentScope(environmentId, AuthFilesystemReadScope) && !context.worksRemotely;
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
-  const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
+  const gitMenu = useDraftGitMenu(
+    isScratchDraft ? null : project,
+    navigation,
+    context.worksRemotely,
+  );
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
   // be choosing No project, so the fallback waits until this screen is focused again.
@@ -335,7 +340,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         attachments,
         mentions,
         currentBranch,
-        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        isGitRepo: isScratchDraft
+          ? false
+          : branchList === null && (!ready || context.worksRemotely)
+            ? null
+            : isGitRepo,
         tracksGitRepositories: context.tracksGitRepositories,
       });
       if (result.failure !== null) {
@@ -454,16 +463,23 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   );
   const workspaceControls = (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 2 }}>
-      <InlineControl
-        icon={<WorkspaceIcon worktree={worktree} />}
-        label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
-        {...(context.canWorktree
-          ? {
-              onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
-            }
-          : {})}
-      />
-      {worktree && (context.repositoryChoices?.length ?? 0) > 0 ? (
+      {context.worksRemotely ? (
+        <InlineControl
+          icon="cloud"
+          label={m(msg({ context: "where the agent works, not on this machine" })`Cloud`)}
+        />
+      ) : (
+        <InlineControl
+          icon={<WorkspaceIcon worktree={worktree} />}
+          label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
+          {...(context.canWorktree
+            ? {
+                onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
+              }
+            : {})}
+        />
+      )}
+      {worktree && !context.worksRemotely && (context.repositoryChoices?.length ?? 0) > 0 ? (
         <InlineControl
           icon="folder.badge.plus"
           label={context.repositorySelection.label}

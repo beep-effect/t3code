@@ -696,6 +696,28 @@ export const layer: Layer.Layer<
                 }),
               ];
             }
+            case "thread_branch.updated": {
+              const { branch, threadId } = input.event;
+              const thread = yield* projections.findThread(threadId);
+              // A worktree on this machine names its own branch, and a thread that moved to
+              // another provider no longer follows this agent.
+              if (
+                thread === null ||
+                thread.branch === branch ||
+                thread.worktreePath !== null ||
+                thread.modelSelection.instanceId !== input.providerInstanceId
+              )
+                return [];
+              const now = yield* DateTime.now;
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "thread.metadata-updated",
+                  threadId,
+                  payload: { ...thread, branch, branchPullRequest: null, updatedAt: now },
+                  occurredAt: now,
+                }),
+              ];
+            }
             case "provider_session.updated":
               return [
                 yield* makeDomainEvent(input, {
@@ -1187,7 +1209,8 @@ export const layer: Layer.Layer<
               (effect) =>
                 input.event.type === "app_thread.created"
                   ? threadCommands.withLock(input.event.appThread.id, effect)
-                  : input.event.type === "thread_model_selection.updated"
+                  : input.event.type === "thread_model_selection.updated" ||
+                      input.event.type === "thread_branch.updated"
                     ? threadCommands.withLock(input.event.threadId, effect)
                     : opensLiveTurnQuestion(input.event)
                       ? // An agent's steer checks for this question under the same lock.

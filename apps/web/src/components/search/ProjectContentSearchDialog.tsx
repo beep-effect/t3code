@@ -10,6 +10,7 @@ import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useAct
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { useThreadWorksRemotely } from "~/hooks/useThreadWorksRemotely";
 import { useProjectContentSearch } from "~/state/queries";
 import {
   contentSearchFileCount,
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/project-content-search";
 import { readEnvironmentScope } from "~/state/session";
 
+import { CLOUD_FILES_UNAVAILABLE } from "../BranchToolbar.logic";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { ScrollArea } from "../ui/scroll-area";
@@ -58,8 +60,9 @@ function SearchOptionButton(props: {
   );
 }
 
-function EmptyContentSearchDialog() {
+function EmptyContentSearchDialog(props: { readonly worksRemotely: boolean }) {
   const gt = useGT();
+  const messages = useMessages();
   return (
     <CommandPaletteContent
       aria-label={gt`Search project contents`}
@@ -72,7 +75,11 @@ function EmptyContentSearchDialog() {
       value=""
     >
       <p className="m-auto px-6 text-center text-muted-foreground text-sm">
-        <T>Open a project to search its files.</T>
+        {props.worksRemotely ? (
+          messages(CLOUD_FILES_UNAVAILABLE)
+        ) : (
+          <T>Open a project to search its files.</T>
+        )}
       </p>
     </CommandPaletteContent>
   );
@@ -330,14 +337,15 @@ function OpenContentSearchDialog(props: {
 
 export function ProjectContentSearchDialog(props: ProjectContentSearchDialogProps) {
   const target = useActiveProjectTarget();
+  const worksRemotely = useThreadWorksRemotely(target?.threadRef ?? null);
 
-  return target ? (
+  return target && !worksRemotely ? (
     <OpenContentSearchDialog
       key={`${target.environmentId}:${target.cwd}`}
       onOpenChange={props.onOpenChange}
       target={target}
     />
   ) : (
-    <EmptyContentSearchDialog />
+    <EmptyContentSearchDialog worksRemotely={worksRemotely} />
   );
 }

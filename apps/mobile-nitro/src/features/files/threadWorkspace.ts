@@ -9,12 +9,14 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  threadWorksRemotelyAtom,
 } from "../../state/threads.ts";
 
 /**
  * The folder a thread works in, its worktree or its project's, and the project's name. A
  * new-thread draft has no thread yet, so its project's folder stands in, as apps/mobile's
- * NewTaskFiles browses it.
+ * NewTaskFiles browses it. `cwd` is null for a cloud agent's thread, whose files are not in that
+ * folder; `folder` still names it.
  */
 export function useThreadWorkspace(threadRef: ScopedThreadRef) {
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
@@ -26,10 +28,14 @@ export function useThreadWorkspace(threadRef: ScopedThreadRef) {
   const projectId =
     shell?.projectId ?? thread?.projection.thread.projectId ?? draftProjectId ?? null;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(threadRef));
   const m = useMessages();
+  const folder = worktreePath ?? project?.workspaceRoot ?? null;
   return {
     thread,
-    cwd: worktreePath ?? project?.workspaceRoot ?? null,
+    worksRemotely,
+    folder,
+    cwd: worksRemotely ? null : folder,
     projectName: project?.title ?? m(msg("Files")),
   };
 }

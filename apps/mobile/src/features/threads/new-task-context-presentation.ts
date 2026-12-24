@@ -35,9 +35,13 @@ export function resolveNewTaskWorkspaceLabel(
   input: {
     readonly workspaceMode: WorkspaceMode;
     readonly worktreePath: string | null;
+    readonly worksRemotely?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): string {
+  if (input.worksRemotely) {
+    return resolve(msg({ context: "where the agent works, not on this machine" })`Cloud`);
+  }
   if (input.workspaceMode === "worktree") {
     return resolve(msg("New worktree"));
   }
@@ -186,6 +190,24 @@ export function fillNewTaskWorkspaceBranch(input: {
     : { ...selection, branch: local.branch, worktreePath: local.worktreePath };
 }
 
+/** A cloud agent takes only a base branch, whatever the draft holds for local models. */
+function cloudWorkspaceSelection(
+  selection: ComposerDraftWorkspaceSelection | undefined,
+): ComposerDraftWorkspaceSelection {
+  const { startFromOrigin, pullRequestReference, cloudBranch } = selection ?? {};
+  return {
+    mode: "worktree",
+    branch: cloudBranch ?? selection?.branch ?? null,
+    worktreePath: null,
+    ...(startFromOrigin !== undefined ? { startFromOrigin } : {}),
+    ...(selection?.mode === "worktree" &&
+    pullRequestReference !== undefined &&
+    cloudBranch === undefined
+      ? { pullRequestReference }
+      : {}),
+  };
+}
+
 /**
  * The workspace a new-task draft starts in: its own selection, else the
  * project's default mode, with the branch filled in as above. The new-task
@@ -201,8 +223,14 @@ export function resolveNewTaskDraftWorkspace(input: {
   readonly tracksGitRepositories?: boolean | undefined;
   readonly branches: Parameters<typeof fillNewTaskWorkspaceBranch>[0]["branches"];
   readonly projectCwd: string | null;
+  /** The draft's model works in the provider's cloud. */
+  readonly worksRemotely?: boolean | undefined;
 }): ComposerDraftWorkspaceSelection {
-  const selection = input.canChooseWorkspace ? input.selection : undefined;
+  const selection = !input.canChooseWorkspace
+    ? undefined
+    : input.worksRemotely && input.isGitRepo
+      ? cloudWorkspaceSelection(input.selection)
+      : input.selection;
   return fillNewTaskWorkspaceBranch({
     selection: resolveNewTaskWorkspaceSelection({
       selection,

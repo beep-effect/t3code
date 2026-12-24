@@ -43,6 +43,7 @@ import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -224,8 +225,12 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
   return reports;
 };
 
+const WORKS_IN_CLOUD =
+  "This thread's agent works in its provider's cloud, so there is no local work to move.";
+
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1116,6 +1121,7 @@ const make = Effect.gen(function* () {
         notGit &&
         records.thread.worktreePath !== null &&
         (yield* managedFolders.isScratchProject(records.thread.projectId));
+      const inCloud = yield* ProviderAdapterRegistry.worksOutsideCheckout(adapters, records.thread);
       const options = yield* Effect.forEach(
         listed,
         (link) =>
@@ -1133,6 +1139,7 @@ const make = Effect.gen(function* () {
                       : "This link is read-only, so nothing can be moved over it.",
               };
             }
+            if (inCloud) return { ...destination, projectId: null, reason: WORKS_IN_CLOUD };
             if (scratch) return { ...destination, projectId: null, reason: null };
             if (notGit) {
               return {
@@ -1318,6 +1325,9 @@ const make = Effect.gen(function* () {
           reason: "refused",
           message: stillFenced(thread.id),
         });
+      }
+      if (yield* ProviderAdapterRegistry.worksOutsideCheckout(adapters, thread)) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: WORKS_IN_CLOUD });
       }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {

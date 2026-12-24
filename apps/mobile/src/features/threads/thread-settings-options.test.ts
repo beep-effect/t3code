@@ -6,6 +6,8 @@ import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -16,6 +18,7 @@ import {
 import {
   RUNTIME_MODE_CHOICES,
   resolveNewThreadRuntimeMode,
+  resolveThreadRuntimeMode,
   compatibleRuntimeModeForChoices,
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
@@ -51,6 +54,37 @@ describe("managed runtime mode limits", () => {
     );
     expect(resolveNewThreadRuntimeMode(undefined, "auto", capped)).toBe("auto");
     expect(resolveNewThreadRuntimeMode("full-access", "auto", undefined)).toBe("full-access");
+  });
+});
+
+describe("a cloud agent's access mode", () => {
+  const cloud = ProviderInstanceId.make("cloud");
+  const local = ProviderInstanceId.make("local");
+  const next = (
+    instanceId: ProviderInstanceId,
+    thread: { readonly on: ProviderInstanceId; readonly runtimeMode: RuntimeMode },
+  ) =>
+    resolveThreadRuntimeMode({
+      draftMode: undefined,
+      thread: {
+        projectId: ProjectId.make("project"),
+        runtimeMode: thread.runtimeMode,
+        modelSelection: { instanceId: thread.on },
+      },
+      modelSelection: { instanceId },
+      serverConfig: {
+        settings: { ...DEFAULT_SERVER_SETTINGS, defaultRuntimeMode: "approval-required" },
+        providers: [
+          { instanceId: cloud, remoteWorkspace: true, supportedRuntimeModes: ["full-access"] },
+          { instanceId: local },
+        ],
+      },
+    });
+
+  it("does not carry Full access over to a local model", () => {
+    expect(next(cloud, { on: local, runtimeMode: "auto" })).toBe("full-access");
+    expect(next(local, { on: cloud, runtimeMode: "full-access" })).toBe("approval-required");
+    expect(next(local, { on: local, runtimeMode: "auto" })).toBe("auto");
   });
 });
 

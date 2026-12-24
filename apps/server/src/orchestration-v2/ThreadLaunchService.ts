@@ -75,6 +75,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -364,6 +365,7 @@ const make = Effect.gen(function* () {
   const checkpointStore = yield* CheckpointStore.CheckpointStore;
   const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -380,6 +382,37 @@ const make = Effect.gen(function* () {
     strategy.type === "root" && strategy.branch === undefined
       ? git.currentBranch(workspaceRoot).pipe(Effect.orElseSucceed(() => null))
       : Effect.succeed(strategy.branch ?? null);
+  /**
+   * A cloud agent works on its own clone, so it gets the branch to start from and no local folder.
+   * A folder with no branch checked out is kept, because its commit is then the only starting point.
+   */
+  const withoutCheckout = Effect.fn("ThreadLaunchService.withoutCheckout")(function* (
+    strategy: ThreadLaunchWorkspaceStrategy,
+    workspaceRoot: string,
+  ) {
+    if (strategy.type === "existing_worktree") {
+      const branch =
+        strategy.branch ??
+        (yield* git.currentBranch(strategy.worktreePath).pipe(Effect.orElseSucceed(() => null)));
+      return branch === null ? strategy : { type: "root" as const, branch };
+    }
+    if (strategy.type === "root") return strategy;
+    // HEAD is what this folder has checked out. In the agent's clone it would mean something else.
+    if (strategy.baseRef === "HEAD") return { type: "root" as const };
+    const remote =
+      strategy.startFromOrigin === true
+        ? yield* git
+            .resolveWorktreeBaseRemote({ cwd: workspaceRoot, refName: strategy.baseRef })
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
+    const remoteRef = remote === null ? null : `${remote.remoteName}/${remote.branchName}`;
+    const onRemote =
+      remoteRef !== null &&
+      (yield* git
+        .hasCommit({ cwd: workspaceRoot, refName: `refs/remotes/${remoteRef}` })
+        .pipe(Effect.orElseSucceed(() => false)));
+    return { type: "root" as const, branch: onRemote ? remoteRef : strategy.baseRef };
+  });
   const preparationScope = yield* Scope.make("sequential");
   const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
   yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
@@ -1597,24 +1630,37 @@ const make = Effect.gen(function* () {
     function* (request) {
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
-      const input: ThreadLaunchInput =
+      const normalized: ThreadLaunchInput =
         request.workspaceStrategy.type === "worktree" &&
         (yield* managedFolders.isScratchProject(request.projectId))
           ? { ...request, workspaceStrategy: { type: "root" } }
           : request;
       yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {
         type: "thread.create",
-        projectId: input.projectId,
-      }).pipe(Effect.mapError(mapError(input, "resolve-project")));
-      const project = yield* projects.getById(input.projectId).pipe(
-        Effect.mapError(mapError(input, "resolve-project")),
+        projectId: normalized.projectId,
+      }).pipe(Effect.mapError(mapError(normalized, "resolve-project")));
+      const project = yield* projects.getById(normalized.projectId).pipe(
+        Effect.mapError(mapError(normalized, "resolve-project")),
         Effect.flatMap(
           Option.match({
-            onNone: () => Effect.fail(mapError(input, "resolve-project")("Project not found.")),
+            onNone: () =>
+              Effect.fail(mapError(normalized, "resolve-project")("Project not found.")),
             onSome: Effect.succeed,
           }),
         ),
       );
+      const input: ThreadLaunchInput = (yield* ProviderAdapterRegistry.worksOutsideCheckout(
+        adapters,
+        { providerInstanceId: normalized.modelSelection.instanceId },
+      ))
+        ? {
+            ...normalized,
+            workspaceStrategy: yield* withoutCheckout(
+              normalized.workspaceStrategy,
+              project.workspaceRoot,
+            ),
+          }
+        : normalized;
       if (input.reuseExistingThread === true && input.threadId === undefined) {
         return yield* mapError(
           input,
