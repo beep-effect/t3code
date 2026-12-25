@@ -332,6 +332,7 @@
   "b6bcd5a674924f68": "Pull requests",
   "b1b6544a2908aef6": "Ärenden",
   "883cb1fd1467ce6f": "Användning",
+  "64f79fe2dbe172da": "Slut",
   "a4656c0da1840e7b": [
     ["names"],
     " kräver ",
@@ -8359,7 +8360,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8368,7 +8373,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9445,6 +9454,12 @@
   "8178a60ae9696668": "Uppdatera servern för att skicka filer med svar på frågor",
   "ed9c6eb7c5321dcf": "Bifoga den avbrutna filen igen eller ta bort den",
   "9c1fd8d1616cfe23": "Bifoga de avbrutna filerna igen eller ta bort dem",
+  "7969f88ef3893512": [
+    ["provider"],
+    " · ",
+    ["model"],
+    " — Användningsgränsen har nåtts. Välj en annan modell eller vänta på återställning."
+  ],
   "2221248c726b52db": "Välj minst en modell.",
   "971b21465081ce11": "Skickar när det är klart",
   "80391d61ed9e0839": "Återuppta tråd",
@@ -9458,6 +9473,8 @@
   "62a79f2a27bb1017": ["Svarar på ", ["titles"]],
   "4735b9b3b4d00deb": "Svarar på",
   "10f20fe7ed18a8e2": "Avbryt svar",
+  "73d9a23d75bbca3d": [["limit"], " återställs ", ["time"]],
+  "0c678e33f9e9884c": ["Använd ", ["provider"], " · ", ["model"]],
   "c2ed9fa66ed5d5c6": ["Kunde inte hämta sökvägen till ”", ["name"], "”"],
   "b5971dabf86941ef": "Skriv mappens sökväg med @ i stället.",
   "bbe74fb72b580e54": "Det gick inte att lägga till mappen",
@@ -9807,11 +9824,6 @@
   ],
   "053874d81eaeaa89": "Användningsgränser",
   "3cf5edff32d8b019": "Stäng användningsgränser",
-  "08f979c38ed4282d": ["Använder ", ["model"]],
-  "895bec2dd692227a": [["provider"], " har slut på användning · återställs ", ["time"]],
-  "617eacd73691e907": [["provider"], " har slut på användning"],
-  "8e06c110d8bdbf7b": ["Använd ", ["model"]],
-  "2609a5de095121e5": "Stäng meddelandet om reservmodell",
   "5050d02bde9c371f": "Växla synlighet för kontoetikett",
   "5c40f1cc9782862d": "Klicka för att visa kontot",
   "e8077c880effb48e": "Klicka för att dölja kontot",
@@ -10154,10 +10166,12 @@
     " token)"
   ],
   "5e304d3afa0b58f1": "Avbröts av en omstyrning",
+  "f09b0ffdf1b712bc": "Slut",
   "a060187e70ab99ff": "Ny modell",
   "9c02cb24883723b8": "Ny",
   "6be60e9733a1cef6": "Ta bort från favoriter",
   "3cd02de4e4cc8443": "Lägg till i favoriter",
+  "e8d454d32f00299f": ["Användning för ", ["name"], " · ", ["quota"]],
   "5c07d8f2e865bc06": "Inte tillgänglig",
   "d0caab10e0d663f5": ["Modell ", ["label"]],
   "fb5da2e7b41533ea": ["Konfigurera ", ["provider"]],
@@ -10186,6 +10200,23 @@
   "a6979d1580d6e58e": "Söker projektmodeller...",
   "1c0ea80db888744e": "Inga modeller hittades",
   "1b4fa45dbaca4b1d": "Leverantörsinställningar",
+  "7b76678d0d2d33ac": [["label"], " · ", ["percent"], " % kvar"],
+  "919381f2251b2f0e": ["Återställs automatiskt ", ["time"]],
+  "e651e32ce2e04c09": [["type"], " · Tillgängliga återställningar ", ["count"]],
+  "cfbac14abb98e15e": ["Tillgängliga återställningar ", ["count"]],
+  "3a9fe6ee5aabd306": [
+    ["model"],
+    " (",
+    ["account"],
+    ") · ",
+    ["limit"],
+    " — Användningsgränsen har nåtts. Välj en annan modell eller vänta på återställning."
+  ],
+  "3ce799ffcb7b537c": [["label"], " · Tillgängliga återställningar ", ["count"]],
+  "f1d360dc3b764de1": "Okänd användning",
+  "37a65619a8ea806f": "Användning → Gränser",
+  "52e0f47671903963": "Uppdaterar…",
+  "118150172308ef21": "Uppdatera gränser",
   "573648d51e8407c4": [["label"], ": Inaktiverad i inställningarna."],
   "4133fd562fbb0859": [["label"], ": Inte tillgänglig. ", ["message"]],
   "bb351f81dd72771f": [["label"], ": Begränsad. ", ["message"]],
@@ -11512,6 +11543,7 @@
   ],
   "ea46833a09cc8dd7": "Ta bort bilagorna och kontexten och skicka sedan igen.",
   "d55b31cfbd775004": "Kunde inte starta en sidochatt.",
+  "9a9a2ae8bad322fe": "Användningsgränsen har nåtts. Välj en annan modell eller vänta på återställning.",
   "1bd98f59414358a4": "Uppdatera den här servern innan du startar flera modeller.",
   "98ff6ffef110f33d": "Välj modeller och en basgren",
   "7c4076aaba473d60": "Flera modeller kräver en ny tråd i ett Git-projekt. Var och en får sin egen worktree.",
@@ -12209,7 +12241,8 @@
   "eb6c7d708ea2dece": "Push-avisering",
   "b4a42c255cfd77b7": "Aviseringstext",
   "e17631514b1249e7": "Skicka",
-  "abf353ad9fc0ef97": "Okänd",
+  "abf353ad9fc0ef97": "Okänt",
+  "dc2dba10a4ff852d": [["percent"], " % kvar"],
   "0765135698602fa1": "Latitud",
   "36a71e4aa21e0b7a": "Longitud",
   "90487122b9954f87": "Platsförval",
@@ -13586,7 +13619,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15245,7 +15288,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15277,10 +15327,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15719,6 +15783,7 @@
   "6b2748dff14da0f2": "Leverantörsinstansen lades till",
   "2d287723ff1c491a": [["provider"], "-instansen '", ["instanceId"], "' lades till."],
   "df0b1926f0b24578": "Lägg till leverantör",
+  "4201d977e1c1b0e6": "Slut",
   "c269e209043238c5": "Visa mer",
   "f26ff5861e819ae9": "Fler leverantörer",
   "b52d5696e3dd83ca": "Ange manuellt",
@@ -15962,7 +16027,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -17860,7 +17934,7 @@
   "7e8a1d4610743a59": "Återställ standardarbetsyta till standard",
   "8a0d63098b57730b": "Standardarbetsyta",
   "8c7ad7f810c97e18": "Inte tillgänglig",
-  "8ee7d7ae0ae8d019": "Används för nya trådar när standardmodellens leverantör har slut på användning.",
+  "ebef4b6dda262688": "Föreslås i nya trådar när den valda modellens gräns har nåtts.",
   "63e5ae80405f2664": "Återställ reservmodell till standard",
   "c190142bc3ddfe92": "Reservmodell",
   "367731ba52fe87d8": "Ingen",
@@ -23593,8 +23667,21 @@
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
@@ -23618,11 +23705,21 @@
     " i inställningarna för versionshantering."
   ],
   "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Den här inloggningen är inte längre inloggad, så ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " använder standardkontot."
   ],
   "4e1b110c75783939": "Ta bort åsidosättning",

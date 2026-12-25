@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -85,6 +85,22 @@ const limitsRefreshes = new Map<
   EnvironmentId,
   { readonly done: Promise<unknown>; readonly automatic: boolean }
 >();
+
+export const limitsRefreshFailedAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make(false).pipe(Atom.keepAlive, Atom.withLabel(`limits-refresh-failed:${environmentId}`)),
+);
+
+export async function refreshAccountLimits<A extends { readonly _tag: string }>(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  refresh: () => Promise<A>,
+  automatic = false,
+) {
+  const result = await refreshUsageLimits(environmentId, refresh, automatic);
+  if (result !== undefined)
+    registry.set(limitsRefreshFailedAtom(environmentId), result._tag === "Failure");
+  return result;
+}
 
 export async function refreshUsageLimits<A>(
   environmentId: EnvironmentId,

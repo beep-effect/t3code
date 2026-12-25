@@ -67,7 +67,10 @@ vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
+vi.mock("./server.ts", () => ({
+  serverEnvironment: { configValueAtom: () => config },
+  readEnvironmentScope: () => true,
+}));
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
@@ -105,6 +108,7 @@ import {
 import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
+const config = Atom.make<object | null>(null).pipe(Atom.keepAlive);
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
@@ -112,6 +116,7 @@ const outboxReady = Promise.withResolvers<boolean>();
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
 
 beforeEach(() => {
+  appAtomRegistry.set(config, null);
   enqueueNewChat.mockClear();
   beginNewChatFromPullRequest({
     environmentId: EnvironmentId.make("env"),
@@ -172,6 +177,36 @@ it("reopens only the unsent draft and leaves its content on its environment when
   ]);
   drafts.setComposerDraftText("env:unsent", " ");
   expect(pending()).toEqual([]);
+});
+
+it("keeps the draft out of the outbox until the selected account has allowance again", async ({
+  onTestFinished,
+}) => {
+  const checkedAt = "2026-12-21T12:00:00.000Z";
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(checkedAt));
+  onTestFinished(() => clock.mockRestore());
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  const update = (usedPercent: number) =>
+    appAtomRegistry.set(config, {
+      providers: [
+        {
+          driver: "codex",
+          instanceId: "codex",
+          models: [{ slug: "gpt-5" }],
+          usageLimits: {
+            checkedAt,
+            windows: [{ id: "session", label: "Session", kind: "session", usedPercent }],
+          },
+        },
+      ],
+    });
+  update(100);
+  expect((await send()).failure).toBeTruthy();
+  expect(enqueueNewChat).not.toHaveBeenCalled();
+  expect(appAtomRegistry.get(newChatDraftAtom)).toBe(draft);
+  update(99);
+  expect((await send()).failure).toBeNull();
+  expect(enqueueNewChat).toHaveBeenCalledOnce();
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {

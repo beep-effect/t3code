@@ -1664,8 +1664,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         KeyEvent.KEYCODE_F -> "focusSearch"
         KeyEvent.KEYCODE_LEFT_BRACKET -> "back"
         KeyEvent.KEYCODE_BACKSLASH -> "toggleSidebar"
-        in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
-          "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
+        in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
+          val index = event.keyCode - KeyEvent.KEYCODE_1 + 1
+          if ("modelPicker.jump.$index" in enabledHardwareCommands) "modelPicker.jump.$index" else "thread.jump.$index"
+        }
         else -> null
       }
     }

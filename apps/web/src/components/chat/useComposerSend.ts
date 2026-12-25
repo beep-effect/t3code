@@ -1,3 +1,6 @@
+import { limitsRefreshFailedAtom } from "@t3tools/client-runtime/state/usage";
+import { blockedSelection } from "@t3tools/client-runtime/providerQuota";
+import { readEnvironmentProviders } from "../../state/environments";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -836,6 +839,22 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
+    if (
+      !isServerThread &&
+      !appAtomRegistry.get(limitsRefreshFailedAtom(environmentId)) &&
+      blockedSelection(
+        readEnvironmentProviders(environmentId) ??
+          providerInstanceEntries.map((entry) => entry.snapshot),
+        multipleModelSelections ?? [sendCtx.selectedModelSelection],
+        Date.now(),
+      )
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Usage limit reached. Choose another model or wait for a reset.")),
+      });
+      return;
+    }
     const approvalFeedbackTarget = pendingApprovalsRef.current.find(
       (approval) =>
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],

@@ -44,6 +44,16 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 }
 ```
 
+## Choose an account for a new thread
+
+If you have several accounts for the same provider, **Settings → Providers** and **Favorites** in the model picker show the signed-in email when available. On desktop and web, hover over or focus a provider to see its full name and account. On mobile, open the provider tab for details.
+
+The picker shows how much of the tightest applicable limit remains. For example, if your weekly allowance has 30% left and Fable has 10% left, Fable shows **10% left**. If Fable runs out, you can still choose Opus when its own and shared limits allow it.
+
+**Out** disables a choice without moving its keyboard shortcut. If your selected model runs out before your first message, your draft stays in place. Choose another model or wait for a reset. Use **Refresh limits** to check again without spending a reset credit. Open **Usage → Limits** to redeem a banked reset.
+
+A reading stops blocking a choice after five minutes, at its reset time, or when a refresh fails. **Unknown** means T3 cannot confirm the allowance. The provider may still decline a request.
+
 ## Subscription limits
 
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).

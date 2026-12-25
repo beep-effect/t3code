@@ -1009,6 +1009,9 @@ export function EnvironmentProviderSettings({
         environmentLabel={environmentLabel}
         instanceId={row.instanceId}
         driver={row.driver}
+        showAccount={rows.some(
+          (other) => other.driver === row.driver && other.instanceId !== row.instanceId,
+        )}
         explicitInstance={row.explicitInstance}
         isDefault={row.isDefault}
         isDirty={row.isDirty === true}
@@ -1331,6 +1334,7 @@ function ProviderInstanceRow({
   readOnly,
   canWriteSettings,
   liveProvider,
+  showAccount,
   isUpdateDispatching,
   showProjectOverride,
   projectOverrideValue,
@@ -1350,6 +1354,7 @@ function ProviderInstanceRow({
   readonly selected: boolean;
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
+  readonly showAccount: boolean;
   readonly liveProvider: ServerProvider | undefined;
   readonly isUpdateDispatching: boolean;
   readonly showProjectOverride: boolean;
@@ -1413,6 +1418,7 @@ function ProviderInstanceRow({
       instanceId={instanceId}
       instance={instance}
       driverOption={driverOption}
+      showAccount={showAccount}
       liveProvider={liveProvider}
       mode={mode}
       selected={selected}

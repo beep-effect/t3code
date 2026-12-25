@@ -1,9 +1,11 @@
 import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
+  type ModelPickerJumpKeybindingCommand,
   type ThreadJumpKeybindingCommand,
 } from "@t3tools/contracts";
 
 export type HardwareKeyboardCommand =
+  | ModelPickerJumpKeybindingCommand
   | ThreadJumpKeybindingCommand
   | "commandPalette"
   | "paletteNext"

@@ -111,6 +111,7 @@
   "34cdfb23f52ff218": "Escolha um projeto primeiro.",
   "a2a632e48a4cb54c": "Este projeto ainda não foi carregado.",
   "8ad88d03b55218b9": "Nenhum modelo disponível neste ambiente.",
+  "9a9a2ae8bad322fe": "Limite de uso atingido. Escolha outro modelo ou aguarde a redefinição.",
   "adfbaeb670de7c00": "Os rascunhos são mantidos nesta sessão, mas não puderam ser salvos neste dispositivo.",
   "fc1c573f44c6329b": "Não foi possível iniciar a thread.",
   "09c44e6aaef78c23": "Não foi possível fazer checkout do pull request.",
@@ -952,6 +953,8 @@
   "bad8d825cfbc6c4c": "Automático",
   "782f53e41d8cb118": "Acesso total",
   "c64ab020a8d1c210": "Modelo",
+  "5261e23d30fab800": "Atualizar limites",
+  "610948519c6cae72": "Uso → Limites",
   "aaefb2f83f151149": "Padrão",
   "0487e070e5500e83": "Legado",
   "7c8d8879807f87f4": "Mostrar menos",
@@ -14725,5 +14728,19 @@
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "64f79fe2dbe172da": "Esgotado",
+  "abf353ad9fc0ef97": "Desconhecido",
+  "dc2dba10a4ff852d": ["Restam ", ["percent"], "%"],
+  "919381f2251b2f0e": ["Redefinição automática ", ["time"]],
+  "e651e32ce2e04c09": [["type"], " · Redefinições disponíveis ", ["count"]],
+  "cfbac14abb98e15e": ["Redefinições disponíveis ", ["count"]],
+  "3a9fe6ee5aabd306": [
+    ["model"],
+    " (",
+    ["account"],
+    ") · ",
+    ["limit"],
+    " — Limite de uso atingido. Escolha outro modelo ou aguarde a redefinição."
+  ],
   "69b9a667f6add019": ["Referência em ", ["source"]]
 }

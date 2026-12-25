@@ -1,4 +1,11 @@
-import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+import { modelQuota } from "@t3tools/client-runtime/providerQuota";
+import { ModelPickerQuotaDetails, usePickerEmail } from "./ModelPickerQuota";
+import { Popover, PopoverTrigger, PopoverPopup } from "../ui/popover";
+import {
+  type ServerProvider,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
@@ -13,6 +20,9 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const ModelListRow = memo(function ModelListRow(props: {
+  provider: ServerProvider;
+  now: number;
+  showAccount: boolean;
   index: number;
   slug: string;
   name: string;
@@ -37,6 +47,14 @@ export const ModelListRow = memo(function ModelListRow(props: {
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
+  const email = usePickerEmail(props.provider);
+  const quota = modelQuota(props.provider, props.slug, props.now);
+  const disabled = Boolean(props.disabledReason) || quota.out;
+  const quotaLabel = quota.out
+    ? gt({ context: "no subscription allowance remaining" })`Out`
+    : quota.remaining === null
+      ? gt`Unknown`
+      : gt`${{ percent: quota.remaining }}% left`;
   const model = {
     slug: props.slug,
     name: props.name,
@@ -49,14 +67,13 @@ export const ModelListRow = memo(function ModelListRow(props: {
       selectedFill={false}
       index={props.index}
       value={modelPickerModelKey(props.instanceId, props.slug)}
-      disabled={Boolean(props.disabledReason)}
+      disabled={disabled}
+      aria-description={quotaLabel}
       className={cn(
-        "group relative w-full !min-w-0 max-w-full cursor-pointer",
-        props.disabledReason &&
-          "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
+        "group relative flex-1 !min-w-0 max-w-full cursor-pointer",
+        disabled && "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
       )}
     >
-      {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
       <ProviderInstanceIcon
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
@@ -72,7 +89,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
       />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
         <div
-          className="min-w-0 truncate text-sm font-normal leading-snug"
+          className={cn(
+            "min-w-0 text-sm font-normal leading-snug",
+            props.showAccount ? "whitespace-normal wrap-anywhere text-pretty" : "truncate",
+          )}
           // Names the row in full on hover only when it is cut off.
           onPointerEnter={(event) => {
             const name = event.currentTarget;
@@ -80,6 +100,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
           }}
         >
           {getDisplayModelName(model)}
+          {props.showAccount ? (
+            <span className="text-xs text-muted-foreground">
+              {" "}
+              ({email ?? props.providerDisplayName})
+            </span>
+          ) : null}
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
@@ -138,17 +164,50 @@ export const ModelListRow = memo(function ModelListRow(props: {
     </ComboboxItem>
   );
 
-  if (!props.disabledReason) {
-    return row;
-  }
-
   return (
-    <SharedTooltipTrigger
-      render={row}
-      label={props.disabledReason}
-      side="left"
-      align="center"
-      disabled={false}
-    />
+    <div className="flex w-full items-center gap-1 pr-2">
+      {props.disabledReason ? (
+        <SharedTooltipTrigger
+          render={row}
+          label={props.disabledReason}
+          side="left"
+          align="center"
+          disabled={false}
+        />
+      ) : (
+        row
+      )}
+      <Popover>
+        <PopoverTrigger
+          className="cursor-pointer"
+          aria-label={gt`Usage for ${{ name: props.name }} · ${{ quota: quotaLabel }}`}
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") event.stopPropagation();
+          }}
+        >
+          <span
+            className={cn(
+              "text-xs tabular-nums hover:underline",
+              quota.out ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {quotaLabel}
+          </span>
+        </PopoverTrigger>
+        <PopoverPopup side="left" width="sm" padding="compact" touchBackdrop>
+          <div className="space-y-1 text-sm wrap-anywhere">
+            <div>{props.providerDisplayName}</div>
+            {email ? <div>{email}</div> : null}
+            {props.disabledReason ? <div>{props.disabledReason}</div> : null}
+            <ModelPickerQuotaDetails
+              provider={props.provider}
+              windows={quota.windows}
+              now={props.now}
+            />
+          </div>
+        </PopoverPopup>
+      </Popover>
+    </div>
   );
 });

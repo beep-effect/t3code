@@ -16,7 +16,13 @@ import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
 
-function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
+function Picker({
+  keybindings = [],
+  exhausted = false,
+}: {
+  keybindings?: ResolvedKeybindingsConfig;
+  exhausted?: boolean;
+}) {
   const [model, setModel] = useState("original");
   return (
     <>
@@ -36,6 +42,22 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
             status: "ready",
             auth: { status: "authenticated" },
             checkedAt: "2026-01-01T00:00:00.000Z",
+            ...(exhausted
+              ? {
+                  usageLimits: {
+                    checkedAt: "2026-12-21T12:00:00.000Z",
+                    windows: [
+                      {
+                        id: "session",
+                        kind: "session" as const,
+                        label: "Session",
+                        usedPercent: 100,
+                      },
+                    ],
+                    resetCredits: { availableCount: 2 },
+                  },
+                }
+              : {}),
             models: [],
             slashCommands: [],
             skills: [],
@@ -141,4 +163,27 @@ it("locks background scroll on the owning pop-out window instead of the main win
   );
   expect(wheel(popout.document.body)).toBe(false);
   expect(popout.document.body.style.overflow).toBe("");
+});
+
+it("keeps quota details reachable without selecting an exhausted search result", async () => {
+  using _clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T12:01:00.000Z"));
+  await using screen = await render(<Picker exhausted />);
+  await page.getByRole("button", { name: "Choose model" }).click();
+  const account = page
+    .getByRole("toolbar", { name: "Providers" })
+    .getByRole("button", { name: /Codex/i });
+  await expect.element(account).toHaveAttribute("aria-disabled", "true");
+  await account.hover();
+  await expect.element(page.getByText("Session · 0% left")).toBeVisible();
+  const search = page.getByPlaceholder("Search models...");
+  await search.fill("Target");
+  const row = page.getByRole("option", { name: /Target model/ });
+  await expect.element(row).toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(search).toBeVisible();
+  await page.getByRole("button", { name: /Usage for Target model/ }).click();
+  await expect.element(page.getByText("2 reset credits banked")).toBeVisible();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("original");
 });

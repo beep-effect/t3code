@@ -1,3 +1,4 @@
+import { selectionOut } from "../usage/useModelQuota";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -644,6 +645,7 @@ export function NewTaskDraftScreen(props: {
     if (
       attachmentBlockReason !== null ||
       !modelSelection ||
+      selectionOut(selectedProject.environmentId, modelSelection) ||
       (initialMessageText.length === 0 && draft.attachments.length === 0) ||
       flow.submitting ||
       (workspaceMode === "worktree" && flow.isGitRepo && !selectedBranchName)

@@ -1,3 +1,5 @@
+import { quotaDeadlines } from "@t3tools/client-runtime/providerQuota";
+import { ModelPickerQuotaDetails, usePickerEmail } from "./ModelPickerQuota";
 import { Toolbar } from "@base-ui/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
@@ -51,6 +53,8 @@ const RAIL_BUTTON_CLASS_NAME =
 
 const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   entry: ProviderInstanceEntry;
+  now: number;
+  out: boolean;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   badgeText: string | undefined;
   selected: boolean;
@@ -62,11 +66,18 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   onSelectInstance: (instanceId: ProviderInstanceId | "favorites") => void;
   setHoveredInstanceId: Dispatch<SetStateAction<ProviderInstanceId | null>>;
 }) {
+  const provider = props.entry.snapshot;
+  const email = usePickerEmail(provider);
+  const out = props.out;
+  const deadlines = quotaDeadlines(provider);
+  const windows =
+    provider.usageLimits?.windows.filter((_, index) => (deadlines[index] ?? 0) > props.now) ?? [];
   const isUnavailable = !isProviderInstancePickerReady(props.entry);
   const isContextDisabled = props.disabledInstanceIds?.has(props.entry.instanceId) ?? false;
   const unavailableSelectionIsReachable =
     props.selectableUnavailableInstanceIds?.has(props.entry.instanceId) ?? false;
-  const isDisabled = (isUnavailable && !unavailableSelectionIsReachable) || isContextDisabled;
+  const isDisabled =
+    (isUnavailable && !unavailableSelectionIsReachable) || isContextDisabled || out;
   const showInstanceBadge = shouldShowInstanceBadge(props.entry, props.instanceEntries);
   const tooltip = isUnavailable
     ? describeUnavailableInstance(props.entry, props.messageResolver)
@@ -95,10 +106,10 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
         )
       }
       disabled={isDisabled}
-      focusableWhenDisabled={!isDisabled}
+      focusableWhenDisabled
       aria-pressed={props.selected}
       type="button"
-      aria-label={isUnavailable || isContextDisabled ? tooltip : props.entry.displayName}
+      aria-label={tooltip}
     >
       <ProviderInstanceIcon
         driverKind={props.entry.driverKind}
@@ -118,21 +129,28 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
               : "color-mix(in oklab, var(--muted) 30%, transparent)"
         }
       />
+      {out ? (
+        <span className="absolute bottom-0 z-40 rounded bg-popover px-1 text-3xs font-medium text-destructive">
+          <T context="no subscription allowance remaining">Out</T>
+        </span>
+      ) : null}
     </Toolbar.Button>
   );
-
-  const trigger = isDisabled ? <span className="relative block w-full">{button}</span> : button;
 
   return (
     <div className="relative w-full" data-model-picker-provider={props.entry.instanceId}>
       <Tooltip>
-        <TooltipTrigger render={trigger} />
+        <TooltipTrigger render={button} />
         <TooltipPopup
           side={PICKER_TOOLTIP_SIDE}
           sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
           align="center"
         >
-          {tooltip}
+          <div className="max-w-64 space-y-1 wrap-anywhere">
+            <div>{tooltip}</div>
+            {email ? <div>{email}</div> : null}
+            <ModelPickerQuotaDetails provider={provider} windows={windows} now={props.now} />
+          </div>
         </TooltipPopup>
       </Tooltip>
     </div>
@@ -141,6 +159,8 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
 
 export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   selectedInstanceId: ProviderInstanceId | "favorites";
+  now: number;
+  exhaustedInstanceIds: ReadonlySet<ProviderInstanceId>;
   onSelectInstance: (instanceId: ProviderInstanceId | "favorites") => void;
   onFocusSearch: () => void;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -237,6 +257,8 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
             <ModelPickerSidebarItem
               key={entry.instanceId}
               entry={entry}
+              now={props.now}
+              out={props.exhaustedInstanceIds.has(entry.instanceId)}
               instanceEntries={props.instanceEntries}
               badgeText={props.badgeTextByInstanceId.get(entry.instanceId)}
               selected={props.selectedInstanceId === entry.instanceId}

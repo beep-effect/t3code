@@ -1,3 +1,8 @@
+import { limitsRequestedAtom, selectionOut } from "../usage/usageLimitsRefresh.ts";
+import { MODEL_PICKER_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { registerHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.logic.ts";
+import { useModelQuota } from "../usage/useModelQuota.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
@@ -143,6 +148,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const current = findModelOption(config, options, selection);
   return {
     config,
+    firstSend:
+      shell === null
+        ? draftProjectId !== null
+        : shell.latestRun === null && shell.itemCount === 0 && !shell.runtime,
     projectId,
     options,
     selection,
@@ -172,6 +181,7 @@ export function useModelSummary(ref: ThreadRef) {
 
 type RailRowMap = {
   rail: {
+    readonly out: string;
     readonly id: Rail;
     readonly driver: string | null;
     readonly iconUrl: string | null;
@@ -181,12 +191,15 @@ type RailRowMap = {
 
 type MainRowMap = {
   header: {
+    readonly details: string;
+    readonly canRefresh: boolean;
     readonly title: string;
     readonly driver: string | null;
     readonly iconUrl: string | null;
     readonly icon: string | null;
   };
   model: {
+    readonly quota: { readonly label: string; readonly out: boolean };
     readonly option: ModelOption;
     readonly selected: boolean;
     readonly favorite: boolean;
@@ -205,6 +218,7 @@ type MainRowMap = {
 };
 
 type PickerActions = {
+  readonly refresh: () => void;
   readonly selectRail: (id: Rail) => void;
   readonly selectModel: (key: string) => void;
   readonly toggleLegacy: (providerKey: string) => void;
@@ -260,6 +274,11 @@ function RailItemView(props: RailRowMap["rail"]) {
           />
         )}
       </Pressable>
+      {props.out ? (
+        <Text fontSize={11} color={theme.danger}>
+          {props.out}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -270,31 +289,78 @@ const railRenderers: ListRenderers<RailRowMap> = {
 
 function SectionHeaderView(props: MainRowMap["header"]) {
   const theme = useTheme();
+  const m = useMessages();
+  const actions = useContext(ActionsContext);
   return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        paddingLeft: 14,
-        paddingRight: 14,
-        paddingTop: 6,
-        paddingBottom: 6,
-      }}
-    >
-      {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
-      {props.driver !== null ? (
-        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
-      ) : null}
-      <Text
-        fontSize={13}
-        fontWeight="semibold"
-        color={theme.secondary}
-        numberOfLines={1}
-        iosRenderer="label"
+    <View>
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          paddingLeft: 14,
+          paddingRight: 14,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
       >
-        {props.title}
-      </Text>
+        {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
+        {props.driver !== null ? (
+          <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
+        ) : null}
+        <Text
+          fontSize={13}
+          fontWeight="semibold"
+          color={theme.secondary}
+          numberOfLines={0}
+          layout={{ flex: 1 }}
+          iosRenderer="label"
+        >
+          {props.title}
+        </Text>
+      </View>
+      {props.details ? (
+        <Text
+          layout={{ paddingLeft: 14, paddingRight: 14 }}
+          fontSize={13}
+          numberOfLines={0}
+          color={theme.secondary}
+        >
+          {props.details}
+        </Text>
+      ) : null}
+      <View
+        layout={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          paddingLeft: 14,
+          paddingRight: 14,
+          gap: 12,
+        }}
+      >
+        {props.canRefresh ? (
+          <Pressable
+            layout={{ minHeight: 44, justifyContent: "center" }}
+            onPress={() => actions?.current.refresh()}
+          >
+            <Text fontSize={13} color={theme.primaryText}>
+              {m(msg("Refresh limits"))}
+            </Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          layout={{ minHeight: 44, justifyContent: "center" }}
+          onPress={() => {
+            uikit().dismissSheet();
+            appAtomRegistry.update(limitsRequestedAtom, (n) => n + 1);
+            openAppLink({ kind: "usage" });
+          }}
+        >
+          <Text fontSize={13} color={theme.primaryText}>
+            {m(msg("Usage → Limits"))}
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -314,6 +380,7 @@ function ModelRowView(props: MainRowMap["model"]) {
         }}
       >
         <Pressable
+          disabled={props.quota.out}
           onPress={() => actions?.current.selectModel(props.option.key)}
           layout={{
             flex: 1,
@@ -332,17 +399,26 @@ function ModelRowView(props: MainRowMap["model"]) {
               size={20}
             />
           ) : null}
-          <Text
-            fontSize={16}
-            fontWeight={props.selected ? "semibold" : "medium"}
-            color={theme.foreground}
-            numberOfLines={1}
-            iosRenderer="label"
-            ellipsizeMode="tail"
-            layout={{ flexShrink: 1 }}
-          >
-            {props.option.label}
-          </Text>
+          <View layout={{ flex: 1, paddingTop: 6, paddingBottom: 6, gap: 2 }}>
+            <Text
+              fontSize={16}
+              fontWeight={props.selected ? "semibold" : "medium"}
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="label"
+              ellipsizeMode="tail"
+              layout={{ flexShrink: 1 }}
+            >
+              {props.option.label}
+            </Text>
+            <Text
+              fontSize={13}
+              numberOfLines={0}
+              color={props.quota.out ? theme.danger : theme.secondary}
+            >
+              {props.quota.label}
+            </Text>
+          </View>
           {props.option.isDefault ? (
             <View
               layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
@@ -642,6 +718,7 @@ function ModelPickerContent() {
   const bottomInset = useBottomInset();
   const sheetSize = useViewControllerSize(useRootContext());
   const target = useAtomValue(targetAtom);
+  const quota = useModelQuota(target?.environmentId ?? null, target ?? undefined);
   const query = useAtomValue(queryAtom);
   const expandedLegacy = useAtomValue(expandedLegacyAtom);
   const railChoice = useAtomValue(railAtom);
@@ -720,6 +797,7 @@ function ModelPickerContent() {
   );
 
   const actionsRef = useRef<PickerActions>({
+    refresh: () => {},
     selectRail: () => {},
     selectModel: () => {},
     toggleLegacy: () => {},
@@ -738,10 +816,12 @@ function ModelPickerContent() {
       }
     };
     actionsRef.current = {
+      refresh: () => quota.refresh?.(),
       selectRail: (id) => appAtomRegistry.set(railAtom, id),
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
-        if (!option || target === null) return;
+        if (!option || target === null || selectionOut(target.environmentId, option.selection))
+          return;
         if (key !== current?.key) applySelection(option.selection);
         uikit().dismissSheet();
       },
@@ -784,11 +864,21 @@ function ModelPickerContent() {
     };
   });
 
+  useLayoutEffect(() => {
+    if (!target) return;
+    return registerHardwareKeyboardCommand(MODEL_PICKER_JUMP_KEYBINDING_COMMANDS, (command) => {
+      const option =
+        visible[MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.findIndex((id) => id === command)];
+      if (option) actionsRef.current.selectModel(option.key);
+    });
+  }, [target, visible]);
+
   const [railDataSource] = useState(
     () =>
       new ListDataSource<RailRowMap>({
         isContentEqualByType: {
           rail: (left, right) =>
+            left.data.out === right.data.out &&
             left.data.id === right.data.id &&
             left.data.driver === right.data.driver &&
             left.data.iconUrl === right.data.iconUrl &&
@@ -802,11 +892,15 @@ function ModelPickerContent() {
       new ListDataSource<MainRowMap>({
         isContentEqualByType: {
           header: (left, right) =>
+            left.data.details === right.data.details &&
+            left.data.canRefresh === right.data.canRefresh &&
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
             left.data.iconUrl === right.data.iconUrl &&
             left.data.icon === right.data.icon,
           model: (left, right) =>
+            left.data.quota.label === right.data.quota.label &&
+            left.data.quota.out === right.data.quota.out &&
             left.data.option.key === right.data.option.key &&
             left.data.option.label === right.data.option.label &&
             left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
@@ -856,6 +950,7 @@ function ModelPickerContent() {
       key: "favorites",
       data: {
         id: "favorites" as Rail,
+        out: "",
         driver: null,
         iconUrl: null,
         selected: rail === "favorites",
@@ -866,6 +961,10 @@ function ModelPickerContent() {
       key: `provider:${group.providerKey}`,
       data: {
         id: group.providerKey as Rail,
+        out: quota.out(
+          group.providerKey,
+          group.models.map((model) => model.selection.model),
+        ),
         driver: group.driver as string | null,
         iconUrl: group.providerIconUrl,
         selected: rail === group.providerKey,
@@ -895,6 +994,8 @@ function ModelPickerContent() {
         type: "header",
         key: "header:favorites",
         data: {
+          details: "",
+          canRefresh: quota.refresh !== null,
           title: m(msg({ context: "section heading for favorite models" })`Favorites`),
           driver: null,
           iconUrl: null,
@@ -906,6 +1007,8 @@ function ModelPickerContent() {
         type: "header",
         key: `header:${activeGroup.providerKey}`,
         data: {
+          details: quota.details(activeGroup.providerKey),
+          canRefresh: quota.refresh !== null,
           title: activeGroup.providerLabel,
           driver: activeGroup.driver,
           iconUrl: activeGroup.providerIconUrl,
@@ -934,6 +1037,7 @@ function ModelPickerContent() {
         key: `model:${option.key}`,
         data: {
           option,
+          quota: quota.row(option.selection, option.providerLabel, showProviderOnRow),
           selected: option.key === current?.key,
           favorite: favoriteKeys.has(option.key),
           showProvider: showProviderOnRow,
@@ -1070,9 +1174,11 @@ function ModelPickerContent() {
 let native: T3UIKit | undefined;
 const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
+let sheetGeneration = 0;
 
 function presentModelSheet(target: PickerTarget): void {
-  appAtomRegistry.set(targetAtom, target);
+  const generation = ++sheetGeneration;
+  appAtomRegistry.set(targetAtom, { ...target });
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
@@ -1090,7 +1196,11 @@ function presentModelSheet(target: PickerTarget): void {
     "",
     mNow(msg("Find a model")),
     (text) => appAtomRegistry.set(queryAtom, text),
-    () => appAtomRegistry.set(queryAtom, ""),
+    () => {
+      if (generation !== sheetGeneration) return;
+      appAtomRegistry.set(targetAtom, null);
+      appAtomRegistry.set(queryAtom, "");
+    },
   );
 }
 

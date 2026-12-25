@@ -11,6 +11,8 @@ import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
 /** Stable per-provider ids let sparse updates merge with full probes. */
 export const ServerProviderUsageWindow = Schema.Struct({
+  /** Defaults to the snapshot time unless a sparse update mixed readings. */
+  checkedAt: Schema.optional(IsoDateTime),
   id: TrimmedNonEmptyString,
   kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
   label: TrimmedNonEmptyString,

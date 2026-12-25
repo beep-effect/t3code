@@ -1,9 +1,15 @@
-import { EnvironmentId, ThreadId, type ThreadJumpKeybindingCommand } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type ModelPickerJumpKeybindingCommand,
+  type ThreadJumpKeybindingCommand,
+} from "@t3tools/contracts";
 import { use, useEffect } from "react";
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
 export type HardwareKeyboardCommand =
+  | ModelPickerJumpKeybindingCommand
   | ThreadJumpKeybindingCommand
   | "commandPalette"
   | "paletteNext"

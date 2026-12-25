@@ -1,3 +1,4 @@
+import { accountEmail } from "@t3tools/client-runtime/providerQuota";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
@@ -396,6 +397,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                               {provider.displayName ?? provider.driver}
                             </Text>
                           </View>
+                          {accountEmail(provider) ? (
+                            <Text className="text-sm text-foreground-muted">
+                              {accountEmail(provider)}
+                            </Text>
+                          ) : null}
                           <Text className="text-sm text-foreground-muted">
                             {provider.versionAdvisory?.latestVersion
                               ? gt`${{

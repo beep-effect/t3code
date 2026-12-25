@@ -1,17 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { refreshAccountLimits, limitsRefreshFailedAtom } from "@t3tools/client-runtime/state/usage";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { serverEnvironment } from "../../state/server";
-
-/**
- * Whether the last finished limits refresh for an environment failed. Not kept
- * alive: the limits view mounts it, and leaving the view forgets old failures.
- */
-const limitsRefreshFailedAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make(false).pipe(Atom.withLabel(`mobile:limits-refresh-failed:${environmentId}`)),
-);
 
 export async function refreshEnvironmentLimits(
   registry: AtomRegistry.AtomRegistry,
@@ -20,7 +12,8 @@ export async function refreshEnvironmentLimits(
 ): Promise<void> {
   // One refresh runs per environment at a time, so results land in the order
   // they were started and the newest outcome always wins.
-  const result = await refreshUsageLimits(
+  await refreshAccountLimits(
+    registry,
     environmentId,
     () =>
       runAtomCommand(
@@ -31,8 +24,6 @@ export async function refreshEnvironmentLimits(
       ),
     options.automatic,
   );
-  if (result === undefined) return;
-  registry.set(limitsRefreshFailedAtom(environmentId), result._tag === "Failure");
 }
 
 // Mounting starts an automatic refresh, which refreshUsageLimits throttles to

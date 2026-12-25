@@ -1,3 +1,4 @@
+import { accountEmail } from "@t3tools/client-runtime/providerQuota";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, useGT } from "gt-react-native";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -79,6 +80,7 @@ export function ClaudeAccount({
   const { run, pending, error } = useProviderInstanceMutation(environment);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
+  const email = accountEmail(provider);
   const name = provider.displayName ?? "Claude";
   const status = !provider.enabled
     ? gt`Turned off`
@@ -129,9 +131,14 @@ export function ClaudeAccount({
       <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
         <ProviderIcon provider={provider.driver} size={22} />
         <View className="min-w-0 shrink grow gap-0.5">
-          <Text textRole="body" className="text-foreground" numberOfLines={1}>
+          <Text textRole="body" className="text-foreground" numberOfLines={0}>
             {name}
           </Text>
+          {email ? (
+            <Text textRole="footnote" className="text-foreground-muted">
+              {email}
+            </Text>
+          ) : null}
           <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
             {[name === "Claude" ? null : "Claude", status, configDir || gt`Default config folder`]
               .filter(Boolean)

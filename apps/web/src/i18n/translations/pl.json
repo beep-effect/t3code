@@ -347,6 +347,7 @@
   "b6bcd5a674924f68": "Pull requesty",
   "b1b6544a2908aef6": "Zgłoszenia",
   "883cb1fd1467ce6f": "Użycie",
+  "64f79fe2dbe172da": "Brak",
   "a4656c0da1840e7b": [
     "Używanie ",
     ["names"],
@@ -9319,7 +9320,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9328,7 +9333,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9337,7 +9346,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9346,7 +9359,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -10471,6 +10488,12 @@
   "8178a60ae9696668": "Zaktualizuj ten serwer, aby wysyłać pliki z odpowiedziami na pytania",
   "ed9c6eb7c5321dcf": "Załącz ponownie przerwany plik albo usuń go",
   "9c1fd8d1616cfe23": "Załącz ponownie przerwane pliki albo usuń je",
+  "7969f88ef3893512": [
+    ["provider"],
+    " · ",
+    ["model"],
+    " — Osiągnięto limit. Wybierz inny model lub poczekaj na odnowienie limitu."
+  ],
   "2221248c726b52db": "Wybierz co najmniej jeden model.",
   "971b21465081ce11": "Wysyłanie, gdy gotowe",
   "80391d61ed9e0839": "Wznów wątek",
@@ -10484,6 +10507,8 @@
   "62a79f2a27bb1017": ["Odpowiadanie na ", ["titles"]],
   "4735b9b3b4d00deb": "Odpowiadanie na",
   "10f20fe7ed18a8e2": "Anuluj odpowiedź",
+  "73d9a23d75bbca3d": ["Odnowienie ", ["limit"], " ", ["time"]],
+  "0c678e33f9e9884c": ["Użyj ", ["provider"], " · ", ["model"]],
   "c2ed9fa66ed5d5c6": ["Nie udało się uzyskać ścieżki \\\"", ["name"], "\\\""],
   "b5971dabf86941ef": "Wpisz zamiast tego ścieżkę folderu ze znakiem @.",
   "bbe74fb72b580e54": "Nie udało się dodać folderu",
@@ -10851,11 +10876,6 @@
   ],
   "053874d81eaeaa89": "Limity użycia",
   "3cf5edff32d8b019": "Zamknij limity użycia",
-  "08f979c38ed4282d": ["Użycie ", ["model"]],
-  "895bec2dd692227a": ["Wyczerpano użycie ", ["provider"], " · reset ", ["time"]],
-  "617eacd73691e907": ["Wyczerpano użycie ", ["provider"]],
-  "8e06c110d8bdbf7b": ["Użyj ", ["model"]],
-  "2609a5de095121e5": "Zamknij informację o modelu zapasowym",
   "5050d02bde9c371f": "Przełącz widoczność etykiety konta",
   "5c40f1cc9782862d": "Kliknij, aby pokazać konto",
   "e8077c880effb48e": "Kliknij, aby ukryć konto",
@@ -11201,10 +11221,12 @@
     " tokenów)"
   ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
+  "f09b0ffdf1b712bc": "Brak",
   "a060187e70ab99ff": "Nowy model",
   "9c02cb24883723b8": "Nowy",
   "6be60e9733a1cef6": "Usuń z ulubionych",
   "3cd02de4e4cc8443": "Dodaj do ulubionych",
+  "e8d454d32f00299f": ["Zużycie dla ", ["name"], " · ", ["quota"]],
   "5c07d8f2e865bc06": "Niedostępne",
   "d0caab10e0d663f5": ["Model ", ["label"]],
   "fb5da2e7b41533ea": ["Skonfiguruj ", ["provider"]],
@@ -11235,6 +11257,23 @@
   "a6979d1580d6e58e": "Wyszukiwanie modeli projektu...",
   "1c0ea80db888744e": "Nie znaleziono modeli",
   "1b4fa45dbaca4b1d": "Ustawienia dostawcy",
+  "7b76678d0d2d33ac": [["label"], " · Pozostało ", ["percent"], "%"],
+  "919381f2251b2f0e": ["Automatyczne odnowienie ", ["time"]],
+  "e651e32ce2e04c09": [["type"], " · Dostępne odnowienia ", ["count"]],
+  "cfbac14abb98e15e": ["Dostępne odnowienia ", ["count"]],
+  "3a9fe6ee5aabd306": [
+    ["model"],
+    " (",
+    ["account"],
+    ") · ",
+    ["limit"],
+    " — Osiągnięto limit. Wybierz inny model lub poczekaj na odnowienie limitu."
+  ],
+  "3ce799ffcb7b537c": [["label"], " · Dostępne odnowienia ", ["count"]],
+  "f1d360dc3b764de1": "Nieznane zużycie",
+  "37a65619a8ea806f": "Zużycie → Limity",
+  "52e0f47671903963": "Odświeżanie…",
+  "118150172308ef21": "Odśwież limity",
   "573648d51e8407c4": [["label"], ": Wyłączone w ustawieniach."],
   "4133fd562fbb0859": [["label"], ": Niedostępne. ", ["message"]],
   "bb351f81dd72771f": [["label"], ": Ograniczone. ", ["message"]],
@@ -12606,6 +12645,7 @@
   ],
   "ea46833a09cc8dd7": "Usuń załączniki i kontekst, a potem wyślij ponownie.",
   "d55b31cfbd775004": "Nie udało się rozpocząć czatu bocznego.",
+  "9a9a2ae8bad322fe": "Osiągnięto limit. Wybierz inny model lub poczekaj na odnowienie limitu.",
   "1bd98f59414358a4": "Zaktualizuj ten serwer przed uruchomieniem wielu modeli.",
   "98ff6ffef110f33d": "Wybierz modele i gałąź bazową",
   "7c4076aaba473d60": "Wiele modeli wymaga nowego wątku w projekcie Git. Każdy dostanie własny worktree.",
@@ -13337,6 +13377,7 @@
   "b4a42c255cfd77b7": "Tekst alertu",
   "e17631514b1249e7": "Wyślij",
   "abf353ad9fc0ef97": "Nieznane",
+  "dc2dba10a4ff852d": ["Pozostało ", ["percent"], "%"],
   "0765135698602fa1": "Szerokość",
   "36a71e4aa21e0b7a": "Długość",
   "90487122b9954f87": "Preset lokalizacji",
@@ -14796,7 +14837,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16650,7 +16701,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17181,6 +17239,7 @@
   "6b2748dff14da0f2": "Dodano instancję dostawcy",
   "2d287723ff1c491a": ["Dodano instancję ", ["provider"], " '", ["instanceId"], "'."],
   "df0b1926f0b24578": "Dodaj dostawcę",
+  "4201d977e1c1b0e6": "Brak",
   "c269e209043238c5": "Pokaż więcej",
   "f26ff5861e819ae9": "Więcej dostawców",
   "b52d5696e3dd83ca": "Wprowadź ręcznie",
@@ -17429,7 +17488,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -19438,7 +19502,7 @@
   "7e8a1d4610743a59": "Resetuj domyślny workspace do wartości domyślnej",
   "8a0d63098b57730b": "Domyślny workspace",
   "8c7ad7f810c97e18": "Niedostępny",
-  "8ee7d7ae0ae8d019": "Używany dla nowych wątków, gdy dostawca domyślnego modelu wykorzystał limit.",
+  "ebef4b6dda262688": "Proponowany w nowych wątkach po wyczerpaniu limitu wybranego modelu.",
   "63e5ae80405f2664": "Resetuj model zapasowy do wartości domyślnej",
   "c190142bc3ddfe92": "Model zapasowy",
   "367731ba52fe87d8": "Brak",
@@ -25473,8 +25537,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -25498,11 +25575,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",

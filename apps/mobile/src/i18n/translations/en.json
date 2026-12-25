@@ -107,6 +107,7 @@
   "34cdfb23f52ff218": "Choose a project first.",
   "a2a632e48a4cb54c": "This project is not loaded yet.",
   "8ad88d03b55218b9": "No model is available on this environment.",
+  "9a9a2ae8bad322fe": "Usage limit reached. Choose another model or wait for a reset.",
   "adfbaeb670de7c00": "Drafts are kept in this session, but could not be saved on this device.",
   "fc1c573f44c6329b": "The thread could not be started.",
   "09c44e6aaef78c23": "The pull request could not be checked out.",
@@ -943,6 +944,8 @@
   "bad8d825cfbc6c4c": "Auto",
   "782f53e41d8cb118": "Full access",
   "c64ab020a8d1c210": "Model",
+  "5261e23d30fab800": "Refresh limits",
+  "610948519c6cae72": "Usage → Limits",
   "aaefb2f83f151149": "Default",
   "0487e070e5500e83": "Legacy",
   "7c8d8879807f87f4": "Show less",
@@ -14498,5 +14501,19 @@
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "64f79fe2dbe172da": "Out",
+  "abf353ad9fc0ef97": "Unknown",
+  "dc2dba10a4ff852d": [["percent"], "% left"],
+  "919381f2251b2f0e": ["Resets automatically ", ["time"]],
+  "e651e32ce2e04c09": [["type"], " banked resets: ", ["count"]],
+  "cfbac14abb98e15e": ["Banked resets: ", ["count"]],
+  "3a9fe6ee5aabd306": [
+    ["model"],
+    " (",
+    ["account"],
+    ") is out of ",
+    ["limit"],
+    ". Choose another model or wait for a reset."
+  ],
   "69b9a667f6add019": ["Reference in ", ["source"]]
 }

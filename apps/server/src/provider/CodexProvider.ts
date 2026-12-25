@@ -1057,7 +1057,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
           { concurrency: 2 },
         );
         if (!accountResponse.account && accountResponse.requiresOpenaiAuth) {
-          return undefined;
+          return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
         }
         const email = codexAccountEmail(accountResponse.account);
         const baseAuth = email ? { email } : undefined;

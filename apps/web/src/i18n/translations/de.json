@@ -342,6 +342,7 @@
   "b6bcd5a674924f68": "Pull Requests",
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Nutzung",
+  "64f79fe2dbe172da": "Erschöpft",
   "a4656c0da1840e7b": [
     ["names"],
     " erfordert ",
@@ -9583,6 +9584,12 @@
   "8178a60ae9696668": "Aktualisiere diesen Server, um Dateien mit Antworten auf Fragen zu senden",
   "ed9c6eb7c5321dcf": "Hänge die unterbrochene Datei erneut an oder entferne sie",
   "9c1fd8d1616cfe23": "Hänge die unterbrochenen Dateien erneut an oder entferne sie",
+  "7969f88ef3893512": [
+    ["provider"],
+    " · ",
+    ["model"],
+    " — Nutzungslimit erreicht. Anderes Modell wählen oder Rücksetzung abwarten."
+  ],
   "2221248c726b52db": "Wähle mindestens ein Modell.",
   "971b21465081ce11": "Wird gesendet, sobald bereit",
   "80391d61ed9e0839": "Thread fortsetzen",
@@ -9596,6 +9603,8 @@
   "62a79f2a27bb1017": ["Antwort auf ", ["titles"]],
   "4735b9b3b4d00deb": "Antwort auf",
   "10f20fe7ed18a8e2": "Antwort abbrechen",
+  "73d9a23d75bbca3d": [["limit"], " wird ", ["time"], " zurückgesetzt"],
+  "0c678e33f9e9884c": [["provider"], " · ", ["model"], " verwenden"],
   "c2ed9fa66ed5d5c6": ["Der Pfad von „", ["name"], "“ konnte nicht ermittelt werden"],
   "b5971dabf86941ef": "Gib den Ordnerpfad stattdessen mit @ ein.",
   "bbe74fb72b580e54": "Ordner kann nicht hinzugefügt werden",
@@ -9945,16 +9954,6 @@
   ],
   "053874d81eaeaa89": "Nutzungslimits",
   "3cf5edff32d8b019": "Nutzungslimits ausblenden",
-  "08f979c38ed4282d": ["Verwendet ", ["model"]],
-  "895bec2dd692227a": [
-    ["provider"],
-    " hat kein Kontingent mehr · wird ",
-    ["time"],
-    " zurückgesetzt"
-  ],
-  "617eacd73691e907": [["provider"], " hat kein Kontingent mehr"],
-  "8e06c110d8bdbf7b": [["model"], " verwenden"],
-  "2609a5de095121e5": "Hinweis zum Ersatzmodell schließen",
   "5050d02bde9c371f": "Sichtbarkeit der Kontobezeichnung umschalten",
   "5c40f1cc9782862d": "Klicken, um das Konto anzuzeigen",
   "e8077c880effb48e": "Klicken, um das Konto auszublenden",
@@ -10294,10 +10293,12 @@
     " Tokens)"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
+  "f09b0ffdf1b712bc": "Erschöpft",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
   "6be60e9733a1cef6": "Aus Favoriten entfernen",
   "3cd02de4e4cc8443": "Zu Favoriten hinzufügen",
+  "e8d454d32f00299f": ["Nutzung für ", ["name"], " · ", ["quota"]],
   "5c07d8f2e865bc06": "Nicht verfügbar",
   "d0caab10e0d663f5": ["Modell ", ["label"]],
   "fb5da2e7b41533ea": [["provider"], " einrichten"],
@@ -10326,6 +10327,23 @@
   "a6979d1580d6e58e": "Projektmodelle werden durchsucht...",
   "1c0ea80db888744e": "Keine Modelle gefunden",
   "1b4fa45dbaca4b1d": "Anbietereinstellungen",
+  "7b76678d0d2d33ac": [["label"], " · Noch ", ["percent"], " %"],
+  "919381f2251b2f0e": ["Automatische Rücksetzung ", ["time"]],
+  "e651e32ce2e04c09": [["type"], " · Verfügbare Rücksetzungen ", ["count"]],
+  "cfbac14abb98e15e": ["Verfügbare Rücksetzungen ", ["count"]],
+  "3a9fe6ee5aabd306": [
+    ["model"],
+    " (",
+    ["account"],
+    ") · ",
+    ["limit"],
+    " — Nutzungslimit erreicht. Anderes Modell wählen oder Rücksetzung abwarten."
+  ],
+  "3ce799ffcb7b537c": [["label"], " · Verfügbare Rücksetzungen ", ["count"]],
+  "f1d360dc3b764de1": "Nutzung unbekannt",
+  "37a65619a8ea806f": "Nutzung → Limits",
+  "52e0f47671903963": "Aktualisierung…",
+  "118150172308ef21": "Limits aktualisieren",
   "573648d51e8407c4": [["label"], ": In den Einstellungen deaktiviert."],
   "4133fd562fbb0859": [["label"], ": Nicht verfügbar. ", ["message"]],
   "bb351f81dd72771f": [["label"], ": Eingeschränkt. ", ["message"]],
@@ -11685,6 +11703,7 @@
   ],
   "ea46833a09cc8dd7": "Entferne die Anhänge und den Kontext und sende dann erneut.",
   "d55b31cfbd775004": "Nebenchat konnte nicht gestartet werden.",
+  "9a9a2ae8bad322fe": "Nutzungslimit erreicht. Anderes Modell wählen oder Rücksetzung abwarten.",
   "1bd98f59414358a4": "Aktualisiere diesen Server, bevor du mehrere Modelle startest.",
   "98ff6ffef110f33d": "Modelle und einen Basis-Branch wählen",
   "7c4076aaba473d60": "Mehrere Modelle brauchen einen neuen Thread in einem Git-Projekt. Jedes erhält einen eigenen Worktree.",
@@ -12395,6 +12414,7 @@
   "b4a42c255cfd77b7": "Hinweistext",
   "e17631514b1249e7": "Senden",
   "abf353ad9fc0ef97": "Unbekannt",
+  "dc2dba10a4ff852d": ["Noch ", ["percent"], " %"],
   "0765135698602fa1": "Breitengrad",
   "36a71e4aa21e0b7a": "Längengrad",
   "90487122b9954f87": "Standortvorlage",
@@ -13799,7 +13819,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15379,7 +15409,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15408,10 +15445,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -15864,6 +15915,7 @@
   "6b2748dff14da0f2": "Anbieterinstanz hinzugefügt",
   "2d287723ff1c491a": [["provider"], "-Instanz '", ["instanceId"], "' wurde hinzugefügt."],
   "df0b1926f0b24578": "Anbieter hinzufügen",
+  "4201d977e1c1b0e6": "Erschöpft",
   "c269e209043238c5": "Mehr anzeigen",
   "f26ff5861e819ae9": "Weitere Anbieter",
   "b52d5696e3dd83ca": "Manuell eingeben",
@@ -16111,7 +16163,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -18052,7 +18113,7 @@
   "7e8a1d4610743a59": "Standard-Arbeitsbereich auf Standard zurücksetzen",
   "8a0d63098b57730b": "Standard-Arbeitsbereich",
   "8c7ad7f810c97e18": "Nicht verfügbar",
-  "8ee7d7ae0ae8d019": "Wird für neue Threads verwendet, wenn das Nutzungskontingent des Anbieters des Standardmodells aufgebraucht ist.",
+  "ebef4b6dda262688": "Wird in neuen Threads angeboten, wenn das Nutzungslimit des ausgewählten Modells erreicht ist.",
   "63e5ae80405f2664": "Ausweichmodell auf Standard zurücksetzen",
   "c190142bc3ddfe92": "Ausweichmodell",
   "367731ba52fe87d8": "Keins",
@@ -23831,8 +23892,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -23856,11 +23930,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",

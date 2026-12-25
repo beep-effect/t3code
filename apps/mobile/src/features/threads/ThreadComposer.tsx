@@ -1,3 +1,4 @@
+import { selectionOut, useModelQuota } from "../usage/useModelQuota";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -41,7 +42,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, Pressable, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -386,6 +387,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   const currentModelSelection = props.selectedThread.modelSelection;
   const workspaceConfig = serverConfigForCwd(props.serverConfig, props.projectCwd);
+  const firstSend =
+    props.selectedThread.latestRun === null &&
+    props.selectedThread.itemCount === 0 &&
+    !props.selectedThread.runtime;
+  const quota = useModelQuota(firstSend ? props.environmentId : null);
+  const quotaWarning = quota.warning(currentModelSelection);
   const modelUnavailable =
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
@@ -709,6 +716,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
     (queuedEdit?.saving === true ? gt`Saving…` : null) ??
+    quotaWarning ??
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt`Attaching pasted text` : null) ??
     attachmentBlockReason;
@@ -771,6 +779,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
+    if (firstSend && selectionOut(props.environmentId, currentModelSelection)) return;
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
     if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
@@ -1079,7 +1088,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             {dictationError}
           </ComposerPopoverAnchor>
         ) : null}
-        {modelUnavailable ? (
+        {quotaWarning ? (
+          <Pressable
+            accessibilityRole="button"
+            className="min-h-[44px] justify-center px-4 py-2"
+            onPress={openSettings}
+          >
+            <Text className="text-sm text-foreground">{quotaWarning}</Text>
+          </Pressable>
+        ) : modelUnavailable ? (
           <Button
             label={gt`Model unavailable. Open model settings.`}
             tone="text"

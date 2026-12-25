@@ -8,6 +8,7 @@ import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
 
 export type ModelRowProps = {
+  readonly quota: { readonly label: string; readonly out: boolean };
   readonly option: ModelOption;
   readonly selected: boolean;
   readonly onPress: () => void;
@@ -32,7 +33,9 @@ export function ModelRowContent(
   const gt = useGT();
   const badge = props.option.providerBadge;
   const disabled =
-    props.option.isUnavailable === true || (props.option.isHidden === true && !props.selected);
+    props.quota.out ||
+    props.option.isUnavailable === true ||
+    (props.option.isHidden === true && !props.selected);
   const providerNameLabel = props.showProvider && badge?.showBadge ? badge.displayName : null;
   const subtitle = [providerNameLabel, props.option.subtitle].filter(Boolean).join(" · ");
   return (
@@ -46,6 +49,7 @@ export function ModelRowContent(
       <Pressable
         accessibilityLabel={[
           props.option.label,
+          props.quota.label,
           props.showProvider ? props.option.providerLabel : null,
           props.option.subtitle,
         ]
@@ -119,6 +123,7 @@ export function ModelRowContent(
               </Text>
             ) : null}
           </View>
+          <Text className="text-xs text-foreground-muted">{props.quota.label}</Text>
           {subtitle ? (
             <Text
               className="text-xs text-foreground-muted"

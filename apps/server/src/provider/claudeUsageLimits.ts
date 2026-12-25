@@ -101,26 +101,10 @@ function readSpendPercent(rateLimits: NonNullable<SDKControlGetUsageResponse["ra
     : undefined;
 }
 
-/**
- * `model_scoped` shipped in the CLI after the SDK typings we pin, so it is
- * read structurally until the `.d.ts` catches up.
- */
-interface ModelScopedWindow {
-  readonly display_name: string;
-  readonly utilization: number | null;
-  readonly resets_at: string | null;
-}
-
-function readModelScoped(rateLimits: object): ReadonlyArray<ModelScopedWindow> {
-  const raw = (rateLimits as { readonly model_scoped?: unknown }).model_scoped;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (entry): entry is ModelScopedWindow =>
-      typeof entry === "object" &&
-      entry !== null &&
-      typeof (entry as ModelScopedWindow).display_name === "string",
-  );
-}
+const LEGACY_SCOPES = [
+  ["seven_day_opus", "Opus"],
+  ["seven_day_sonnet", "Sonnet"],
+] as const;
 
 function isoFromEpochSeconds(value: number | undefined): string | undefined {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined;
@@ -154,13 +138,16 @@ export function claudeRateLimitEventToUpdate(
   names: ClaudeScopedLimitNames,
 ): ProviderUsageLimitsUpdate | undefined {
   const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
+  if (!type || typeof info.utilization !== "number" || !Number.isFinite(info.utilization)) {
     return undefined;
   }
   const usedPercent = info.utilization * 100;
   const resetsAt = isoFromEpochSeconds(info.resetsAt);
   if (type in WINDOWS) {
     return { windows: [makeWindow(type, usedPercent, resetsAt)] };
+  }
+  for (const [id, label] of LEGACY_SCOPES) {
+    if (type === id) return { windows: [scopedWindow(label, usedPercent, resetsAt)] };
   }
   if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
     return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
@@ -186,18 +173,27 @@ export function claudeUsageResponseToLimits(input: {
   const windows: ServerProviderUsageWindow[] = [];
   for (const id of Object.keys(WINDOWS)) {
     const window = response.rate_limits[id as "five_hour" | "seven_day"];
-    if (!window || typeof window.utilization !== "number") continue;
+    if (window?.utilization == null || !Number.isFinite(window.utilization)) continue;
     windows.push(makeWindow(id, window.utilization, isoFromString(window.resets_at)));
   }
-  // The CLI's overage allowlist currently has one model; events refer to its first entry.
-  let overageIncluded: string | undefined;
-  for (const entry of readModelScoped(response.rate_limits)) {
-    if (typeof entry.utilization !== "number") continue;
-    windows.push(
-      scopedWindow(entry.display_name, entry.utilization, isoFromString(entry.resets_at)),
-    );
-    overageIncluded ??= entry.display_name;
+  const scoped = new Map<string, ServerProviderUsageWindow>();
+  for (const [id, label] of LEGACY_SCOPES) {
+    const window = response.rate_limits[id];
+    if (window?.utilization == null || !Number.isFinite(window.utilization)) continue;
+    scoped.set(id, scopedWindow(label, window.utilization, isoFromString(window.resets_at)));
   }
+  // Only model_scoped names the CLI's overage bucket. Prefer its readings over legacy duplicates.
+  let overageIncluded: string | undefined;
+  const entries = response.rate_limits.model_scoped;
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (typeof entry?.display_name !== "string") continue;
+    const label = entry.display_name.trim();
+    if (!label || entry.utilization == null || !Number.isFinite(entry.utilization)) continue;
+    const window = scopedWindow(label, entry.utilization, isoFromString(entry.resets_at));
+    scoped.set(window.id, window);
+    overageIncluded ??= label;
+  }
+  windows.push(...scoped.values());
   const spendPercent = readSpendPercent(response.rate_limits);
   const extra = response.rate_limits.extra_usage;
   if (spendPercent !== undefined) {

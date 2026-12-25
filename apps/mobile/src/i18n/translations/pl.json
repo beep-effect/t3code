@@ -111,6 +111,7 @@
   "34cdfb23f52ff218": "Choose a project first.",
   "a2a632e48a4cb54c": "This project is not loaded yet.",
   "8ad88d03b55218b9": "No model is available on this environment.",
+  "9a9a2ae8bad322fe": "Osiągnięto limit. Wybierz inny model lub poczekaj na odnowienie limitu.",
   "adfbaeb670de7c00": "Szkice są zachowywane w tej sesji, ale nie udało się zapisać ich na tym urządzeniu.",
   "fc1c573f44c6329b": "The thread could not be started.",
   "09c44e6aaef78c23": "The pull request could not be checked out.",
@@ -1030,6 +1031,8 @@
   "bad8d825cfbc6c4c": "Auto",
   "782f53e41d8cb118": "Pełny dostęp",
   "c64ab020a8d1c210": "Model",
+  "5261e23d30fab800": "Odśwież limity",
+  "610948519c6cae72": "Zużycie → Limity",
   "aaefb2f83f151149": "Domyślny",
   "0487e070e5500e83": "Starsza",
   "7c8d8879807f87f4": "Pokaż mniej",
@@ -15857,5 +15860,19 @@
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
+  "64f79fe2dbe172da": "Brak",
+  "abf353ad9fc0ef97": "Nieznane",
+  "dc2dba10a4ff852d": ["Pozostało ", ["percent"], "%"],
+  "919381f2251b2f0e": ["Automatyczne odnowienie ", ["time"]],
+  "e651e32ce2e04c09": [["type"], " · Dostępne odnowienia ", ["count"]],
+  "cfbac14abb98e15e": ["Dostępne odnowienia ", ["count"]],
+  "3a9fe6ee5aabd306": [
+    ["model"],
+    " (",
+    ["account"],
+    ") · ",
+    ["limit"],
+    " — Osiągnięto limit. Wybierz inny model lub poczekaj na odnowienie limitu."
+  ],
   "69b9a667f6add019": ["Odwołanie w ", ["source"]]
 }

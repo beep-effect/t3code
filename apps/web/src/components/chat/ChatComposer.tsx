@@ -1,3 +1,11 @@
+import { limitsRefreshFailedAtom } from "@t3tools/client-runtime/state/usage";
+import {
+  modelQuota,
+  quotaDeadlines,
+  blockedSelection,
+} from "@t3tools/client-runtime/providerQuota";
+import { useNowAfterDeadlines } from "../../hooks/useDeadline";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -313,7 +321,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowRightIcon, BuildingIcon, GaugeIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation, sideChatParentId } from "../../lib/assistantCitationNavigation";
@@ -1357,12 +1365,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     m,
   );
+  const draftPicks =
+    routeKind === "draft"
+      ? (multipleModelSelections ?? [{ instanceId: selectedInstanceId, model: selectedModel }])
+      : [];
+  const quotaNow = useNowAfterDeadlines(
+    draftPicks.length ? providerStatuses.flatMap(quotaDeadlines) : [],
+  );
+  const refreshFailed = useAtomValue(limitsRefreshFailedAtom(environmentId));
+  const blocked = refreshFailed ? null : blockedSelection(providerStatuses, draftPicks, quotaNow);
+  const quotaReason = blocked
+    ? gt`${{ provider: blocked.provider.displayName ?? blocked.provider.driver }} · ${{ model: blocked.model }} is out of usage. Choose another model or wait for a reset.`
+    : null;
   const sendDisabledReason =
     externalSendDisabledReason ??
     (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
     (activePendingProgress
       ? attachmentBlockReason
       : (attachmentBlockReason ??
+        quotaReason ??
         runtimeModeCeilingDenial ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
@@ -3533,10 +3554,45 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
+  const fallback =
+    blocked && multipleModelSelections === null ? settings.fallbackModelSelection : null;
+  const fallbackEntry =
+    fallback &&
+    providerInstanceEntries.find(
+      (entry) => entry.instanceId === fallback.instanceId && entry.enabled && entry.isAvailable,
+    );
+  const quotaItems: readonly ComposerBannerStackItem[] =
+    blocked && quotaReason
+      ? [
+          {
+            id: "draft-usage-limit",
+            variant: "warning",
+            icon: <GaugeIcon />,
+            title: quotaReason,
+            description: blocked.window.resetsAt
+              ? gt`${{ limit: blocked.window.label }} resets ${{ time: formatUpcomingTimestamp(blocked.window.resetsAt, settings.timestampFormat, quotaNow, undefined, m) }}`
+              : blocked.window.label,
+            actions:
+              fallback &&
+              fallbackEntry &&
+              !getModelDisabledReason(fallback.instanceId, fallback.model) &&
+              !modelQuota(fallbackEntry.snapshot, fallback.model, quotaNow).out ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => onProviderModelSelect(fallback.instanceId, fallback.model)}
+                >
+                  {gt`Use ${{ provider: fallbackEntry.displayName }} · ${{ model: fallback.model }}`}
+                </Button>
+              ) : null,
+          },
+        ]
+      : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? [...quotaItems, ...props.bannerItems, ...replyBannerItems]
       : [
+          ...quotaItems,
           ...props.bannerItems,
           ...replyBannerItems,
           {

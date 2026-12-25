@@ -334,6 +334,7 @@
   "b6bcd5a674924f68": "Pull requests",
   "b1b6544a2908aef6": "Incidencias",
   "883cb1fd1467ce6f": "Uso",
+  "64f79fe2dbe172da": "Agotado",
   "a4656c0da1840e7b": [
     "Usar ",
     ["names"],
@@ -8421,7 +8422,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8430,7 +8435,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9489,6 +9498,12 @@
   "8178a60ae9696668": "Actualiza este servidor para enviar archivos con las respuestas a preguntas",
   "ed9c6eb7c5321dcf": "Vuelve a adjuntar el archivo interrumpido o quítalo",
   "9c1fd8d1616cfe23": "Vuelve a adjuntar los archivos interrumpidos o quítalos",
+  "7969f88ef3893512": [
+    ["provider"],
+    " · ",
+    ["model"],
+    " — Límite de uso alcanzado. Elige otro modelo o espera al restablecimiento."
+  ],
   "2221248c726b52db": "Selecciona al menos un modelo.",
   "971b21465081ce11": "Se enviará cuando esté listo",
   "80391d61ed9e0839": "Reanudar hilo",
@@ -9502,6 +9517,8 @@
   "62a79f2a27bb1017": ["Respondiendo a ", ["titles"]],
   "4735b9b3b4d00deb": "Respondiendo a",
   "10f20fe7ed18a8e2": "Cancelar respuesta",
+  "73d9a23d75bbca3d": [["limit"], " se restablece ", ["time"]],
+  "0c678e33f9e9884c": ["Usar ", ["provider"], " · ", ["model"]],
   "c2ed9fa66ed5d5c6": ["No se pudo obtener la ruta de \"", ["name"], "\""],
   "b5971dabf86941ef": "Escribe la ruta de la carpeta con @ en su lugar.",
   "bbe74fb72b580e54": "No se puede añadir la carpeta",
@@ -9851,11 +9868,6 @@
   ],
   "053874d81eaeaa89": "Límites de uso",
   "3cf5edff32d8b019": "Descartar límites de uso",
-  "08f979c38ed4282d": ["Usando ", ["model"]],
-  "895bec2dd692227a": [["provider"], " se quedó sin uso · se restablece ", ["time"]],
-  "617eacd73691e907": [["provider"], " se quedó sin uso"],
-  "8e06c110d8bdbf7b": ["Usar ", ["model"]],
-  "2609a5de095121e5": "Descartar el aviso de modelo alternativo",
   "5050d02bde9c371f": "Mostrar u ocultar el nombre de la cuenta",
   "5c40f1cc9782862d": "Clic para mostrar la cuenta",
   "e8077c880effb48e": "Clic para ocultar la cuenta",
@@ -10193,10 +10205,12 @@
     " tokens)"
   ],
   "5e304d3afa0b58f1": "Cortado por una redirección",
+  "f09b0ffdf1b712bc": "Agotado",
   "a060187e70ab99ff": "Modelo nuevo",
   "9c02cb24883723b8": "Nuevo",
   "6be60e9733a1cef6": "Quitar de favoritos",
   "3cd02de4e4cc8443": "Añadir a favoritos",
+  "e8d454d32f00299f": ["Uso de ", ["name"], " · ", ["quota"]],
   "5c07d8f2e865bc06": "No disponible",
   "d0caab10e0d663f5": ["Modelo ", ["label"]],
   "fb5da2e7b41533ea": ["Configurar ", ["provider"]],
@@ -10225,6 +10239,23 @@
   "a6979d1580d6e58e": "Buscando modelos del proyecto...",
   "1c0ea80db888744e": "No se encontraron modelos",
   "1b4fa45dbaca4b1d": "Ajustes del proveedor",
+  "7b76678d0d2d33ac": [["label"], " · Queda un ", ["percent"], " %"],
+  "919381f2251b2f0e": ["Se restablece automáticamente ", ["time"]],
+  "e651e32ce2e04c09": [["type"], " · Restablecimientos disponibles ", ["count"]],
+  "cfbac14abb98e15e": ["Restablecimientos disponibles ", ["count"]],
+  "3a9fe6ee5aabd306": [
+    ["model"],
+    " (",
+    ["account"],
+    ") · ",
+    ["limit"],
+    " — Límite de uso alcanzado. Elige otro modelo o espera al restablecimiento."
+  ],
+  "3ce799ffcb7b537c": [["label"], " · Restablecimientos disponibles ", ["count"]],
+  "f1d360dc3b764de1": "Uso desconocido",
+  "37a65619a8ea806f": "Uso → Límites",
+  "52e0f47671903963": "Actualizando…",
+  "118150172308ef21": "Actualizar límites",
   "573648d51e8407c4": [["label"], ": desactivado en los ajustes."],
   "4133fd562fbb0859": [["label"], ": no disponible. ", ["message"]],
   "bb351f81dd72771f": [["label"], ": limitado. ", ["message"]],
@@ -11552,6 +11583,7 @@
   ],
   "ea46833a09cc8dd7": "Quita los adjuntos y el contexto, y vuelve a enviarlo.",
   "d55b31cfbd775004": "No se pudo iniciar un chat lateral.",
+  "9a9a2ae8bad322fe": "Límite de uso alcanzado. Elige otro modelo o espera al restablecimiento.",
   "1bd98f59414358a4": "Actualiza este servidor antes de iniciar varios modelos.",
   "98ff6ffef110f33d": "Elige los modelos y una rama base",
   "7c4076aaba473d60": "Varios modelos necesitan un hilo nuevo en un proyecto Git. Cada uno tiene su propio worktree.",
@@ -12264,6 +12296,7 @@
   "b4a42c255cfd77b7": "Texto de la alerta",
   "e17631514b1249e7": "Enviar",
   "abf353ad9fc0ef97": "Desconocido",
+  "dc2dba10a4ff852d": ["Queda un ", ["percent"], " %"],
   "0765135698602fa1": "Latitud",
   "36a71e4aa21e0b7a": "Longitud",
   "90487122b9954f87": "Ubicación predefinida",
@@ -13650,7 +13683,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quiere fusionar en ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quiere fusionar en ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
@@ -15308,7 +15351,14 @@
   "90084d8fffa782d8": "Vinculada por ti",
   "d7ed527e069220cf": "Creada desde este hilo",
   "8f6d43742110dd63": "Vinculada por el agente",
-  "a3d03da7c8b9912e": ["vinculada", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrada en la pila",
   "edd5611a96a67013": "Descartada",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -15341,10 +15391,24 @@
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculada"], "other": [["count"], " vinculadas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " abierta"], "other": [["count"], " abiertas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos",
   "15a560968264b0ed": "Abrir",
@@ -15794,6 +15858,7 @@
   "6b2748dff14da0f2": "Instancia del proveedor añadida",
   "2d287723ff1c491a": ["Se añadió la instancia '", ["instanceId"], "' de ", ["provider"], "."],
   "df0b1926f0b24578": "Añadir proveedor",
+  "4201d977e1c1b0e6": "Agotado",
   "c269e209043238c5": "Mostrar más",
   "f26ff5861e819ae9": "Más proveedores",
   "b52d5696e3dd83ca": "Introducir manualmente",
@@ -16037,7 +16102,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -17964,7 +18038,7 @@
   "7e8a1d4610743a59": "Restablecer el espacio de trabajo predeterminado al valor predeterminado",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",
   "8c7ad7f810c97e18": "No disponible",
-  "8ee7d7ae0ae8d019": "Se usa para los nuevos hilos cuando el proveedor del modelo predeterminado se queda sin uso.",
+  "ebef4b6dda262688": "Se ofrece en hilos nuevos cuando se agota la cuota del modelo seleccionado.",
   "63e5ae80405f2664": "Restablecer el modelo alternativo al valor predeterminado",
   "c190142bc3ddfe92": "Modelo de respaldo",
   "367731ba52fe87d8": "Ninguno",
@@ -23760,8 +23834,21 @@
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
@@ -23785,11 +23872,21 @@
     " en la configuración de Control de versiones."
   ],
   "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Predeterminada (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Predeterminada (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Predeterminada",
   "9074ac3bf0bf490a": [
     "Este inicio de sesión ya no está activo, así que ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa la cuenta predeterminada."
   ],
   "4e1b110c75783939": "Quitar anulación",

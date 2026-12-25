@@ -1,3 +1,4 @@
+import { limitsRefreshFailedAtom } from "@t3tools/client-runtime/state/usage";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
@@ -28,6 +29,9 @@ import {
   type RefObject,
 } from "react";
 import { ChevronRightIcon } from "lucide-react";
+import { useNowAfterDeadlines } from "~/hooks/useDeadline";
+import { accountOut, modelQuota, quotaDeadlines } from "@t3tools/client-runtime/providerQuota";
+import { ModelPickerQuotaActions } from "./ModelPickerQuota";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -383,13 +387,23 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     searchInputRef,
     keybindings: providedKeybindings,
     modelOptionsByInstance,
-    instanceEntries,
+    instanceEntries: suppliedEntries,
     getModelDisabledReason,
     onInstanceModelChange,
     onToggleModel,
     onRequestClose,
     onOpenProviderSetup,
   } = props;
+  const refreshFailed = useAtomValue(limitsRefreshFailedAtom(props.environmentId));
+  const instanceEntries = refreshFailed
+    ? suppliedEntries.map((entry) => ({
+        ...entry,
+        snapshot: { ...entry.snapshot, usageLimits: undefined },
+      }))
+    : suppliedEntries;
+  const now = useNowAfterDeadlines(
+    instanceEntries.flatMap(({ snapshot }) => quotaDeadlines(snapshot)),
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
@@ -548,7 +562,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return null;
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
-    if (!resolvedModel) return null;
+    if (!resolvedModel || modelQuota(entry.snapshot, resolvedModel, Date.now()).out) return null;
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
@@ -702,6 +716,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     return [...available, ...disabled];
   })();
+  const exhaustedInstanceIds = new Set<ProviderInstanceId>();
+  for (const entry of sidebarInstanceEntries) {
+    const slugs = (modelOptionsByInstance.get(entry.instanceId) ?? [])
+      .filter(
+        (model) =>
+          !model.isUnavailable &&
+          !(entry.driverKind === "antigravity" && model.slug === ANTIGRAVITY_DEFAULT_MODEL),
+      )
+      .map((model) => model.slug);
+    if (accountOut(entry.snapshot, slugs, now)) exhaustedInstanceIds.add(entry.instanceId);
+  }
   const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
 
@@ -906,6 +931,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ),
   );
   const modelListExtraData = {
+    now,
+    instanceEntries,
+    selectedInstanceId,
     badgedInstanceIds,
     badgeTextByInstanceId,
     favoritesSet,
@@ -936,7 +964,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         entries: sidebarInstanceEntries,
         selectedInstanceId,
         direction: command === "modelPicker.nextProvider" ? 1 : -1,
-        disabledInstanceIds: lockedDisabledInstanceIds,
+        disabledInstanceIds: new Set([
+          ...(lockedDisabledInstanceIds ?? []),
+          ...exhaustedInstanceIds,
+        ]),
         selectableUnavailableInstanceIds,
       });
       setSearchQuery("");
@@ -977,7 +1008,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
+          "relative flex w-screen max-w-90 flex-row overflow-hidden sm:max-w-102 md:max-w-132",
           props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
@@ -987,13 +1018,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             : isSearching
               ? { height: searchHeight }
               : {
-                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS + (props.environmentId ? 8 : 0)} + 1px), calc(var(--spacing) * 86.5))`,
                 }
         }
         data-model-picker-content="true"
       >
         {showSidebar && (
           <ModelPickerSidebar
+            now={now}
+            exhaustedInstanceIds={exhaustedInstanceIds}
             selectedInstanceId={selectedInstanceId}
             onSelectInstance={handleSelectInstance}
             onFocusSearch={focusSearchInput}
@@ -1227,11 +1260,24 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 if (!model) {
                   return null;
                 }
+                const entry = entryByInstanceId.get(model.instanceId);
+                if (!entry) return null;
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
                 return (
                   <ModelListRow
                     key={modelKey}
+                    provider={entry.snapshot}
+                    now={now}
+                    showAccount={
+                      selectedInstanceId === "favorites" &&
+                      !isSearching &&
+                      instanceEntries.some(
+                        (other) =>
+                          other.driverKind === entry.driverKind &&
+                          other.instanceId !== entry.instanceId,
+                      )
+                    }
                     index={index}
                     slug={model.slug}
                     name={model.name}
@@ -1273,6 +1319,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
+            {props.environmentId ? (
+              <ModelPickerQuotaActions
+                key={props.environmentId}
+                environmentId={props.environmentId}
+                entries={instanceEntries}
+                onRequestClose={onRequestClose}
+              />
+            ) : null}
             {props.listFooter}
           </div>
         </Combobox>

@@ -111,6 +111,7 @@
   "34cdfb23f52ff218": "Välj ett projekt först.",
   "a2a632e48a4cb54c": "Projektet har inte lästs in än.",
   "8ad88d03b55218b9": "Ingen modell är tillgänglig i den här miljön.",
+  "9a9a2ae8bad322fe": "Användningsgränsen har nåtts. Välj en annan modell eller vänta på återställning.",
   "adfbaeb670de7c00": "Utkasten behålls i den här sessionen men kunde inte sparas på den här enheten.",
   "fc1c573f44c6329b": "Tråden kunde inte startas.",
   "09c44e6aaef78c23": "Pull requesten kunde inte checkas ut.",
@@ -946,6 +947,8 @@
   "bad8d825cfbc6c4c": "Auto",
   "782f53e41d8cb118": "Full åtkomst",
   "c64ab020a8d1c210": "Modell",
+  "5261e23d30fab800": "Uppdatera gränser",
+  "610948519c6cae72": "Användning → Gränser",
   "aaefb2f83f151149": "Standard",
   "0487e070e5500e83": "Äldre",
   "7c8d8879807f87f4": "Visa färre",
@@ -14584,5 +14587,19 @@
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "64f79fe2dbe172da": "Slut",
+  "abf353ad9fc0ef97": "Okänt",
+  "dc2dba10a4ff852d": [["percent"], " % kvar"],
+  "919381f2251b2f0e": ["Återställs automatiskt ", ["time"]],
+  "e651e32ce2e04c09": [["type"], " · Tillgängliga återställningar ", ["count"]],
+  "cfbac14abb98e15e": ["Tillgängliga återställningar ", ["count"]],
+  "3a9fe6ee5aabd306": [
+    ["model"],
+    " (",
+    ["account"],
+    ") · ",
+    ["limit"],
+    " — Användningsgränsen har nåtts. Välj en annan modell eller vänta på återställning."
+  ],
   "69b9a667f6add019": ["Referens i ", ["source"]]
 }

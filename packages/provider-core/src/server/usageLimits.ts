@@ -51,13 +51,12 @@ export function makeUnavailableUsageLimits(input: {
   };
 }
 
-// A token tick advances the display timestamp for the whole snapshot. Keep
-// the actual probe and window times server-side, including across metadata refreshes.
+// Keep the original probe separate from streamed reports across metadata refreshes.
 const probes = new WeakMap<
   ServerProviderUsageLimits["windows"],
   ServerProviderUsageLimits | null
 >();
-const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+
 // A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
 const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
@@ -86,12 +85,16 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   const reports: UsageReport[] = probe ? [{ ...provider, usageLimits: probe }] : [];
   for (const [checkedAt, windows] of Map.groupBy(
     planUsageWindows(provider.driver, limits.windows),
-    (w) => updateTimes.get(w),
+    (w) => w.checkedAt,
   )) {
     if (checkedAt && (!probe || checkedAt > probe.checkedAt))
       reports.push({ ...provider, partial: true, usageLimits: { checkedAt, windows } });
   }
   return reports;
+}
+
+function withReadingTime(window: ServerProviderUsageWindow, checkedAt: string) {
+  return window.checkedAt === undefined ? { ...window, checkedAt } : window;
 }
 
 export function applyUsageLimitsUpdate(input: {
@@ -119,8 +122,7 @@ export function applyUsageLimitsUpdate(input: {
         : {}),
     };
     if (existing === undefined || !usageWindowEquals(existing, next)) {
-      updateTimes.set(next, input.checkedAt);
-      merged.set(window.id, next);
+      merged.set(window.id, { ...next, checkedAt: input.checkedAt });
       changed = true;
     }
   }
@@ -129,7 +131,12 @@ export function applyUsageLimitsUpdate(input: {
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
-  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
+  const limits = makeUsageLimits({
+    checkedAt: input.checkedAt,
+    windows: merged
+      .values()
+      .map((window) => withReadingTime(window, previous?.checkedAt ?? input.checkedAt)),
+  });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
@@ -174,13 +181,18 @@ export function resolveUsageLimitsAfterProbe(input: {
     );
   }
   if (!published) return probed;
+  if (
+    probed?.unavailable?.reason === "probeFailed" &&
+    published.unavailable?.reason !== "unsupported"
+  ) {
+    return { ...published, unavailable: probed.unavailable };
+  }
   const previous = probes.get(published.windows);
   if (
     published.unavailable &&
     (published.unavailable.reason !== "probeFailed" || previous === undefined)
   )
     return probed;
-  if (probed?.unavailable?.reason === "probeFailed") return published;
   if (
     probed &&
     !probed.unavailable &&
@@ -192,9 +204,11 @@ export function resolveUsageLimitsAfterProbe(input: {
       previous !== undefined &&
       (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
     ) {
-      const merged = new Map(probed.windows.map((window) => [window.id, window]));
+      const merged = new Map(
+        probed.windows.map((window) => [window.id, withReadingTime(window, probed.checkedAt)]),
+      );
       for (const window of published.windows) {
-        if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
+        if ((window.checkedAt ?? "") > probed.checkedAt) merged.set(window.id, window);
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);

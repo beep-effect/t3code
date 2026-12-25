@@ -1,3 +1,4 @@
+import { usePickerEmail } from "./ModelPickerQuota";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
@@ -298,8 +299,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const allModelNames = selectedEntries
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt`Choose models`
     : undefined;
+  const activeEmail = usePickerEmail(activeEntry?.snapshot);
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
+    !selectedEntries && activeEmail ? activeEmail : undefined,
     props.triggerDetail,
     shortcutLabel,
   ]

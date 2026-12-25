@@ -1,3 +1,5 @@
+import { accountEmail } from "@t3tools/client-runtime/providerQuota";
+import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { Spinner } from "~/components/ui/spinner";
 
@@ -764,6 +766,7 @@ interface ProjectOverrideControl {
 }
 
 interface ProviderInstanceCardProps {
+  readonly showAccount?: boolean;
   readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
   readonly driverOption: ProviderClientDefinition | undefined;
@@ -838,6 +841,7 @@ function useCustomModelSaves(
 /** Unknown drivers stay read-only to preserve fork config. projectOverride switches affect only the
  * project, not instance.enabled. */
 export function ProviderInstanceCard({
+  showAccount = false,
   instanceId,
   instance,
   driverOption,
@@ -878,7 +882,9 @@ export function ProviderInstanceCard({
   const summary = enabled
     ? getProviderSummary(effectiveProvider, m)
     : { headline: gt({ context: "provider status" })`Disabled`, detail: null };
-  const authEmail = liveProvider?.auth.email?.trim();
+  const authEmail = accountEmail(liveProvider);
+  const broadcastMode = useBroadcastModeEnabled();
+  const visibleAccount = authEmail && broadcastMode ? "••••••" : authEmail;
   const isAuthenticated = enabled && liveProvider?.auth.status === "authenticated";
   const authLabel =
     enabled && liveProvider?.auth.status === "authenticated"
@@ -1243,26 +1249,45 @@ export function ProviderInstanceCard({
             !enabled && !selected && "opacity-60 group-hover:opacity-100",
           )}
         >
-          <button
-            type="button"
-            className="pointer-events-auto absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            onClick={onSelect}
-            aria-label={gt`Select ${{ provider: displayName }}`}
-            aria-pressed={selected}
+          <SharedTooltipTrigger
+            side="right"
+            label={
+              <span className="block max-w-80 wrap-anywhere">
+                <bdi>{displayName}</bdi>
+                {visibleAccount && (
+                  <span dir="ltr" className="block">
+                    {visibleAccount}
+                  </span>
+                )}
+                {versionLabel && <code className="block text-xs">{versionLabel}</code>}
+              </span>
+            }
+            render={
+              <button
+                type="button"
+                className="pointer-events-auto absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={onSelect}
+                aria-label={gt`Select ${{ provider: displayName }}`}
+                aria-pressed={selected}
+              />
+            }
           />
           {titleIconNode}
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
-              <span dir="auto" className="truncate text-sm font-medium text-foreground">
+              <span
+                dir="auto"
+                className="min-w-0 wrap-anywhere text-sm font-medium text-foreground"
+              >
                 {displayName}
               </span>
-              {versionLabel ? (
-                <code className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">
-                  {versionLabel}
-                </code>
-              ) : null}
               {versionAdvisoryNode}
             </span>
+            {showAccount && visibleAccount && (
+              <span dir="ltr" className="mt-0.5 block wrap-anywhere text-xs text-foreground/85">
+                {visibleAccount}
+              </span>
+            )}
             <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80">
               {statusDotNode && !updateProgress ? (
                 <span className="flex h-[1.45em] shrink-0 items-center">{statusDotNode}</span>

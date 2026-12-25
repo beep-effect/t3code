@@ -1,3 +1,4 @@
+import { accountEmail } from "@t3tools/client-runtime/providerQuota";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -106,6 +107,9 @@ function EnvironmentProviders({
     <>
       {accounts.map((provider, index) => (
         <ProviderAccount
+          multiple={providers.some(
+            (p) => p.driver === provider.driver && p.instanceId !== provider.instanceId,
+          )}
           key={provider.instanceId}
           environment={environment}
           provider={provider}
@@ -147,11 +151,13 @@ function canManageProvider(provider: ServerProvider) {
 }
 
 function ProviderAccount({
+  multiple,
   environment,
   provider,
   divider,
 }: {
   readonly environment: SettingsTarget;
+  readonly multiple: boolean;
   readonly provider: ServerProvider;
   readonly divider: boolean;
 }) {
@@ -254,7 +260,7 @@ function ProviderAccount({
   }
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
-  const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
+  const email = signedIn && !active && provider.enabled ? accountEmail(provider) : undefined;
   const methods = state?.methods ?? [];
   // The status line says why a provider that is missing or turned off can't sign in.
   const canSignIn =
@@ -444,7 +450,8 @@ function ProviderAccount({
         <View className="min-w-0 shrink grow flex-row items-center gap-3">
           <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={22} />
           <ProviderAccountSummary
-            key={email}
+            key={`${email}:${multiple}`}
+            multiple={multiple}
             name={name}
             status={
               name === providerName || provider.driver === "acpRegistry"
@@ -561,23 +568,25 @@ function ProviderAccount({
 }
 
 function ProviderAccountSummary({
+  multiple,
   name,
   status,
   email,
 }: {
   readonly name: string;
   readonly status: string | null | undefined;
+  readonly multiple: boolean;
   readonly email: string | undefined;
 }) {
   const gt = useGT();
-  const [revealed, setRevealed] = useState(false);
+  const [revealed, setRevealed] = useState(multiple);
   const content = (
     <>
-      <Text textRole="body" className="text-foreground" numberOfLines={1}>
+      <Text textRole="body" className="text-foreground" numberOfLines={0}>
         {name}
       </Text>
       <Text accessibilityLiveRegion="polite" textRole="footnote" className="text-foreground-muted">
-        {email ? `${status} · ${revealed ? email : "••••••@••••••"}` : status}
+        {email ? `${status ?? ""}\n${revealed ? email : "••••••@••••••"}` : status}
       </Text>
     </>
   );

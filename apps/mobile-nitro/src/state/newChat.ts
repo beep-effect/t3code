@@ -1,3 +1,4 @@
+import { selectionOut } from "../features/usage/usageLimitsRefresh.ts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -16,7 +17,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -271,8 +271,7 @@ export function projectSettingsOf(config: ServerConfig | null, project: Environm
 
 /**
  * The model a new thread starts on when the composer has no pick, as apps/mobile resolves it:
- * the project's default, else the provider default, swapped for the fallback while its limit is
- * spent. The t3.json project file's overrides are not read.
+ * the project's default, else the provider default. The t3.json project file's overrides are not read.
  */
 export function defaultNewThreadModel(
   config: ServerConfig | null,
@@ -285,19 +284,12 @@ export function defaultNewThreadModel(
     projectDefault !== null && findModelOption(config, options, projectDefault) !== null
       ? projectDefault
       : null;
-  const defaultSelection =
+  return (
     usableDefault ??
     options.find((option) => option.isDefault)?.selection ??
     options[0]?.selection ??
-    null;
-  return resolveNewThreadModelSelection({
-    defaultSelection,
-    fallbackSelection: config?.settings.fallbackModelSelection ?? null,
-    providers: config?.providers ?? [],
-    now: Date.now(),
-    ...(config ? { settings: config.settings } : {}),
-    projectId: project?.id ?? null,
-  }).selection;
+    null
+  );
 }
 
 export function defaultNewThreadRuntimeMode(
@@ -353,6 +345,8 @@ export async function startNewChat(input: {
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
+  if (selectionOut(environmentId, modelSelection))
+    return { failure: mNow(msg("Usage limit reached. Choose another model or wait for a reset.")) };
   const runtimeMode =
     settings.runtimeMode !== undefined &&
     managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined

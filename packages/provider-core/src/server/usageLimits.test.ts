@@ -69,7 +69,10 @@ describe("applyUsageLimitsUpdate", () => {
     expect(next).not.toBe(published);
     expect(next).toEqual({
       checkedAt: "2026-09-03T12:00:05.000Z",
-      windows: [{ ...session, usedPercent: 55 }, weekly],
+      windows: [
+        { ...session, usedPercent: 55, checkedAt: "2026-09-03T12:00:05.000Z" },
+        { ...weekly, checkedAt },
+      ],
     });
   });
 });
@@ -104,10 +107,28 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
   });
 
+  it("dates each reading independently when a tick overtakes a probe", () => {
+    const tick = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T12:06:00.000Z",
+      update: { windows: [{ ...session, usedPercent: 80 }] },
+    });
+    const probed = { checkedAt: "2026-09-03T12:01:00.000Z", windows: [session, weekly] };
+    expect(resolveUsageLimitsAfterProbe({ published: tick, probed })?.windows).toEqual([
+      { ...session, usedPercent: 80, checkedAt: tick?.checkedAt },
+      { ...weekly, checkedAt: probed.checkedAt },
+    ]);
+  });
+
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {
     const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
     const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
-    expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
+    const retained = resolveUsageLimitsAfterProbe({ published, probed: failed });
+    expect(retained).toEqual({ ...published, unavailable: failed.unavailable });
+    expect(resolveUsageLimitsAfterProbe({ published: retained, probed: failed })).toEqual(retained);
+    expect(resolveUsageLimitsAfterProbe({ published: retained, probed: published })).toBe(
+      published,
+    );
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
   });

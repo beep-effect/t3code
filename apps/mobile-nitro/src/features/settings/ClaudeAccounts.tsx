@@ -1,3 +1,4 @@
+import { accountEmail } from "@t3tools/client-runtime/providerQuota";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -75,6 +76,7 @@ export function ClaudeAccount(props: {
   const { run, pending, error } = useProviderInstanceMutation(environment);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
+  const email = accountEmail(provider);
   const name = provider.displayName ?? "Claude";
   const status = !provider.enabled
     ? m(msg("Turned off"))
@@ -120,9 +122,14 @@ export function ClaudeAccount(props: {
       >
         <ProviderIcon driver={provider.driver} size={22} />
         <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
+          <Text fontSize={17} color={theme.foreground} numberOfLines={0} iosRenderer="label">
             {name}
           </Text>
+          {email ? (
+            <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+              {email}
+            </Text>
+          ) : null}
           <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
             {[
               name === "Claude" ? null : "Claude",

@@ -1,3 +1,4 @@
+import { accountEmail } from "@t3tools/client-runtime/providerQuota";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -94,6 +95,9 @@ function EnvironmentProviders(props: {
     <GroupedSection title={props.target.label}>
       {accounts.map((provider) => (
         <ProviderAccount
+          multiple={props.providers.some(
+            (p) => p.driver === provider.driver && p.instanceId !== provider.instanceId,
+          )}
           key={provider.instanceId}
           environmentId={props.target.environmentId}
           environmentLabel={props.target.label}
@@ -116,6 +120,7 @@ function EnvironmentProviders(props: {
 function ProviderAccount(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  readonly multiple: boolean;
   readonly provider: ServerProvider;
 }) {
   const { environmentId, provider } = props;
@@ -234,7 +239,7 @@ function ProviderAccount(props: {
   const methods = state?.methods ?? [];
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
-  const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
+  const email = signedIn && !active && provider.enabled ? accountEmail(provider) : undefined;
   const signOut = async () => {
     const choice = await showAlert(
       m(msg("Sign out?")),
@@ -253,7 +258,8 @@ function ProviderAccount(props: {
   return (
     <View>
       <ProviderAccountSummary
-        key={email}
+        key={`${email}:${props.multiple}`}
+        multiple={props.multiple}
         provider={provider}
         name={name}
         status={
@@ -420,15 +426,15 @@ function ProviderAccount(props: {
   );
 }
 
-/** apps/mobile's ProviderAccountSummary: the account email stays masked until tapped. */
 function ProviderAccountSummary(props: {
   readonly provider: ServerProvider;
   readonly name: string;
   readonly status: string | null | undefined;
+  readonly multiple: boolean;
   readonly email: string | undefined;
 }) {
   const theme = useTheme();
-  const [revealed, setRevealed] = useState(false);
+  const [revealed, setRevealed] = useState(props.multiple);
   const content = (
     <View
       layout={{
@@ -443,12 +449,12 @@ function ProviderAccountSummary(props: {
     >
       <ProviderIcon driver={props.provider.driver} iconUrl={props.provider.iconUrl} size={22} />
       <View layout={{ flex: 1, gap: 4 }}>
-        <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
+        <Text fontSize={17} color={theme.foreground} numberOfLines={0} iosRenderer="label">
           {props.name}
         </Text>
         <Text fontSize={14} color={theme.secondary} numberOfLines={0} lineHeight={19}>
           {props.email
-            ? `${props.status} · ${revealed ? props.email : "••••••@••••••"}`
+            ? `${props.status ?? ""}\n${revealed ? props.email : "••••••@••••••"}`
             : (props.status ?? "")}
         </Text>
       </View>

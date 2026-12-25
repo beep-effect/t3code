@@ -1,3 +1,4 @@
+import { limitsRequestedAtom } from "./usageLimitsRefresh.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
@@ -103,6 +104,8 @@ export function UsageScreen() {
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const insets = useSafeArea("left", "right");
   const listBottomPadding = useListBottomPadding(18);
+  const request = useAtomValue(limitsRequestedAtom);
+  const [lastRequest, setLastRequest] = useState(request);
   const [view, setView] = useState<UsageView>("limits");
   const [windowSelection, setWindowSelection] = useState<{
     readonly days: number;
@@ -121,6 +124,12 @@ export function UsageScreen() {
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
+  if (lastRequest !== request) {
+    setLastRequest(request);
+    setView("limits");
+    setSelectedEnvironmentIds(null);
+    setHiddenProviders(new Set());
+  }
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,

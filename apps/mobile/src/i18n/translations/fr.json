@@ -115,6 +115,7 @@
   "34cdfb23f52ff218": "Choisissez d’abord un projet.",
   "a2a632e48a4cb54c": "Ce projet n’est pas encore chargé.",
   "8ad88d03b55218b9": "Aucun modèle n’est disponible dans cet environnement.",
+  "9a9a2ae8bad322fe": "Limite atteinte. Choisissez un autre modèle ou attendez la réinitialisation.",
   "adfbaeb670de7c00": "Les brouillons sont conservés dans cette session, mais n’ont pas pu être enregistrés sur cet appareil.",
   "fc1c573f44c6329b": "Le fil n’a pas pu être démarré.",
   "09c44e6aaef78c23": "Impossible d’extraire la pull request.",
@@ -959,6 +960,8 @@
   "bad8d825cfbc6c4c": "Auto",
   "782f53e41d8cb118": "Accès complet",
   "c64ab020a8d1c210": "Modèle",
+  "5261e23d30fab800": "Actualiser les limites",
+  "610948519c6cae72": "Utilisation → Limites",
   "aaefb2f83f151149": "Par défaut",
   "0487e070e5500e83": "Ancien",
   "7c8d8879807f87f4": "Afficher moins",
@@ -14786,5 +14789,19 @@
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
   "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "64f79fe2dbe172da": "Épuisé",
+  "abf353ad9fc0ef97": "Inconnu",
+  "dc2dba10a4ff852d": [["percent"], " % restants"],
+  "919381f2251b2f0e": ["Réinitialisation automatique ", ["time"]],
+  "e651e32ce2e04c09": [["type"], " · Réinitialisations disponibles ", ["count"]],
+  "cfbac14abb98e15e": ["Réinitialisations disponibles ", ["count"]],
+  "3a9fe6ee5aabd306": [
+    ["model"],
+    " (",
+    ["account"],
+    ") · ",
+    ["limit"],
+    " — Limite atteinte. Choisissez un autre modèle ou attendez la réinitialisation."
+  ],
   "69b9a667f6add019": ["Référence dans ", ["source"]]
 }

@@ -16,12 +16,10 @@ describe("claudeUsageResponseToLimits", () => {
             five_hour: { utilization: 54, resets_at: "2026-07-18T14:39:00Z" },
             seven_day: { utilization: 18.4, resets_at: "2026-07-24T08:59:00+00:00" },
             seven_day_opus: { utilization: 3, resets_at: null },
-            ...({
-              model_scoped: [
-                { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
-                { display_name: "Ghost", utilization: null, resets_at: null },
-              ],
-            } as object),
+            model_scoped: [
+              { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
+              { display_name: "Ghost", utilization: null, resets_at: null },
+            ],
             extra_usage: {
               is_enabled: false,
               monthly_limit: null,
@@ -60,9 +58,49 @@ describe("claudeUsageResponseToLimits", () => {
             windowDurationMins: 10080,
             resetsAt: "2026-07-24T08:59:00.000Z",
           },
+          {
+            id: "seven_day_opus",
+            kind: "weekly",
+            label: "Opus",
+            usedPercent: 3,
+            windowDurationMins: 10080,
+          },
         ],
       },
     });
+  });
+
+  it("prefers scoped readings over legacy duplicates without rounding up a balance", () => {
+    const { limits, names } = claudeUsageResponseToLimits({
+      checkedAt,
+      response: {
+        rate_limits_available: true,
+        rate_limits: {
+          seven_day_opus: { utilization: 100, resets_at: null },
+          seven_day_sonnet: { utilization: null, resets_at: null },
+          model_scoped: [
+            { display_name: "Fable", utilization: 100, resets_at: null },
+            { display_name: "Opus", utilization: 99.9, resets_at: null },
+          ],
+        },
+      },
+    });
+    expect(limits.windows.map(({ id, usedPercent }) => [id, usedPercent])).toEqual([
+      ["seven_day_fable", 100],
+      ["seven_day_opus", 99.9],
+    ]);
+    expect(
+      claudeRateLimitEventToUpdate(
+        { status: "allowed", rateLimitType: "seven_day_opus", utilization: 0.5 },
+        names,
+      )?.windows[0],
+    ).toMatchObject({ id: "seven_day_opus", usedPercent: 50 });
+    expect(
+      claudeRateLimitEventToUpdate(
+        { status: "rejected", rateLimitType: "seven_day_overage_included", utilization: 1 },
+        names,
+      )?.windows[0],
+    ).toMatchObject({ id: "seven_day_fable", usedPercent: 100 });
   });
 
   const enterpriseResponse = {

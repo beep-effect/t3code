@@ -263,6 +263,7 @@ describe("CLIProxyAPI built-in management API", () => {
           status: request.header?.["User-Agent"]?.startsWith("claude-code/") ? 200 : 429,
           body: {
             five_hour: { utilization: 10, resets_at: null },
+            seven_day_opus: { utilization: 99.9, resets_at: null },
             seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
             limits: [
               {
@@ -283,6 +284,7 @@ describe("CLIProxyAPI built-in management API", () => {
         ["five_hour", 10],
         ["seven_day", 50],
         ["seven_day_fable", 80],
+        ["seven_day_opus", 99.9],
       ]);
     }),
   );

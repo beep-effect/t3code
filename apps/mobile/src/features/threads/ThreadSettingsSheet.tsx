@@ -1,3 +1,7 @@
+import { MODEL_PICKER_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import { selectionOut, useModelQuota } from "../usage/useModelQuota";
+import { openSettings } from "../settings/settings-navigation";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -317,6 +321,8 @@ export type ExistingThreadSettingsRouteParams = {
 };
 
 type ThreadSettingsSessionValue = {
+  readonly quota: ReturnType<typeof useModelQuota>;
+  readonly openLimits: () => void;
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -355,6 +361,9 @@ function ThreadSettingsSessionProvider(
   const preferences = useAtomValue(mobilePreferencesAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const config = props.environmentId ? configs.get(props.environmentId) : undefined;
+  const [opening] = useState({});
+  const quota = useModelQuota(props.environmentId, opening);
+  const navigation = useNavigation();
   const settings = config?.settings;
   const connection = useEnvironmentQuery(
     props.environmentId ? environmentCatalog.stateAtom(props.environmentId) : null,
@@ -555,6 +564,7 @@ function ThreadSettingsSessionProvider(
       pressedIsApplied: isApplied(option),
       restoreSelection: props.restoreSelection,
     });
+    if (props.environmentId && selectionOut(props.environmentId, option.selection)) return;
     if (selection && !canCommitPendingModel(selection, props.providerGroups)) {
       Dialog.alert(
         gt`Model unavailable`,
@@ -583,6 +593,11 @@ function ThreadSettingsSessionProvider(
     props.cwd && scannedInstanceId ? { instanceId: scannedInstanceId, cwd: props.cwd } : null;
 
   const value = {
+    quota,
+    openLimits: () => {
+      props.onClose();
+      openSettings(navigation, "SettingsUsage");
+    },
     environmentId,
     ...(providerInstanceId ? { providerInstanceId } : {}),
     providerGroups,
@@ -683,6 +698,11 @@ function ThreadSettingsModelListRow(props: {
 
   return (
     <ModelRow
+      quota={session.quota.row(
+        props.option.selection,
+        props.option.providerLabel,
+        props.showProvider === true,
+      )}
       onPress={onPress}
       isFavorite={session.favoriteKeys.has(props.option.key)}
       favoritesLoaded={session.favoritesLoaded}
@@ -947,11 +967,16 @@ function ModelRail() {
       key: FAVORITES_SECTION_KEY,
       label: gt({ context: "section heading for favorite models" })`Favorites`,
       model: undefined,
+      out: "",
     },
     ...session.providerGroups.map((group) => ({
       key: group.providerKey,
       label: group.providerLabel,
       model: group.models[0],
+      out: session.quota.out(
+        group.providerKey,
+        group.models.map((model) => model.slug),
+      ),
     })),
   ];
   return (
@@ -964,13 +989,13 @@ function ModelRail() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {choices.map(({ key, label, model }) => {
+        {choices.map(({ key, label, model, out }) => {
           const selected = session.rail === key;
           return (
             <Pressable
               key={key}
               accessibilityRole="tab"
-              accessibilityLabel={label}
+              accessibilityLabel={[label, out].filter(Boolean).join(", ")}
               accessibilityState={{ selected }}
               className={cn(
                 "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
@@ -1007,6 +1032,7 @@ function ModelRail() {
                   type="monochrome"
                 />
               )}
+              {out ? <Text className="text-3xs text-foreground">{out}</Text> : null}
             </Pressable>
           );
         })}
@@ -1089,6 +1115,11 @@ function ThreadSettingsMainContent(props: {
   const reduceMotionEnabled = useReduceMotionEnabled();
   const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
+  useHardwareKeyboardCommand(MODEL_PICKER_JUMP_KEYBINDING_COMMANDS, (command) => {
+    const index = MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.findIndex((id) => id === command);
+    const option = catalogItems.filter((item) => item.kind === "model")[index]?.option;
+    if (option && !option.isUnavailable && !option.isHidden) session.pressModel(option);
+  });
   const [height, setHeight] = useState(0);
   const searching = session.searchQuery.trim().length > 0;
   const pinsOptions =
@@ -1109,29 +1140,53 @@ function ThreadSettingsMainContent(props: {
     const item = itemProps.item;
     if (item.kind === "header") {
       const model = item.group?.models[0];
+      const details = item.group ? session.quota.details(item.group.providerKey) : null;
       return (
-        <View
-          accessibilityRole="header"
-          className="flex-row items-center gap-[6px] px-[14px] pt-[5px] pb-[6px]"
-        >
-          {model ? (
-            <ProviderIcon
-              provider={model.providerDriver}
-              iconUrl={model.providerIconUrl}
-              size={15}
-            />
-          ) : (
-            <SymbolView
-              name="star.fill"
-              size={13}
-              tintColorClassName="accent-foreground-muted"
-              type="monochrome"
-            />
-          )}
-          <Text className="shrink text-xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
-            {item.group?.providerLabel ??
-              gt({ context: "section heading for favorite models" })`Favorites`}
-          </Text>
+        <View>
+          <View
+            accessibilityRole="header"
+            className="flex-row items-center gap-[6px] px-[14px] pt-[5px] pb-[6px]"
+          >
+            {model ? (
+              <ProviderIcon
+                provider={model.providerDriver}
+                iconUrl={model.providerIconUrl}
+                size={15}
+              />
+            ) : (
+              <SymbolView
+                name="star.fill"
+                size={13}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+              />
+            )}
+            <Text className="shrink text-xs font-t3-semibold text-foreground-muted">
+              {item.group?.providerLabel ??
+                gt({ context: "section heading for favorite models" })`Favorites`}
+            </Text>
+          </View>
+          {details ? (
+            <Text className="px-[14px] text-xs text-foreground-muted">{details}</Text>
+          ) : null}
+          <View className="flex-row flex-wrap gap-3 px-[14px]">
+            {session.quota.refresh ? (
+              <Pressable
+                accessibilityRole="button"
+                className="min-h-[44px] justify-center"
+                onPress={session.quota.refresh}
+              >
+                <Text className="text-sm text-foreground">{gt`Refresh limits`}</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="link"
+              className="min-h-[44px] justify-center"
+              onPress={session.openLimits}
+            >
+              <Text className="text-sm text-foreground">{gt`Usage → Limits`}</Text>
+            </Pressable>
+          </View>
         </View>
       );
     }

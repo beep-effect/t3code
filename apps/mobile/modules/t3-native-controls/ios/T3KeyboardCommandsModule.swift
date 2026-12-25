@@ -60,7 +60,16 @@ public final class T3KeyboardCommandsView: ExpoView {
     ].compactMap { $0 }
     if isPad {
       commands += (1...9).compactMap { index in
-        enabledCommand(
+        if enabledCommands.contains("modelPicker.jump.\(index)") {
+          return enabledCommand(
+            "modelPicker.jump.\(index)",
+            input: String(index),
+            modifiers: .command,
+            action: #selector(jumpToModel(_:)),
+            title: "Select Model \(index)"
+          )
+        }
+        return enabledCommand(
           "thread.jump.\(index)",
           input: String(index),
           modifiers: .command,
@@ -146,6 +155,10 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func paletteNext() { emit("paletteNext") }
   @objc private func palettePrevious() { emit("palettePrevious") }
   @objc private func paletteDismiss() { emit("paletteDismiss") }
+  @objc private func jumpToModel(_ sender: UIKeyCommand) {
+    guard let input = sender.input else { return }
+    emit("modelPicker.jump.\(input)")
+  }
   @objc private func jumpToThread(_ sender: UIKeyCommand) {
     guard let input = sender.input else { return }
     emit("thread.jump.\(input)")

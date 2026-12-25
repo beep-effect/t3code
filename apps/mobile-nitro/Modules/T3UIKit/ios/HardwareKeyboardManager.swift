@@ -58,7 +58,11 @@ public final class T3HardwareKeyboardManager {
     add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
     for index in 1...9 {
-      add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
+      if enabledCommands.contains("modelPicker.jump.\(index)") {
+        add("modelPicker.jump.\(index)", String(index), .command, "Select Model \(index)")
+      } else {
+        add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
+      }
     }
 
     cachedCommands = commands

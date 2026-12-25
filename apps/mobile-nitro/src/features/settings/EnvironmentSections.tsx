@@ -1,3 +1,4 @@
+import { accountEmail } from "@t3tools/client-runtime/providerQuota";
 import { useAtomValue } from "@effect/atom-react";
 import {
   canRemoveRoute,
@@ -458,6 +459,7 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
               <TextBlock
                 title={name}
                 lines={[
+                  accountEmail(provider),
                   latest == null
                     ? installed
                     : m(msg`${{ version: installed }} · Latest ${{ latest }}`),
