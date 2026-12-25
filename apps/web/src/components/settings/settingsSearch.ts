@@ -1191,6 +1191,16 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Legal"), msg("telemetry analytics usage data tracking legal opt out")],
   },
   {
+    id: "machine-load",
+    title: msg("Machine load"),
+    to: "/settings/diagnostics",
+    targetId: "machine-load",
+    scope: "environment",
+    searchTerms: [
+      msg("starved slow memory RAM swap CPU storage OOM out of memory killed agents turns history"),
+    ],
+  },
+  {
     id: "telemetry-export",
     title: msg("OpenTelemetry export"),
     to: "/settings/diagnostics",

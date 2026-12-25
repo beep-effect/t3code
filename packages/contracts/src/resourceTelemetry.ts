@@ -9,6 +9,8 @@ import {
 } from "./baseSchemas.ts";
 import { HostPowerSnapshot } from "./background.ts";
 import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "./ipc.ts";
+import { ProviderDriverKind } from "./providerInstance.ts";
+import { UsageCostSource, UsageTokenTotals } from "./usage.ts";
 
 export const RESOURCE_MONITOR_PROTOCOL_VERSION = 3 as const;
 
@@ -760,3 +762,177 @@ export const ResourceTelemetryRetryResult = Schema.Struct({
   snapshot: ResourceTelemetrySnapshot,
 });
 export type ResourceTelemetryRetryResult = typeof ResourceTelemetryRetryResult.Type;
+
+export const WORKLOAD_WINDOW_MAX_MS = 86_400_000;
+
+export const WorkloadSummaryInput = Schema.Struct({
+  /** How far back to look, ending now. */
+  windowMs: Schema.Int.check(
+    Schema.isBetween({ minimum: 60_000, maximum: WORKLOAD_WINDOW_MAX_MS }),
+  ),
+});
+export type WorkloadSummaryInput = typeof WorkloadSummaryInput.Type;
+
+const Share = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
+/** Share of a period in which work waited. Null where it was not measured. */
+export const WorkloadStall = Schema.Struct({
+  /** All work waited for memory. */
+  memory: Schema.NullOr(Share),
+  /** All work started by T3's agents waited for memory. */
+  agentsMemory: Schema.NullOr(Share),
+  /** Some work waited for a CPU. */
+  cpu: Schema.NullOr(Share),
+  /** All work waited for storage. */
+  io: Schema.NullOr(Share),
+});
+export type WorkloadStall = typeof WorkloadStall.Type;
+
+/** Processes the kernel killed for want of memory. Null where it was not measured. */
+export const WorkloadOomKills = Schema.Struct({
+  /** The whole machine, T3's agents included. */
+  machine: Schema.NullOr(NonNegativeInt),
+  agents: Schema.NullOr(NonNegativeInt),
+});
+export type WorkloadOomKills = typeof WorkloadOomKills.Type;
+
+/** Kills between two readings. They can happen without the machine being starved. */
+export const WorkloadKill = Schema.Struct({
+  startedAt: NonNegativeInt,
+  endedAt: NonNegativeInt,
+  /** True when nothing was recorded in between, so `agents` is unknown and the time is vague. */
+  spansGap: Schema.Boolean,
+  oomKills: WorkloadOomKills,
+  /** Agents that lost a process. A null thread means several threads share it. */
+  agents: Schema.Array(
+    Schema.Struct({
+      threadId: Schema.NullOr(ThreadId),
+      agent: TrimmedNonEmptyString,
+      oomKills: PositiveInt,
+    }),
+  ),
+  /** One agent reached its own memory limit while the machine still had memory. */
+  ownLimit: Schema.Boolean,
+});
+export type WorkloadKill = typeof WorkloadKill.Type;
+
+export const WorkloadTurnStatus = Schema.Literals([
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
+export type WorkloadTurnStatus = typeof WorkloadTurnStatus.Type;
+
+export const WorkloadTurn = Schema.Struct({
+  threadId: ThreadId,
+  driver: ProviderDriverKind,
+  model: Schema.NullOr(TrimmedNonEmptyString),
+  startedAt: NonNegativeInt,
+  completedAt: NonNegativeInt,
+  status: WorkloadTurnStatus,
+  /** T3 found the turn unfinished after a crash or restart: `completedAt` is when it was found. */
+  recovered: Schema.Boolean,
+  /** The provider stopped because a process was killed for want of memory. */
+  oomKilled: Schema.Boolean,
+  /** The whole turn, not only the part inside a period. Null when none were reported. */
+  tokens: Schema.NullOr(UsageTokenTotals),
+  /** False when tokens are missing or partial. A local command uses none, so it is complete. */
+  usageComplete: Schema.Boolean,
+  /** Approximate price at API rates. */
+  estimatedCostUsd: Schema.Number,
+  costSource: UsageCostSource,
+});
+export type WorkloadTurn = typeof WorkloadTurn.Type;
+
+export const WorkloadCause = Schema.Literals(["memory", "agentsMemory", "cpu", "io"]);
+export type WorkloadCause = typeof WorkloadCause.Type;
+
+/** Consecutive starved readings, or a gap in recording that was starved on average. */
+export const WorkloadEpisode = Schema.Struct({
+  startedAt: NonNegativeInt,
+  endedAt: NonNegativeInt,
+  /** True for a gap: stalls are averages over it, and agents and turns are left out. */
+  spansGap: Schema.Boolean,
+  causes: Schema.Array(WorkloadCause),
+  worstStall: WorkloadStall,
+  lowestAvailableMemoryBytes: Schema.NullOr(NonNegativeInt),
+  highestSwapUsedBytes: Schema.NullOr(NonNegativeInt),
+  oomKills: WorkloadOomKills,
+  /** The largest agents by memory, each at its peak; at most five. */
+  heaviestAgents: Schema.Array(HostPressureAgent),
+  /** Peak memory of other work that agents started. Null when unknown. */
+  otherAgentsMemoryBytes: Schema.NullOr(NonNegativeInt),
+  /** Turns running at the time that have ended, OOM-killed first, then by overlap; at most ten. */
+  turns: Schema.Array(WorkloadTurn),
+  moreTurns: NonNegativeInt,
+});
+export type WorkloadEpisode = typeof WorkloadEpisode.Type;
+
+export const WorkloadModelUsage = Schema.Struct({
+  driver: ProviderDriverKind,
+  model: Schema.NullOr(TrimmedNonEmptyString),
+  turns: NonNegativeInt,
+  /** Null when none were reported. */
+  tokens: Schema.NullOr(UsageTokenTotals),
+  estimatedCostUsd: Schema.Number,
+  unpricedTurns: NonNegativeInt,
+});
+export type WorkloadModelUsage = typeof WorkloadModelUsage.Type;
+
+/** Turns that ended in the window. */
+export const WorkloadUsage = Schema.Struct({
+  turns: NonNegativeInt,
+  outcomes: Schema.Struct({
+    completed: NonNegativeInt,
+    interrupted: NonNegativeInt,
+    failed: NonNegativeInt,
+    cancelled: NonNegativeInt,
+    /** Also counted under its status. */
+    oomKilled: NonNegativeInt,
+  }),
+  /** Null when none were reported. */
+  tokens: Schema.NullOr(UsageTokenTotals),
+  /** Approximate price at API rates, not a bill. */
+  estimatedCostUsd: Schema.Number,
+  /** Turns with tokens but no known price. */
+  unpricedTurns: NonNegativeInt,
+  /** Turns whose tokens are missing or partial. */
+  incompleteTurns: NonNegativeInt,
+  /** Highest estimated cost first, then tokens; at most five. */
+  topModels: Schema.Array(WorkloadModelUsage),
+});
+export type WorkloadUsage = typeof WorkloadUsage.Type;
+
+export const WorkloadSummary = Schema.Struct({
+  generatedAt: NonNegativeInt,
+  windowStartedAt: NonNegativeInt,
+  /** Oldest reading in the window; null before the first one. */
+  recordedSince: Schema.NullOr(NonNegativeInt),
+  recordedMinutes: NonNegativeInt,
+  /** Null when no cause in `measures` could be judged. */
+  starvedMinutes: Schema.NullOr(NonNegativeInt),
+  /** What ran short in those minutes, over every period and not only the listed ones. */
+  starvedCauses: Schema.Array(WorkloadCause),
+  averageCpuUtilization: Schema.NullOr(Share),
+  lowestAvailableMemoryBytes: Schema.NullOr(NonNegativeInt),
+  totalMemoryBytes: Schema.NullOr(NonNegativeInt),
+  /** Null when unknown, 0 on a machine without swap. */
+  totalSwapBytes: Schema.NullOr(NonNegativeInt),
+  /** What could be judged in the window, so clients say "not measured" instead of showing zero. */
+  measures: Schema.Struct({
+    memory: Schema.Boolean,
+    cpu: Schema.Boolean,
+    io: Schema.Boolean,
+    oomKills: Schema.Boolean,
+  }),
+  oomKills: WorkloadOomKills,
+  /** Newest first; at most 10. */
+  kills: Schema.Array(WorkloadKill),
+  moreKills: NonNegativeInt,
+  /** Newest first; at most 8, keeping those with a kill and then the longest. */
+  episodes: Schema.Array(WorkloadEpisode),
+  moreEpisodes: NonNegativeInt,
+  usage: WorkloadUsage,
+});
+export type WorkloadSummary = typeof WorkloadSummary.Type;

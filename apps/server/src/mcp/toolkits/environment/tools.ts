@@ -18,6 +18,7 @@ import * as Toolkit from "effect/ai/Toolkit";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as WorkloadHistory from "../../../resourceTelemetry/WorkloadHistory.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -48,6 +49,7 @@ const shared = {
     Settings.ServerSettingsService,
     ThreadCommandExecutor.ThreadCommandExecutor,
     HostResources.HostResources,
+    WorkloadHistory.WorkloadHistory,
     McpSignIn.McpSignIn,
   ],
 };
@@ -66,6 +68,14 @@ const Machine = Schema.Struct({
   memoryAvailableGb: Schema.Number,
   memoryTotalGb: Schema.Number,
   diskFreeGb: Schema.NullOr(Schema.Number),
+  /** Absent before the first recorded minute and from older servers. Null is not measured. */
+  lastHour: Schema.optionalKey(
+    Schema.Struct({
+      starvedMinutes: Schema.NullOr(Schema.Number),
+      oomKills: Schema.NullOr(Schema.Number),
+      lowestAvailableMemoryBytes: Schema.NullOr(Schema.Number),
+    }),
+  ),
 });
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,

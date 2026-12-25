@@ -4,6 +4,7 @@ import { hostPressureWarningKinds } from "@t3tools/contracts/resourceTelemetry";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as References from "effect/References";
 import * as Metric from "effect/Metric";
+import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -133,6 +135,23 @@ const unlimitedCgroup = {
   [`${cgroup}/memory.stat`]: [`anon ${450 * MiB}\ninactive_file ${100 * MiB}\n`],
 };
 
+const directory: FileSystem.File.Info = {
+  type: "Directory",
+  mtime: Option.none(),
+  atime: Option.none(),
+  birthtime: Option.none(),
+  dev: 0n,
+  ino: Option.some(7n),
+  mode: 0,
+  nlink: Option.none(),
+  uid: Option.none(),
+  gid: Option.none(),
+  rdev: Option.none(),
+  size: ByteSize.zero,
+  blksize: Option.none(),
+  blocks: Option.none(),
+};
+
 // Each path serves its values in order and repeats the last one.
 const linuxHost = (
   files: Record<string, ReadonlyArray<string>>,
@@ -144,6 +163,7 @@ const linuxHost = (
     Layer.provide(
       Layer.mergeAll(
         FileSystem.layerNoop({
+          stat: () => Effect.succeed(directory),
           readFileString: (path) => {
             const values = files[path];
             if (!values) {
@@ -627,6 +647,101 @@ module.exports = {
       ]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(layerConfig, NodeServices.layer))),
   );
+});
+
+describe("HostResources.readLoad", () => {
+  const slice = "/agents/owned";
+  const live = `${slice}/t3code-claude-0123abcd.scope`;
+  const exited = `${slice}/t3code-codex-4567cdef.scope`;
+  // Still listed, but gone before its files could be read.
+  const exiting = `${slice}/t3code-claude-89abcdef.scope`;
+
+  it.effect("averages since its own last reading and keeps the kills of an exited agent", () => {
+    const exitedKills = [
+      [],
+      [
+        { path: exited, threadId: undefined, agent: "codex", oomKills: 2 },
+        { path: exiting, threadId: "thread-2", agent: "claude", oomKills: 1 },
+      ],
+    ] satisfies Array<ReadonlyArray<AgentScope.AgentScopeOomKills>>;
+    return Effect.gen(function* () {
+      const host = yield* HostResources.HostResources;
+      // Each returns without a second look at the CPU, which would need the test clock to move.
+      const first = yield* host.readLoad;
+      yield* TestClock.adjust("1 minute");
+      const second = yield* host.readLoad;
+
+      expect(first).toMatchObject({
+        cpuUtilization: null,
+        agents: [{ cpuCores: null }, { cpuCores: null }],
+      });
+      expect(second).toMatchObject({
+        at: 60_000,
+        bootId: "boot-a",
+        uptimeMs: 160_250,
+        cpuUtilization: 0.5,
+        swapFreeBytes: 1 * GiB,
+        swapTotalBytes: 2 * GiB,
+        stallMicros: {
+          memory: { source: "host", value: 40 },
+          agentsMemory: { source: `/sys/fs/cgroup${slice}:7`, value: 50 },
+          cpu: { source: "host", value: 60 },
+          io: { source: "/sys/fs/cgroup/agents:7", value: 70 },
+        },
+        oomKills: {
+          machine: { source: "host", value: 3 },
+          agents: { source: `/sys/fs/cgroup${slice}:7`, value: 2 },
+        },
+        killedAgents: [
+          { scope: exited, threadId: null, agent: "codex", oomKills: 2 },
+          { scope: exiting, threadId: "thread-2", agent: "claude", oomKills: 1 },
+        ],
+        agents: [
+          { threadId: "thread-1", agent: "claude", memoryBytes: 900 * MiB, cpuCores: 0.5 },
+          { threadId: "thread-2", memoryBytes: 0 },
+        ],
+        otherAgentsMemoryBytes: 300 * MiB,
+      });
+    }).pipe(
+      Effect.provide(
+        linuxHost(
+          {
+            "/proc/sys/kernel/random/boot_id": ["boot-a\n"],
+            "/proc/uptime": ["100.25 1.00\n", "160.25 1.00\n"],
+            "/proc/meminfo": [
+              `MemAvailable: ${2 * 1024 * 1024} kB\nSwapTotal: ${2 * 1024 * 1024} kB\nSwapFree: ${1024 * 1024} kB\n`,
+            ],
+            "/proc/vmstat": ["pgfault 9\noom_kill 3\n"],
+            "/proc/pressure/memory": ["some avg10=0.00 total=9\nfull avg10=0.00 total=40\n"],
+            "/proc/pressure/cpu": ["some avg10=0.00 total=60\nfull avg10=0.00 total=0\n"],
+            "/sys/fs/cgroup/agents/io.pressure": ["some total=9\nfull total=70\n"],
+            [`/sys/fs/cgroup${slice}/memory.pressure`]: ["some total=9\nfull total=50\n"],
+            [`/sys/fs/cgroup${slice}/memory.events`]: ["oom 2\noom_kill 2\n"],
+            [`/sys/fs/cgroup${slice}/memory.current`]: [`${1200 * MiB}\n`],
+            [`/sys/fs/cgroup${live}/memory.current`]: [`${900 * MiB}\n`],
+            [`/sys/fs/cgroup${live}/memory.events`]: ["oom 0\noom_kill 0\n"],
+            [`/sys/fs/cgroup${live}/cpu.stat`]: ["usage_usec 0\n", "usage_usec 30000000\n"],
+          },
+          makeHostProbes({ busy: 0.5 }),
+        ).pipe(
+          Layer.provide(
+            Layer.succeed(AgentScope.AgentScope, {
+              ...AgentScope.AgentScope.defaultValue(),
+              controlGroups: Effect.succeed({
+                slice: "/agents",
+                ownedSlice: slice,
+                scopes: [
+                  { path: live, threadId: "thread-1", agent: "claude" },
+                  { path: exiting, threadId: "thread-2", agent: "claude" },
+                ],
+              }),
+              takeExitedOomKills: Effect.sync(() => exitedKills.shift() ?? []),
+            }),
+          ),
+        ),
+      ),
+    );
+  });
 });
 
 describe("host mount parsers", () => {

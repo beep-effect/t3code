@@ -26,6 +26,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -37,6 +38,7 @@ import * as Config from "../config.ts";
 import * as HostPressureMetrics from "./HostPressureMetrics.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
+import type { LoadCounter, LoadReading } from "./WorkloadHistory.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
 
 export class HostResources extends Context.Service<
@@ -47,6 +49,11 @@ export class HostResources extends Context.Service<
     readonly pressure: Stream.Stream<HostPressure>;
     /** The latest pressure, sampling once when nobody listens. */
     readonly readPressure: Effect.Effect<HostPressure>;
+    /**
+     * One reading for the load history, its only caller: averages and exited agents run from the
+     * previous call.
+     */
+    readonly readLoad: Effect.Effect<LoadReading>;
   }
 >()("t3/resourceTelemetry/HostResources") {}
 
@@ -144,11 +151,15 @@ type CpuReading = ReturnType<typeof readCpu> &
  * Share of CPU time idle between two readings. A cgroup at its quota has none left however idle
  * the host is, so the smallest share among the host, the server's cgroup and those above it counts.
  */
-function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): number | null {
+function cpuIdleBetween(
+  before: CpuReading | null,
+  after: CpuReading | null,
+  maxAgeMs = CPU_SAMPLE_MAX_AGE_MS,
+): number | null {
   if (
     before === null ||
     after === null ||
-    after.at - before.at > CPU_SAMPLE_MAX_AGE_MS ||
+    after.at - before.at > maxAgeMs ||
     before.count !== after.count ||
     before.ids !== after.ids ||
     after.total <= before.total ||
@@ -192,6 +203,11 @@ function darwinAvailableMemory(output: string): number | null {
 function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg60"): number | null {
   const value = new RegExp(`^${kind} .*\\b${window}=(\\d+(?:\\.\\d+)?)`, "m").exec(text)?.[1];
   return value === undefined ? null : Number(value);
+}
+
+/** Microseconds a PSI file has counted since its cgroup, or the machine, started. */
+function psiTotal(text: string, kind: "some" | "full"): number | null {
+  return cgroupNumber(text, new RegExp(`^${kind} .*\\btotal=(\\d+)`, "m"));
 }
 
 export interface PressureSample {
@@ -331,6 +347,7 @@ const MAC_MEMORY_WARNING_BYTES = 8 * 1024 ** 3;
 const EPISODE_GAP_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
+const LOAD_AGENT_COUNT = 5;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
 // Below a quarter core is idle noise (keepalives, epoll wakeups), not CPU overload.
 const MIN_REPORTED_CPU_CORES = 0.25;
@@ -727,7 +744,17 @@ const make = Effect.fn("makeHostResources")(function* () {
     readonly usage: ReadonlyMap<string, number>;
   } | null>(null);
 
+  const lastLoadCpu = yield* Ref.make<CpuReading | null>(null);
+  const lastLoadAgentCpu = yield* Ref.make<{
+    readonly at: number;
+    readonly usage: ReadonlyMap<string, number>;
+  } | null>(null);
+
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
+
+  /** From `memory.events` or `/proc/vmstat`; both count processes the kernel killed. */
+  const readOomKills = (path: string) =>
+    readFile(path).pipe(Effect.map((text) => cgroupNumber(text, /^oom_kill (\d+)$/m)));
 
   const cgroupRoot = yield* Effect.cached(
     readFile("/proc/self/mountinfo").pipe(Effect.map(cgroup2MountPoint)),
@@ -1077,6 +1104,52 @@ const make = Effect.fn("makeHostResources")(function* () {
     return { hasLimit, availableShare: lowestShare };
   });
 
+  // Host I/O PSI counts threads idling on io_uring (e.g. Ghostty) as stalled with the disk idle.
+  const readIoPressure = Effect.fnUntraced(function* (cgroup: string | null, root: string) {
+    for (const directory of cgroup === null ? [root] : [cgroup, root]) {
+      const text = yield* readFile(`${directory}/io.pressure`);
+      if (text) return { text, directory };
+    }
+    return { text: yield* readFile("/proc/pressure/io"), directory: null };
+  });
+
+  const readScopeCpu = Effect.fnUntraced(function* (
+    root: string,
+    scopes: AgentScope.AgentControlGroups["scopes"],
+  ) {
+    const usage = yield* Effect.forEach(scopes, (scope) =>
+      readFile(`${root}${scope.path}/cpu.stat`).pipe(
+        Effect.map((stat) => [scope.path, cgroupNumber(stat, /^usage_usec (\d+)$/m)] as const),
+      ),
+    );
+    return new Map(usage.flatMap(([path, value]) => (value === null ? [] : [[path, value]])));
+  });
+
+  const readScopeAgent = Effect.fnUntraced(function* (
+    root: string,
+    scope: AgentScope.AgentScopeCgroup,
+    cpu: {
+      readonly before: number | undefined;
+      readonly now: number | undefined;
+      readonly elapsedMicros: number | null;
+    },
+  ) {
+    const current = yield* readFile(`${root}${scope.path}/memory.current`);
+    const stat = yield* readFile(`${root}${scope.path}/memory.stat`);
+    return {
+      threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
+      agent: scope.agent,
+      memoryBytes: cgroupHeldMemory(current, stat),
+      cpuCores:
+        cpu.elapsedMicros === null ||
+        cpu.elapsedMicros <= 0 ||
+        cpu.now === undefined ||
+        cpu.before === undefined
+          ? null
+          : Math.max(0, cpu.now - cpu.before) / cpu.elapsedMicros,
+    } satisfies HostPressureAgent;
+  });
+
   let recordLatest: Effect.Effect<void> = Effect.void;
 
   // Untraced: it runs every few seconds while a client listens.
@@ -1091,12 +1164,11 @@ const make = Effect.fn("makeHostResources")(function* () {
       serverCgroupPath === null ? "" : yield* readFile(`${serverCgroupPath}/memory.pressure`);
     const memoryPsi = linux ? serverMemoryPsi || (yield* readFile("/proc/pressure/memory")) : "";
     const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
-    // Host I/O PSI counts threads idling on io_uring (e.g. Ghostty) as stalled with the disk idle.
-    const ioCgroup = agents === undefined ? serverCgroupPath : `${root}${agents.slice}`;
     const ioPsi = linux
-      ? (ioCgroup === null ? "" : yield* readFile(`${ioCgroup}/io.pressure`)) ||
-        (yield* readFile(`${root}/io.pressure`)) ||
-        (yield* readFile("/proc/pressure/io"))
+      ? (yield* readIoPressure(
+          agents === undefined ? serverCgroupPath : `${root}${agents.slice}`,
+          root,
+        )).text
       : "";
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/memory.pressure`);
@@ -1218,23 +1290,8 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
 
     // CPU use is a difference of two readings, so it is read every sample while the scopes exist.
-    const cpuUsage = new Map(
-      agents === undefined
-        ? []
-        : yield* Effect.forEach(agents.scopes, (scope) =>
-            readFile(`${root}${scope.path}/cpu.stat`).pipe(
-              Effect.map(
-                (stat) => [scope.path, cgroupNumber(stat, /^usage_usec (\d+)$/m)] as const,
-              ),
-            ),
-          ),
-    );
-    const previousCpu = yield* Ref.getAndSet(lastAgentCpu, {
-      at: now,
-      usage: new Map(
-        [...cpuUsage].flatMap(([path, usage]) => (usage === null ? [] : [[path, usage] as const])),
-      ),
-    });
+    const cpuUsage = yield* readScopeCpu(root, agents?.scopes ?? []);
+    const previousCpu = yield* Ref.getAndSet(lastAgentCpu, { at: now, usage: cpuUsage });
     const elapsedMicros =
       previousCpu === null || now - previousCpu.at > CPU_SAMPLE_MAX_AGE_MS
         ? null
@@ -1267,28 +1324,11 @@ const make = Effect.fn("makeHostResources")(function* () {
       agents === undefined || (next.memory === "none" && next.cpu === "none")
         ? macAgents
         : yield* Effect.forEach(agents.scopes, (scope) =>
-            Effect.all([
-              readFile(`${root}${scope.path}/memory.current`),
-              readFile(`${root}${scope.path}/memory.stat`),
-            ]).pipe(
-              Effect.map(([current, stat]): HostPressureAgent => {
-                const usage = cpuUsage.get(scope.path);
-                const before = previousCpu?.usage.get(scope.path);
-                return {
-                  threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
-                  agent: scope.agent,
-                  memoryBytes: cgroupHeldMemory(current, stat),
-                  cpuCores:
-                    elapsedMicros === null ||
-                    elapsedMicros <= 0 ||
-                    usage === null ||
-                    usage === undefined ||
-                    before === undefined
-                      ? null
-                      : Math.max(0, usage - before) / elapsedMicros,
-                };
-              }),
-            ),
+            readScopeAgent(root, scope, {
+              before: previousCpu?.usage.get(scope.path),
+              now: cpuUsage.get(scope.path),
+              elapsedMicros,
+            }),
           );
     const pressure = {
       ...next,
@@ -1329,15 +1369,22 @@ const make = Effect.fn("makeHostResources")(function* () {
     return result;
   });
 
-  const sampleCpuMemory = Effect.fnUntraced(function* (lastCpu: CpuReading | null) {
+  /** `history` averages since `lastCpu` however old it is, and never looks twice. */
+  const sampleCpuMemory = Effect.fnUntraced(function* (
+    lastCpu: CpuReading | null,
+    options?: { readonly history: boolean },
+  ) {
+    const maxAgeMs = options?.history ? Number.POSITIVE_INFINITY : CPU_SAMPLE_MAX_AGE_MS;
     const cgroup = yield* serverCgroup;
     let cpu = yield* readServerCpu(cgroup);
     let previousCpu = lastCpu ?? cpu;
     // Averaging since the last snapshot counts the bursts a 200 ms look would miss.
-    if (lastCpu?.quota !== cpu.quota || cpuIdleBetween(lastCpu, cpu) === null) {
+    if (lastCpu?.quota !== cpu.quota || cpuIdleBetween(lastCpu, cpu, maxAgeMs) === null) {
       previousCpu = cpu;
-      yield* Effect.sleep("200 millis");
-      cpu = yield* readServerCpu(cgroup);
+      if (!options?.history) {
+        yield* Effect.sleep("200 millis");
+        cpu = yield* readServerCpu(cgroup);
+      }
     }
     const elapsedMicros = (cpu.at - previousCpu.at) * 1000;
     const totalDelta = cpu.total - previousCpu.total;
@@ -1367,10 +1414,14 @@ const make = Effect.fn("makeHostResources")(function* () {
     let totalMemoryBytes = probes.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
     let availableMemoryBytes = probes.freemem();
+    let availableMemoryRead = platform === "win32";
     if (platform === "linux") {
       const meminfo = yield* readFile("/proc/meminfo");
       const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-      if (available) availableMemoryBytes = Number(available) * 1024;
+      if (available) {
+        availableMemoryBytes = Number(available) * 1024;
+        availableMemoryRead = true;
+      }
     } else if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
@@ -1378,7 +1429,9 @@ const make = Effect.fn("makeHostResources")(function* () {
           Effect.timeout("1 second"),
           Effect.orElseSucceed(() => ""),
         );
-      availableMemoryBytes = darwinAvailableMemory(output) ?? availableMemoryBytes;
+      const available = darwinAvailableMemory(output);
+      availableMemoryBytes = available ?? availableMemoryBytes;
+      availableMemoryRead = available !== null;
     }
     // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
     const agents = cgroup ? yield* agentScope.controlGroups : undefined;
@@ -1405,6 +1458,10 @@ const make = Effect.fn("makeHostResources")(function* () {
     }
     return {
       cpu,
+      /** False when `availableMemoryBytes` is only what the kernel left unused. */
+      availableMemoryRead,
+      /** The server's cgroup, when its memory limit and not the host's memory counts. */
+      memoryCgroup: memoryMax !== null && memoryCurrent !== null ? cgroup : null,
       resources: {
         cpuUtilization,
         cpuCount,
@@ -1412,6 +1469,159 @@ const make = Effect.fn("makeHostResources")(function* () {
         totalMemoryBytes,
       },
     };
+  });
+
+  const bootId = yield* Effect.cached(
+    readFile("/proc/sys/kernel/random/boot_id").pipe(Effect.map((text) => text.trim() || null)),
+  );
+
+  // A cgroup recreated under the same path starts its counters again, in a new directory.
+  const cgroupSource = (directory: string) =>
+    fs.stat(directory).pipe(
+      Effect.map((info) => `${directory}:${Option.getOrElse(info.ino, () => "")}`),
+      Effect.orElseSucceed(() => null),
+    );
+
+  const readLoad = Effect.fn("HostResources.readLoad")(function* () {
+    const linux = platform === "linux";
+    const root = linux ? yield* cgroupRoot : CGROUP_ROOT;
+    const { cpu, availableMemoryRead, memoryCgroup, resources } = yield* sampleCpuMemory(
+      yield* Ref.get(lastLoadCpu),
+      { history: true },
+    );
+    yield* Ref.set(lastLoadCpu, cpu);
+    const agents = linux ? yield* agentScope.controlGroups : undefined;
+    const ownedSlice = agents?.ownedSlice === undefined ? null : `${root}${agents.ownedSlice}`;
+    const counter = Effect.fnUntraced(function* (
+      directory: string | null,
+      value: number | null,
+    ): Effect.fn.Return<LoadCounter | null> {
+      if (value === null) return null;
+      const source = directory === null ? "host" : yield* cgroupSource(directory);
+      return source === null ? null : { source, value };
+    });
+    const meminfo = linux ? yield* readFile("/proc/meminfo") : "";
+    const swapBytes = (key: string) => {
+      const kilobytes = cgroupNumber(meminfo, new RegExp(`^${key}:\\s+(\\d+)\\s+kB$`, "m"));
+      return kilobytes === null ? null : kilobytes * 1024;
+    };
+    const io = linux
+      ? yield* readIoPressure(
+          agents === undefined ? yield* serverCgroup : `${root}${agents.slice}`,
+          root,
+        )
+      : { text: "", directory: null };
+    const ownedKills =
+      ownedSlice === null ? null : yield* readOomKills(`${ownedSlice}/memory.events`);
+    const uptime = linux ? /^\d+\.\d+/.exec(yield* readFile("/proc/uptime"))?.[0] : undefined;
+
+    const at = yield* Clock.currentTimeMillis;
+    const scopeCpu = yield* readScopeCpu(root, agents?.scopes ?? []);
+    const previousCpu = yield* Ref.getAndSet(lastLoadAgentCpu, { at, usage: scopeCpu });
+    const scopes = yield* Effect.forEach(agents?.scopes ?? [], (scope) =>
+      Effect.all({
+        usage: readScopeAgent(root, scope, {
+          before: previousCpu?.usage.get(scope.path),
+          now: scopeCpu.get(scope.path),
+          elapsedMicros: previousCpu === null ? null : (at - previousCpu.at) * 1000,
+        }),
+        oomKills: readOomKills(`${root}${scope.path}/memory.events`),
+      }).pipe(Effect.map((read) => ({ ...scope, ...read }))),
+    );
+    const exited = agentScope.takeExitedOomKills ? yield* agentScope.takeExitedOomKills : [];
+    // A scope can exit while it is read, which leaves its count only among the exited.
+    const killed = new Map<string, AgentScope.AgentScopeOomKills>();
+    for (const scope of [...scopes, ...exited]) {
+      const oomKills = scope.oomKills ?? 0;
+      if (oomKills > (killed.get(scope.path)?.oomKills ?? 0))
+        killed.set(scope.path, { ...scope, oomKills });
+    }
+    const macRoots = platform === "darwin" ? agentScope.processes?.roots : undefined;
+    const macAgents =
+      macRoots?.size && nativeTelemetry.processFootprints
+        ? macAgentUsage(
+            macRoots,
+            yield* nativeTelemetry.processFootprints.pipe(Effect.orElseSucceed(() => [])),
+          )
+        : [];
+    const heaviest = [...scopes.map((scope) => scope.usage), ...macAgents]
+      .toSorted((left, right) => right.memoryBytes - left.memoryBytes)
+      .slice(0, LOAD_AGENT_COUNT);
+    const sliceMemory =
+      ownedSlice === null
+        ? null
+        : cgroupHeldMemory(
+            yield* readFile(`${ownedSlice}/memory.current`),
+            yield* readFile(`${ownedSlice}/memory.stat`),
+          );
+    return {
+      at,
+      bootId: linux ? yield* bootId : null,
+      uptimeMs: uptime === undefined ? null : Math.round(Number(uptime) * 1000),
+      cpuUtilization: resources.cpuUtilization,
+      availableMemoryBytes: availableMemoryRead ? resources.availableMemoryBytes : null,
+      totalMemoryBytes: resources.totalMemoryBytes,
+      swapFreeBytes: swapBytes("SwapFree"),
+      swapTotalBytes: swapBytes("SwapTotal"),
+      stallMicros: {
+        // Host PSI also counts cgroups outside this container.
+        memory: yield* counter(
+          memoryCgroup,
+          linux
+            ? psiTotal(
+                yield* readFile(
+                  `${memoryCgroup ?? "/proc/pressure"}/memory${memoryCgroup === null ? "" : ".pressure"}`,
+                ),
+                "full",
+              )
+            : null,
+        ),
+        agentsMemory: yield* counter(
+          ownedSlice,
+          ownedSlice === null
+            ? null
+            : psiTotal(yield* readFile(`${ownedSlice}/memory.pressure`), "full"),
+        ),
+        cpu: yield* counter(
+          null,
+          linux ? psiTotal(yield* readFile("/proc/pressure/cpu"), "some") : null,
+        ),
+        io: yield* counter(io.directory, psiTotal(io.text, "full")),
+      },
+      agentsAvailableShare:
+        ownedSlice === null
+          ? null
+          : (yield* cgroupMemoryAvailableShare(ownedSlice, root)).availableShare,
+      darwinMemoryLevel:
+        platform === "darwin"
+          ? yield* nativeTelemetry.memoryPressureLevel.pipe(Effect.orElseSucceed(() => null))
+          : null,
+      oomKills: {
+        machine: yield* counter(
+          memoryCgroup,
+          !linux
+            ? null
+            : memoryCgroup === null
+              ? yield* readOomKills("/proc/vmstat")
+              : yield* readOomKills(`${memoryCgroup}/memory.events`),
+        ),
+        agents: yield* counter(ownedSlice, ownedKills),
+      },
+      killedAgents: [...killed.values()].map((scope) => ({
+        scope: scope.path,
+        threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
+        agent: scope.agent,
+        oomKills: scope.oomKills,
+      })),
+      agents: heaviest.map((agent) => ({
+        ...agent,
+        cpuCores: agent.cpuCores === null ? null : Math.round(agent.cpuCores * 100) / 100,
+      })),
+      otherAgentsMemoryBytes:
+        sliceMemory === null
+          ? null
+          : Math.max(0, sliceMemory - heaviest.reduce((sum, agent) => sum + agent.memoryBytes, 0)),
+    } satisfies LoadReading;
   });
 
   const sample = Effect.fn("HostResources.sample")(function* () {
@@ -1451,7 +1661,12 @@ const make = Effect.fn("makeHostResources")(function* () {
   const readPressure = Stream.runHead(pressure).pipe(
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );
-  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
+  return HostResources.of({
+    read: Cache.get(cache, "host"),
+    pressure,
+    readPressure,
+    readLoad: readLoad(),
+  });
 });
 
 export const layer = Layer.effect(HostResources, make());

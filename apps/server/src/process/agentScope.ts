@@ -6,6 +6,7 @@ import {
   type AgentProcess,
   AgentScope,
   agentScopeCommand,
+  type AgentScopeOomKills,
   type AgentScopeShape,
   type AgentSystemdScope,
 } from "@t3tools/shared/AgentScope";
@@ -102,6 +103,7 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
+const agentOfUnit = (unit: string) => /^t3code-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
 // An emptied OOMPolicy=continue scope unloads as a success and takes memory.events with it.
 // This sleeper keeps it loaded until stop() has read the count. System directories come
 // first so a hung mount in the inherited PATH cannot stall the launch.
@@ -111,6 +113,8 @@ const HOLD_SCRIPT = [
 ].join("\n");
 // SD_MESSAGE_UNIT_OOMD_KILL, which the user manager logs for a unit systemd-oomd killed.
 const OOMD_KILL_MESSAGE_ID = "d989611b15e44c9dbf31e3c81256e4ed";
+// Each lookup starts a process, and the slice only appears with an agent or a terminal.
+const SLICE_LOOKUP_INTERVAL_MS = 600_000;
 const STOP_RETRY_INTERVAL = "5 seconds";
 const STOP_RETRY_ATTEMPTS = 5;
 const STOPPING_POLL_INTERVAL = "100 millis";
@@ -376,6 +380,8 @@ export const make = Effect.gen(function* () {
     diagnosed: boolean;
   }
   const scopeByThread = new Map<string, TrackedScope>();
+  const exitedOomKills = new Map<string, AgentScopeOomKills>();
+  let launched = false;
   const findByUnit = (unit: string) =>
     [...scopeByThread].find(([, tracked]) => tracked.unit === unit);
 
@@ -543,6 +549,15 @@ export const make = Effect.gen(function* () {
     const state = yield* readScope(scope.systemctl, unit);
     if (state === undefined) return false;
     const owner = findByUnit(unit);
+    const agent = agentOfUnit(unit);
+    if (state.oomKills !== undefined && state.oomKills > 0 && agent !== undefined) {
+      exitedOomKills.set(unit, {
+        path: state.controlGroup,
+        threadId: owner === undefined || owner[1].shared ? undefined : owner[0],
+        agent,
+        oomKills: state.oomKills,
+      });
+    }
     if (owner !== undefined && scope.supportsOomPolicy && !owner[1].diagnosed) {
       const [threadId, tracked] = owner;
       if (options?.sigkill === true && !tracked.forceKilled) {
@@ -630,10 +645,14 @@ export const make = Effect.gen(function* () {
   });
 
   let sliceControlGroup: string | undefined;
+  let nextSliceLookupAt = 0;
   const controlGroups: AgentScopeShape["controlGroups"] = Effect.gen(function* () {
     const scope = yield* systemd;
     if (scope === undefined) return undefined;
     if (sliceControlGroup === undefined) {
+      const now = yield* Clock.currentTimeMillis;
+      if (!launched && now < nextSliceLookupAt) return undefined;
+      nextSliceLookupAt = now + SLICE_LOOKUP_INTERVAL_MS;
       const shown = yield* run(scope.systemctl, [
         "--user",
         "show",
@@ -657,8 +676,9 @@ export const make = Effect.gen(function* () {
     );
     return {
       slice: sliceControlGroup,
+      ownedSlice: ownedControlGroup,
       scopes: entries.flatMap((unit) => {
-        const agent = /^t3code-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
+        const agent = agentOfUnit(unit);
         return agent === undefined
           ? []
           : [{ path: path.join(ownedControlGroup, unit), threadId: threadByUnit.get(unit), agent }];
@@ -686,6 +706,7 @@ export const make = Effect.gen(function* () {
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
+      launched = true;
       yield* scope.applyMemoryLimits;
       const unit = unitName(name, "scope");
       // An agent outlives a tool's OOM kill. Terminals and preview browsers have no agent to spare.
@@ -730,6 +751,11 @@ export const make = Effect.gen(function* () {
       }),
     kill,
     controlGroups,
+    takeExitedOomKills: Effect.sync(() => {
+      const taken = [...exitedOomKills.values()];
+      exitedOomKills.clear();
+      return taken;
+    }),
     clear,
   } satisfies AgentScopeShape;
 });

@@ -61,6 +61,11 @@ export interface AgentScopeShape {
    */
   readonly controlGroups: Effect.Effect<AgentControlGroups | undefined>;
   /**
+   * OOM kills of scopes that exited since the last call, which their cgroups took with them.
+   * Reading forgets them, so only the load history may.
+   */
+  readonly takeExitedOomKills?: Effect.Effect<ReadonlyArray<AgentScopeOomKills>>;
+  /**
    * Forgets the thread's scope. The session manager calls it before it opens
    * a provider session, so a scope only answers for the session that launched
    * it, even when the next session runs without one (Cursor, OpenCode).
@@ -121,16 +126,25 @@ export function createScopeStopper(agentScope: AgentScopeShape, unit: string | u
   };
 }
 
+export interface AgentScopeCgroup {
+  readonly path: string;
+  /** Undefined for a process several threads share. */
+  readonly threadId: string | undefined;
+  /** What launched it, such as `claude` or `codex`. */
+  readonly agent: string;
+}
+
+export interface AgentScopeOomKills extends AgentScopeCgroup {
+  /** Every process the kernel killed there, tools included. */
+  readonly oomKills: number;
+}
+
 export interface AgentControlGroups {
   /** Relative to the cgroup root, such as `/user.slice/.../app-t3code-agents.slice`. */
   readonly slice: string;
-  readonly scopes: ReadonlyArray<{
-    readonly path: string;
-    /** Undefined for a process several threads share. */
-    readonly threadId: string | undefined;
-    /** What launched it, such as `claude` or `codex`. */
-    readonly agent: string;
-  }>;
+  /** This server's part of `slice`, which also holds terminals and other servers' agents. */
+  readonly ownedSlice?: string;
+  readonly scopes: ReadonlyArray<AgentScopeCgroup>;
 }
 
 export interface AgentScopeCommand {

@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
+import { workloadAccess } from "@t3tools/client-runtime/workload-summary";
 import { environmentSession } from "../../state/session";
 import {
   AuthOrchestrationOperateScope,
@@ -51,6 +52,7 @@ import {
   formatShortProcessName,
 } from "./DiagnosticsSettings.logic";
 import { ExpandableText } from "./ExpandableText";
+import { MachineLoadSection, useMachineLoad } from "./MachineLoadSection";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
 import {
   formatCpuPercent,
@@ -91,9 +93,9 @@ export function StatBlock({
 }) {
   const gt = useGT();
   return (
-    <div className="min-w-0 border-border/60 px-4 py-3 sm:px-5">
-      <div className="flex min-w-0 items-center gap-1.5 text-2xs font-medium uppercase tracking-widest text-muted-foreground/70">
-        <span className="min-w-0 truncate">{label}</span>
+    <div className="flex min-w-0 flex-col justify-between border-border/60 px-4 py-3 sm:px-5">
+      <div className="flex min-w-0 items-start gap-1.5 text-2xs font-medium uppercase tracking-widest text-muted-foreground/70">
+        <span className="min-w-0 wrap-break-word">{label}</span>
         {tooltip ? (
           <SharedTooltipTrigger
             render={
@@ -122,7 +124,7 @@ export function StatBlock({
   );
 }
 
-function StatsGrid({ children }: { children: ReactNode }) {
+export function StatsGrid({ children }: { children: ReactNode }) {
   return (
     <div className="relative grid grid-cols-2 sm:grid-cols-4">
       <span
@@ -146,11 +148,11 @@ function StatsGrid({ children }: { children: ReactNode }) {
   );
 }
 
-function EmptyRows({ label }: { label: string }) {
+export function EmptyRows({ label }: { label: string }) {
   return <div className="px-4 py-4 text-xs text-muted-foreground sm:px-5">{label}</div>;
 }
 
-function DiagnosticsTable({
+export function DiagnosticsTable({
   headers,
   children,
   minTableWidth = "min-w-[640px]",
@@ -688,7 +690,7 @@ function ProcessResourceHistoryTable({
   );
 }
 
-function DiagnosticsLastChecked({ checkedAt }: { checkedAt: DateTime.Utc | null }) {
+export function DiagnosticsLastChecked({ checkedAt }: { checkedAt: DateTime.Utc | null }) {
   const gt = useGT();
   const relative = useRelativeTimeState(checkedAt ? DateTime.formatIso(checkedAt) : null);
 
@@ -725,7 +727,7 @@ function DiagnosticsLastChecked({ checkedAt }: { checkedAt: DateTime.Utc | null 
   );
 }
 
-function DiagnosticsRefreshButton({
+export function DiagnosticsRefreshButton({
   isPending,
   label,
   onClick,
@@ -781,6 +783,13 @@ function DiagnosticsSettingsBody() {
     m,
   );
   const canReadDiagnostics = diagnosticsAccess.canReadDiagnostics;
+  const serverConfig = environment?.serverConfig ?? null;
+  const machineLoadAccess = workloadAccess(
+    serverConfig?.environment.capabilities.workloadHistory,
+    diagnosticsAccess,
+    m,
+  );
+  const machineLoad = useMachineLoad(environmentId, machineLoadAccess.canRead);
   const signalServerProcess = useAtomCommand(serverEnvironment.signalProcess, {
     reportFailure: false,
   });
@@ -855,6 +864,8 @@ function DiagnosticsSettingsBody() {
     })();
   };
 
+  const isMachineLoadInitialLoading =
+    serverConfig === null || (machineLoad.isPending && machineLoad.summary === null);
   const isInitialLoading = isPending && data === null;
   const isProcessInitialLoading = isProcessPending && processData === null;
   const isResourceInitialLoading = isResourcePending && resourceData === null;
@@ -864,6 +875,7 @@ function DiagnosticsSettingsBody() {
   if (
     exportFormEnvironmentId !== environmentId &&
     canReadDiagnostics &&
+    !isMachineLoadInitialLoading &&
     !isInitialLoading &&
     !isProcessInitialLoading &&
     !isResourceInitialLoading
@@ -973,7 +985,7 @@ function DiagnosticsSettingsBody() {
     );
   }
 
-  if (!canReadDiagnostics) {
+  if (environmentId === null || !canReadDiagnostics) {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">
@@ -989,6 +1001,13 @@ function DiagnosticsSettingsBody() {
 
   return (
     <SettingsPageContainer width="expanded" className="gap-10">
+      <MachineLoadSection
+        environmentId={environmentId}
+        load={machineLoad}
+        // Until the config arrives, a missing capability does not mean an older server.
+        unavailable={serverConfig === null ? null : machineLoadAccess.message}
+      />
+
       <ResourceTelemetryDiagnostics environmentId={environmentId} />
 
       <SettingsSection
