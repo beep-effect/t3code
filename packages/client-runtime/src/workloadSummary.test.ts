@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   workloadAccess,
   workloadCost,
+  workloadPeriodLabel,
   workloadReport,
   workloadTokens,
   workloadUnavailable,
@@ -196,4 +197,12 @@ it("says a machine is not connected instead of loading for as long as it retries
   expect(workloadUnavailable({ ...pending, message: "No access" }, "connected", false)).toBe(
     "No access",
   );
+});
+
+it("shows one time for a period within a single minute", () => {
+  const time = (epochMs: number) => `minute ${Math.floor(epochMs / 60_000)}`;
+  const period = { startedAt: 60_000, endedAt: 65_000, spansGap: false };
+
+  expect(workloadPeriodLabel(period, time)).toBe("minute 1");
+  expect(workloadPeriodLabel({ ...period, endedAt: 120_000 }, time)).toBe("minute 1 – minute 2");
 });

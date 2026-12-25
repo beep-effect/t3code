@@ -265,9 +265,10 @@ export function workloadPeriodLabel(
 ): string {
   const from = time(period.startedAt);
   const to = time(period.endedAt);
-  return period.spansGap
-    ? resolve(msg`Between ${{ from }} and ${{ to }}, while T3 Code was not recording`)
-    : `${from} – ${to}`;
+  if (period.spansGap)
+    return resolve(msg`Between ${{ from }} and ${{ to }}, while T3 Code was not recording`);
+  // A period can start and end within the minute that is shown.
+  return from === to ? from : `${from} – ${to}`;
 }
 
 /** Says what happened to an agent's process, never which turn caused it. */
