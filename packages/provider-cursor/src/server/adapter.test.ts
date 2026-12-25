@@ -1885,6 +1885,87 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.live(
+    "advertises custom-user-tools AskQuestion to the Cursor backend and round-trips answers, dismissals, and Stop",
+    () =>
+      Effect.gen(function* () {
+        const { home, backend } = yield* liveCursorEnv("cursor-custom-ask-question-");
+        backend.askCustomQuestions();
+        const command = yield* HostProcess.ExecutablePath;
+        const runner = yield* makeCursorAgentSdkProcessRunner({
+          resolveLaunch: Effect.succeed({
+            command,
+            args: [
+              "--input-type=module",
+              "--eval",
+              `import * as NodeServices from ${JSON.stringify(import.meta.resolve("@effect/platform-node/NodeServices"))};
+             import { runCursorSdkWorker } from ${JSON.stringify(new URL("./CursorAgentSdkWorker.ts", import.meta.url).href)};
+             await runCursorSdkWorker(NodeServices.layer);`,
+            ],
+            env: {
+              HOME: home,
+              USERPROFILE: home,
+              CURSOR_CONFIG_DIR: home,
+              CURSOR_BACKEND_URL: cursorBackendUrl,
+            },
+          }),
+          protocolLoggerFor: () => undefined,
+        });
+        const { harness, thread } = yield* openCursorHarness({
+          cwd: home,
+          model: "composer-2",
+          environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
+          open: runner.open,
+        });
+        const turn = yield* thread.startTurn("Ask via custom AskQuestion.");
+        const runRequest = yield* Deferred.await(backend.runRequest);
+        assert.include(runRequest.toString("utf8"), "custom-user-tools-AskQuestion");
+        assert.include(runRequest.toString("utf8"), "AskQuestion");
+
+        const first = yield* turn.awaitRequest();
+        assert.equal(first.kind, "user_input");
+        const item = harness
+          .eventsOf("turn_item.updated")
+          .find(({ turnItem }) => turnItem.type === "user_input_request")?.turnItem;
+        assert.equal(item?.type, "user_input_request");
+        if (item?.type !== "user_input_request") return;
+        assert.equal(item.questions[0]?.question, "Which color?");
+        assert.equal(item.questions[0]?.options[0]?.value, "blue");
+
+        yield* turn.respond({ requestId: first.id, answers: { color: "blue" } });
+        const answered = yield* Deferred.await(backend.customAnswer);
+        assert.include(answered.toString("utf8"), '"status":"answered"');
+        assert.include(answered.toString("utf8"), '"selectedOptionIds":["blue"]');
+
+        const pending = (nativeId: string) =>
+          harness.awaitEventOf(
+            "runtime_request.updated",
+            ({ runtimeRequest }) =>
+              runtimeRequest.nativeRequestRef?.nativeId === nativeId &&
+              runtimeRequest.status === "pending",
+          );
+        const second = yield* pending("custom-tool-2");
+        yield* turn.respond({ requestId: second.runtimeRequest.id, decision: "cancel" });
+        const dismissed = yield* Deferred.await(backend.customDismissal);
+        assert.include(dismissed.toString("utf8"), "The user dismissed this question.");
+
+        const third = yield* pending("custom-tool-3");
+        yield* turn.interrupt();
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          harness.eventsOf("runtime_request.updated").map((e) => e.runtimeRequest.status),
+          ["pending", "resolved", "pending", "cancelled", "pending", "cancelled"],
+        );
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              turn.respond({ requestId: third.runtimeRequest.id, answers: { color: "blue" } }),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>
     Effect.gen(function* () {
       const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
@@ -2485,9 +2566,13 @@ const fakeCursorBackend = Effect.gen(function* () {
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
   );
   const models = ["composer-2"];
+  const runRequest = yield* Deferred.make<Buffer>();
   const questionAnswer = yield* Deferred.make<Buffer>();
   const dismissal = yield* Deferred.make<Buffer>();
+  const customAnswer = yield* Deferred.make<Buffer>();
+  const customDismissal = yield* Deferred.make<Buffer>();
   let asking = false;
+  let askingCustom = false;
   let stream: NodeHttp.ServerResponse | undefined;
   const frame = (message: Buffer) => {
     const data = Buffer.alloc(5 + message.length);
@@ -2507,6 +2592,51 @@ const fakeCursorBackend = Effect.gen(function* () {
     const args = Buffer.concat([text(1, "Color"), protoField(2, question)]);
     const query = Buffer.concat([protoField(1, args), text(2, `tool-${id}`)]);
     return frame(protoField(7, Buffer.concat([Buffer.from([0x08, id]), protoField(3, query)])));
+  };
+  // AgentServerMessage.exec_server_message -> ExecServerMessage.mcp_args (custom-user-tools/AskQuestion)
+  const customQuestionFrame = (id: number) => {
+    const text = (field: number, value: string) => protoField(field, Buffer.from(value));
+    const pbValueString = (value: string) => text(3, value);
+    const pbStruct = (entries: ReadonlyArray<readonly [string, Buffer]>) =>
+      Buffer.concat(
+        entries.map(([key, value]) =>
+          protoField(1, Buffer.concat([text(1, key), protoField(2, value)])),
+        ),
+      );
+    const pbValueStruct = (entries: ReadonlyArray<readonly [string, Buffer]>) =>
+      protoField(5, pbStruct(entries));
+    const pbValueList = (values: ReadonlyArray<Buffer>) =>
+      protoField(6, Buffer.concat(values.map((value) => protoField(1, value))));
+    const option = pbValueStruct([
+      ["id", pbValueString("blue")],
+      ["label", pbValueString("Blue")],
+    ]);
+    const question = pbValueStruct([
+      ["id", pbValueString("color")],
+      ["prompt", pbValueString("Which color?")],
+      ["options", pbValueList([option])],
+    ]);
+    const mcpArgs = Buffer.concat([
+      text(1, "custom-user-tools-AskQuestion"),
+      protoField(2, Buffer.concat([text(1, "title"), protoField(2, pbValueString("Color"))])),
+      protoField(2, Buffer.concat([text(1, "questions"), protoField(2, pbValueList([question]))])),
+      text(3, `custom-tool-${id}`),
+      text(4, "custom-user-tools"),
+      text(5, "AskQuestion"),
+    ]);
+    const exec = Buffer.concat([
+      Buffer.from([0x08, id]),
+      text(15, `exec-${id}`),
+      protoField(11, mcpArgs),
+    ]);
+    const checkpoint = protoField(
+      3,
+      text(
+        4,
+        JSON.stringify({ content: [{ type: "tool-call", toolCallId: `custom-tool-${id}` }] }),
+      ),
+    );
+    return Buffer.concat([frame(checkpoint), frame(protoField(2, exec))]);
   };
   const handleRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
     const chunks: Array<Buffer> = [];
@@ -2535,11 +2665,21 @@ const fakeCursorBackend = Effect.gen(function* () {
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
           stream = response;
-          response.write(asking ? questionFrame(1) : frame(requestContextExec));
+          response.write(
+            asking
+              ? questionFrame(1)
+              : askingCustom
+                ? customQuestionFrame(1)
+                : frame(requestContextExec),
+          );
           return;
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
           const message = Buffer.from(appended?.toString() ?? "", "hex");
+          const run = protoGet(message, 1);
+          if (run !== undefined) {
+            Deferred.doneUnsafe(runRequest, Effect.succeed(run));
+          }
           // AgentClientMessage.interaction_response -> AskQuestionInteractionResponse.result
           const result = protoPath(message, [6, 3, 1]);
           if (result) {
@@ -2547,6 +2687,14 @@ const fakeCursorBackend = Effect.gen(function* () {
               stream?.write(questionFrame(2));
             else if (Deferred.doneUnsafe(dismissal, Effect.succeed(result)))
               stream?.write(questionFrame(3));
+          }
+          // AgentClientMessage.exec_client_message -> ExecClientMessage.mcp_result
+          const mcpResult = protoPath(message, [2, 11]);
+          if (mcpResult !== undefined) {
+            if (Deferred.doneUnsafe(customAnswer, Effect.succeed(mcpResult)))
+              stream?.write(customQuestionFrame(2));
+            else if (Deferred.doneUnsafe(customDismissal, Effect.succeed(mcpResult)))
+              stream?.write(customQuestionFrame(3));
           }
           const success = protoPath(message, [2, 10, 1]);
           if (success !== undefined) {
@@ -2578,11 +2726,17 @@ const fakeCursorBackend = Effect.gen(function* () {
   );
   return {
     requestContext,
+    runRequest,
     models,
     questionAnswer,
     dismissal,
+    customAnswer,
+    customDismissal,
     askQuestions: () => {
       asking = true;
+    },
+    askCustomQuestions: () => {
+      askingCustom = true;
     },
   };
 });

@@ -88,7 +88,12 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { isCursorSdkError } from "./sdk.ts";
-import { type CursorQuestion, cursorQuestionResult } from "./cursorQuestions.ts";
+import {
+  CURSOR_ASK_QUESTION_TOOL_NAME,
+  CURSOR_CUSTOM_TOOLS_SERVER,
+  type CursorQuestion,
+  cursorQuestionResult,
+} from "./cursorQuestions.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
 
 import { CursorProviderCapabilities } from "./capabilities.ts";
@@ -1060,8 +1065,10 @@ function startsRepeatedCursorAnswer(context: ActiveCursorTurn, update: Interacti
 
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
 
-const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
-  'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
+const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS = [
+  "To ask the user a structured question, call `AskQuestion` in the `custom-user-tools` namespace (`GetDynamicTools`/`CallDynamicTool`). This T3 Code thread is interactive even if the system prompt mentions an unattended Cursor SDK run: `AskQuestion` opens a live T3 Code question card and waits for the user's answer.",
+  'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.',
+].join("\n\n");
 
 const BACKGROUND_SHELL_DETAIL_COMMAND_MAX_LENGTH = 200;
 
@@ -2675,6 +2682,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               });
               return;
             default: {
+              if (
+                toolCall.type === "mcp" &&
+                toolCall.args.providerIdentifier === CURSOR_CUSTOM_TOOLS_SERVER &&
+                toolCall.args.toolName === CURSOR_ASK_QUESTION_TOOL_NAME
+              ) {
+                return;
+              }
               const active = yield* ensureToolStarted(context, update.callId, toolCall);
               active.toolCall = toolCall;
               if (update.type !== "tool-call-started") {
