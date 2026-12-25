@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useMessages } from "../../i18n/messages.ts";
 
@@ -9,15 +9,17 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  threadWorksRemotelyAtom,
 } from "../../state/threads.ts";
 
 /**
  * The folder a thread works in, its worktree or its project's, and the project's name. A
  * new-thread draft has no thread yet, so its project's folder stands in, as apps/mobile's
- * NewTaskFiles browses it.
+ * NewTaskFiles browses it. `cwd` is null for a cloud agent's thread, whose files are not in that
+ * folder.
  */
 export function useThreadWorkspace(threadRef: ScopedThreadRef) {
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
+  const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const draftProjectId = useAtomValue(newChatDraftAtom, (draft) =>
@@ -26,10 +28,12 @@ export function useThreadWorkspace(threadRef: ScopedThreadRef) {
   const projectId =
     shell?.projectId ?? thread?.projection.thread.projectId ?? draftProjectId ?? null;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(threadRef));
   const m = useMessages();
   return {
     thread,
-    cwd: worktreePath ?? project?.workspaceRoot ?? null,
+    worksRemotely,
+    cwd: worksRemotely ? null : (worktreePath ?? project?.workspaceRoot ?? null),
     projectName: project?.title ?? m(msg("Files")),
   };
 }

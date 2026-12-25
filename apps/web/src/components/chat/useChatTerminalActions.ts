@@ -11,14 +11,10 @@ import type { selectThreadTerminalUiState } from "../../terminalUiStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
-import {
-  AuthTerminalReadScope,
-  AuthTerminalOperateScope,
-  type EnvironmentId,
-  type ProjectScript,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
 import { type SetStateAction } from "react";
 import {
@@ -29,6 +25,7 @@ import { MAX_TERMINALS_PER_GROUP } from "../../types";
 import {
   selectThreadRightPanelState,
   type RightPanelSurface,
+  startPanelOpen,
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { openUrlInPreview } from "../../browser/openFileInPreview";
@@ -68,6 +65,8 @@ export interface TerminalLaunchContext {
 
 interface ChatTerminalActionsInput {
   readonly environmentId: EnvironmentId;
+  /** False while the thread's agent works in its provider's cloud. Open terminals can still close. */
+  readonly terminalOffered: boolean;
   readonly composerRef: ComposerHandleRef;
   readonly terminalUiState: ReturnType<typeof selectThreadTerminalUiState>;
   readonly activeThread: EnvironmentThreadShell | undefined;
@@ -94,6 +93,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const view = useOwnerWindow();
   const {
     environmentId,
+    terminalOffered,
     composerRef,
     terminalUiState,
     activeThread,
@@ -114,6 +114,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
 
   const hasTerminalWriteAccess = () =>
     readEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  const canStartTerminal = () => terminalOffered && hasTerminalWriteAccess();
   const [lastInvokedScriptByProjectId, setLastInvokedScriptByProjectId] = useLocalStorage(
     LAST_INVOKED_SCRIPT_BY_PROJECT_KEY,
     {},
@@ -151,6 +152,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const toggleTerminalVisibility = () => {
     if (!activeThreadRef) return;
     const nextOpen = !terminalUiState.terminalOpen;
+    if (nextOpen && !terminalOffered) return;
     if (
       nextOpen &&
       !readEnvironmentScope(environmentId, AuthTerminalReadScope) &&
@@ -219,7 +221,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       shellHistory?: "preserve" | "suppress";
     },
   ) => {
-    if (!hasTerminalWriteAccess() || !activeThreadId || !activeProject || !activeThread) return;
+    if (!canStartTerminal() || !activeThreadId || !activeProject || !activeThread) return;
     if (options?.rememberAsLastInvoked !== false) {
       setLastInvokedScriptByProjectId((current) => {
         if (current[activeProject.id] === script.id) return current;
@@ -255,6 +257,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return;
     }
 
+    const openPanel = startPanelOpen();
     const launched = terminalActions.launchTerminal({
       // The drawer opens with the target already placed: opening it empty would claim
       // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
@@ -306,6 +309,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         threadRef: activeThreadRef,
         url: resolveDiscoveredServerUrl(activeThreadRef.environmentId, script.previewUrl),
         openPreview,
+        openPanel,
       });
       if (previewResult._tag === "Failure" && !isAtomCommandInterrupted(previewResult)) {
         const error = squashAtomCommandFailure(previewResult);
@@ -335,7 +339,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   };
   const runShellCommandStable = useStableCallback(runShellCommand);
   const addTerminalSurface = () => {
-    if (!activeThreadRef) return;
+    if (!activeThreadRef || !terminalOffered) return;
     const launched = terminalActions.launchTerminal({
       place: (terminalId) =>
         useRightPanelStore.getState().openTerminal(activeThreadRef, terminalId),
@@ -418,8 +422,9 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     "terminal.toggle": () => {
       if (
         !terminalUiState.terminalOpen &&
-        !readEnvironmentScope(environmentId, AuthTerminalReadScope) &&
-        !hasTerminalWriteAccess()
+        (!terminalOffered ||
+          (!readEnvironmentScope(environmentId, AuthTerminalReadScope) &&
+            !hasTerminalWriteAccess()))
       )
         return false;
       toggleTerminalVisibility();
@@ -433,13 +438,13 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return cycleThreadTerminal(activeThreadRef, terminalFocusOwner, "next");
     },
     "terminal.split": ({ terminalFocusOwner }) => {
-      if (!hasTerminalWriteAccess()) return false;
+      if (!canStartTerminal()) return false;
       if (terminalFocusOwner === "right-panel") return void splitPanelTerminal();
       openTerminalIfClosed();
       splitTerminal();
     },
     "terminal.splitVertical": ({ terminalFocusOwner }) => {
-      if (!hasTerminalWriteAccess()) return false;
+      if (!canStartTerminal()) return false;
       if (terminalFocusOwner === "right-panel") return void splitPanelTerminal("vertical");
       openTerminalIfClosed();
       splitTerminal("vertical");
@@ -453,7 +458,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       if (terminalUiState.terminalOpen) requestCloseTerminal(terminalUiState.activeTerminalId);
     },
     "terminal.new": ({ terminalFocusOwner }) => {
-      if (!hasTerminalWriteAccess()) return false;
+      if (!canStartTerminal()) return false;
       if (terminalFocusOwner === "right-panel") return void addTerminalSurface();
       openTerminalIfClosed();
       createNewTerminal();

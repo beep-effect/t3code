@@ -1,9 +1,9 @@
 import type {
   ProviderUsageLimitsUpdate,
-  ServerProvider,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -97,6 +97,12 @@ function withReadingTime(window: ServerProviderUsageWindow, checkedAt: string) {
   return window.checkedAt === undefined ? { ...window, checkedAt } : window;
 }
 
+function prepaidReadTime(limits: ServerProviderUsageLimits | undefined) {
+  return limits?.prepaidCredits || limits?.creditStatus
+    ? { prepaidCheckedAt: limits.prepaidCheckedAt ?? limits.checkedAt }
+    : {};
+}
+
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
@@ -141,6 +147,9 @@ export function applyUsageLimitsUpdate(input: {
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
     ...limits,
+    ...prepaidReadTime(previous),
+    ...(previous?.prepaidCredits ? { prepaidCredits: previous.prepaidCredits } : {}),
+    ...(previous?.creditStatus ? { creditStatus: previous.creditStatus } : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
@@ -153,6 +162,7 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
     a.kind === b.kind &&
     a.label === b.label &&
     a.usedPercent === b.usedPercent &&
+    a.overageAllowed === b.overageAllowed &&
     (a.modelIds === b.modelIds ||
       (a.modelIds !== undefined &&
         b.modelIds !== undefined &&
@@ -212,9 +222,14 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return { ...probed, ...prepaidReadTime(probed), checkedAt: published.checkedAt, windows };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return {
+      ...probed,
+      ...prepaidReadTime(probed),
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+    };
   }
   return probed;
 }

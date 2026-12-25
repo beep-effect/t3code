@@ -5,7 +5,8 @@ import {
   quotaDeadlines,
   quotaStale,
 } from "@t3tools/client-runtime/providerQuota";
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { limitsRefreshFailedAtom } from "@t3tools/client-runtime/state/usage";
 import { useEffect, useState } from "react";
 import { useMessages } from "../../i18n/messages.ts";

@@ -7,15 +7,15 @@ import type {
   EnvironmentThread,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  allowsPreviewTunnel,
-  EnvironmentId,
-  ThreadId,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  providerWorksRemotely,
+  threadProviderSnapshot,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
@@ -26,7 +26,8 @@ import {
 } from "@t3tools/shared/threadLinks";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages } from "gt-react-native";
 
 import { orchestrationEnvironment } from "./orchestration";
@@ -265,6 +266,19 @@ export function useEnvironmentServerConfig(
     environmentId === null
       ? EMPTY_SERVER_CONFIG_ATOM
       : serverEnvironment.configValueAtom(environmentId),
+  );
+}
+
+/** Whether the thread's agent works in its provider's cloud, so no local folder holds its work. */
+export function useThreadWorksRemotely(
+  thread: Pick<EnvironmentThreadShell, "environmentId" | "modelSelection" | "runtime"> | null,
+): boolean {
+  return useAtomValue(
+    thread === null
+      ? EMPTY_SERVER_CONFIG_ATOM
+      : serverEnvironment.configValueAtom(thread.environmentId),
+    (config) =>
+      thread !== null && providerWorksRemotely(threadProviderSnapshot(config?.providers, thread)),
   );
 }
 

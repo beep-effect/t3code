@@ -1,7 +1,8 @@
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
-import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -20,6 +21,8 @@ export interface MessageImageContext {
   readonly threadId: ThreadId | undefined;
   readonly workspaceRoot: string | null;
   readonly directory?: string | null;
+  /** The agent's files are on another machine, so a path never names a host file. */
+  readonly worksRemotely?: boolean;
 }
 
 export type ResolvedMessageMedia =
@@ -113,6 +116,7 @@ export function resolveMessageMedia(
     if (mediaMimeTypeFromExtension(ext) === null) {
       return { kind: "file-link", href: normalized, label: alt || basename };
     }
+    if (context.worksRemotely) return { kind: "unavailable", alt };
   }
 
   const media = resolveMediaSource(normalized, {

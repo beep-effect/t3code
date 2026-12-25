@@ -2,12 +2,12 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
-import {
-  ProviderInstanceId,
-  type ManagedPolicySummary,
-  type ProviderOptionDescriptor,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -15,9 +15,11 @@ import {
   resolveProviderOptionDescriptors,
   withImplicitFastModeSelection,
 } from "../../lib/providerOptions";
+import { handedBackRuntimeMode } from "../../state/thread-outbox-model";
 import {
   RUNTIME_MODE_CHOICES,
   resolveNewThreadRuntimeMode,
+  resolveThreadRuntimeMode,
   compatibleRuntimeModeForChoices,
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
@@ -53,6 +55,62 @@ describe("managed runtime mode limits", () => {
     );
     expect(resolveNewThreadRuntimeMode(undefined, "auto", capped)).toBe("auto");
     expect(resolveNewThreadRuntimeMode("full-access", "auto", undefined)).toBe("full-access");
+  });
+});
+
+describe("a cloud agent's access mode", () => {
+  const cloud = ProviderInstanceId.make("cloud");
+  const local = ProviderInstanceId.make("local");
+  const withoutAuto = ProviderInstanceId.make("without-auto");
+  const next = (
+    instanceId: ProviderInstanceId,
+    thread: { readonly on: ProviderInstanceId; readonly runtimeMode: RuntimeMode },
+  ) =>
+    resolveThreadRuntimeMode({
+      draftMode: undefined,
+      thread: {
+        projectId: ProjectId.make("project"),
+        runtimeMode: thread.runtimeMode,
+        modelSelection: { instanceId: thread.on },
+      },
+      modelSelection: { instanceId },
+      serverConfig: {
+        settings: { ...DEFAULT_SERVER_SETTINGS, defaultRuntimeMode: "approval-required" },
+        providers: [
+          { instanceId: cloud, remoteWorkspace: true, supportedRuntimeModes: ["full-access"] },
+          { instanceId: local },
+          {
+            instanceId: withoutAuto,
+            supportedRuntimeModes: ["approval-required", "full-access"],
+          },
+        ],
+      },
+    });
+
+  it("does not carry Full access over to a local model", () => {
+    expect(next(cloud, { on: local, runtimeMode: "auto" })).toBe("full-access");
+    expect(next(local, { on: cloud, runtimeMode: "full-access" })).toBe("approval-required");
+    expect(next(local, { on: local, runtimeMode: "auto" })).toBe("auto");
+    // The server narrows this turn by itself, and refuses a new mode while another turn runs.
+    expect(next(withoutAuto, { on: local, runtimeMode: "auto" })).toBe("auto");
+  });
+
+  it("is handed back to a draft only when it was the user's choice", () => {
+    const providers = [
+      { instanceId: cloud, supportedRuntimeModes: ["full-access"] as const },
+      { instanceId: local },
+    ];
+    const handedBack = (
+      instanceId: ProviderInstanceId,
+      runtimeMode: RuntimeMode,
+      known?: typeof providers,
+    ) => handedBackRuntimeMode({ modelSelection: { instanceId, model: "m" }, runtimeMode }, known);
+
+    expect(handedBack(cloud, "full-access", providers)).toEqual({});
+    expect(handedBack(local, "full-access", providers)).toEqual({ runtimeMode: "full-access" });
+    // Without the environment's config, the provider is unknown.
+    expect(handedBack(cloud, "full-access")).toEqual({});
+    expect(handedBack(local, "auto")).toEqual({ runtimeMode: "auto" });
   });
 });
 

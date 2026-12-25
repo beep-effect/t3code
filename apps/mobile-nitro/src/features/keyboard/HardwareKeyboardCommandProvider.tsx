@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -17,7 +17,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { environmentThreadShells, threadWorksRemotelyAtom } from "../../state/threads.ts";
 import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
   commandPaletteOpenAtom,
@@ -31,10 +31,12 @@ import {
   getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
   subscribeToHardwareKeyboardCommandRegistrations,
+  threadJumpHints,
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands.ts";
 
 const NO_THREAD = Atom.make(null);
+const NOT_REMOTE = Atom.make(false);
 
 /**
  * Mirrors apps/mobile's HardwareKeyboardCommandProvider:
@@ -48,6 +50,9 @@ export function HardwareKeyboardCommandProvider() {
   const activeThreadRef = activeRoute.threadRef;
   const activeThread = useAtomValue(
     activeThreadRef ? environmentThreadShells.threadShellAtom(activeThreadRef) : NO_THREAD,
+  );
+  const worksRemotely = useAtomValue(
+    activeThreadRef ? threadWorksRemotelyAtom(activeThreadRef) : NOT_REMOTE,
   );
   const registrationVersion = useSyncExternalStore(
     subscribeToHardwareKeyboardCommandRegistrations,
@@ -82,7 +87,11 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
-    if (activeRoute.name !== "Chats" && activeRoute.name !== "Thread") {
+    if (
+      activeRoute.name !== "Chats" &&
+      activeRoute.name !== "OverflowChats" &&
+      activeRoute.name !== "Thread"
+    ) {
       for (const cmd of commands) {
         if (cmd.startsWith("thread.jump.")) commands.delete(cmd);
       }
@@ -92,17 +101,30 @@ export function HardwareKeyboardCommandProvider() {
     if (canToggleActiveInspector()) commands.add("toggleInspector");
     if (activeThreadRef !== null) {
       commands.add("agents");
-      commands.add("files");
-      commands.add("terminal");
-      commands.add("review");
+      if (!worksRemotely) {
+        commands.add("files");
+        commands.add("terminal");
+        commands.add("review");
+      }
       if (activeRoute.name !== "ThreadTerminal") commands.add("copyThreadReference");
     }
     return [...commands];
-    // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
-  }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
+  }, [
+    activeRoute.name,
+    activeThreadRef,
+    paletteOpen,
+    // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external snapshots.
+    registrationVersion,
+    splitControlsKey,
+    worksRemotely,
+  ]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
+      if (command === "threadJumpHold" || command === "threadJumpRelease") {
+        threadJumpHints.setModifierHeld(command === "threadJumpHold");
+        return;
+      }
       if (handleCommandPaletteKey(command)) return;
       if (command === "commandPalette") {
         openCommandPalette();
@@ -147,6 +169,8 @@ export function HardwareKeyboardCommandProvider() {
       if (activeThreadRef === null) return;
       if (command === "agents" && activeRoute.name !== "ThreadAgents") {
         openTabDetail("Chats", "ThreadAgents", activeThreadRef);
+      } else if (worksRemotely) {
+        return;
       } else if (command === "files" && activeRoute.name !== "ThreadFiles") {
         openTabDetail("Chats", "ThreadFiles", activeThreadRef);
       } else if (command === "terminal" && activeRoute.name !== "ThreadTerminal") {
@@ -155,7 +179,7 @@ export function HardwareKeyboardCommandProvider() {
         openTabDetail("Chats", "ThreadReview", activeThreadRef);
       }
     },
-    [activeRoute.name, activeThreadRef, copyTarget],
+    [activeRoute.name, activeThreadRef, copyTarget, worksRemotely],
   );
 
   useEffect(() => {

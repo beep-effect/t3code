@@ -1,5 +1,5 @@
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, MessageId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, MessageId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import { mSource } from "gt-react-native";
 import type { MessageResolver } from "../i18n/messages";
@@ -52,6 +52,8 @@ export interface PendingDraftProjectDefaults {
   readonly canChooseWorkspace: boolean;
   readonly defaultMode: "local" | "worktree";
   readonly defaultModeSettled: boolean;
+  /** The draft's model works in the provider's cloud. */
+  readonly worksRemotely?: boolean;
 }
 
 /**
@@ -63,6 +65,9 @@ export function pendingDraftBranchNeedsRefs(
   defaults: PendingDraftProjectDefaults,
 ): boolean {
   const selection = defaults.canChooseWorkspace ? draft.workspaceSelection : undefined;
+  if (defaults.canChooseWorkspace && defaults.worksRemotely) {
+    return (selection?.cloudBranch ?? selection?.branch ?? null) === null;
+  }
   return selection === undefined ? defaults.defaultMode === "worktree" : selection.branch === null;
 }
 
@@ -82,6 +87,7 @@ export function resolvePendingDraftBranch(input: {
     isGitRepo: input.isGitRepo,
     branches: input.branches,
     projectCwd: input.projectCwd,
+    worksRemotely: input.defaults.worksRemotely,
   }).branch;
 }
 

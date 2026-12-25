@@ -1,4 +1,7 @@
-import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { McpStartupFailure } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
@@ -34,6 +37,38 @@ export function isAgentMcpServerOff(
   name: string,
 ): boolean {
   return settings.disabledAgentMcpServers.includes(name) && !isT3McpServer(settings, name);
+}
+
+/**
+ * Whether settings no longer give any session the server a failure names. One only switched off
+ * can still be on for a thread, so it is not obsolete.
+ */
+export function isMcpStartupFailureObsolete(
+  settings: Pick<
+    ServerSettings,
+    "disabledAgentMcpServers" | "mcpServers" | "projectSettingsOverrides"
+  >,
+  { name, definedBy, projectId }: Pick<McpStartupFailure, "name" | "definedBy" | "projectId">,
+): boolean {
+  if (definedBy === "agent") return isAgentMcpServerOff(settings, name);
+  if (definedBy === "settings") return settings.mcpServers[name] === undefined;
+  return (
+    projectId !== null &&
+    settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport === undefined
+  );
+}
+
+/** Whether a command server starts with every session. A project's own server has its own choice. */
+export function mcpServerStartsEagerly(
+  settings: Pick<ServerSettings, "eagerMcpServers" | "projectSettingsOverrides">,
+  projectId: ProjectId | null | undefined,
+  name: string,
+): boolean {
+  const own =
+    projectId == null
+      ? undefined
+      : settings.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+  return (own?.transport && own.eager) ?? settings.eagerMcpServers.includes(name);
 }
 
 function switchesEqual(

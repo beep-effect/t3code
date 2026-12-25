@@ -4,14 +4,13 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import {
+  AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  EnvironmentId,
-  type GitRunStackedActionResult,
-  type ProjectScript,
-  ThreadId,
-  type ThreadPullRequestLink,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { GitRunStackedActionResult, VcsStatusResult } from "@t3tools/contracts/git";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   type GitActionRequestInput,
   requiresDefaultBranchConfirmation,
@@ -23,7 +22,7 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useNavigation } from "@react-navigation/native";
-import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
+import { compactBranchLabel, resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
@@ -35,7 +34,6 @@ import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { buildThreadTerminalMenu, type TerminalMenuSession } from "../terminal/terminalMenu";
 import {
-  compactMenuBranchLabel,
   compactMenuStatus,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuSubtitle,
@@ -56,6 +54,8 @@ export type ThreadGitMenuProps = {
   readonly hasThread?: boolean;
   /** The project tracks repositories besides its folder, which then need not be one itself. */
   readonly tracksRepositories?: boolean;
+  /** The agent works in its provider's cloud. Once started, only its branch name and pull requests remain. */
+  readonly worksRemotely?: boolean;
   readonly gitStatus: VcsStatusResult | null;
   readonly gitOperationLabel: string | null;
   readonly onOpenFilesInspector?: () => void;
@@ -85,6 +85,10 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const canWriteSourceControl = useEnvironmentScope(
     resolvedEnvironmentId,
     AuthSourceControlWriteScope,
+  );
+  const canLinkPullRequests = useEnvironmentScope(
+    resolvedEnvironmentId,
+    AuthOrchestrationOperateScope,
   );
   const threadId = props.threadId;
   const threadRef =
@@ -283,6 +287,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   };
 
   return {
+    canLinkPullRequests,
     currentBranchLabel,
     isRepo,
     linkedPullRequests,
@@ -353,6 +358,54 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
         ]
       : []),
   ];
+  const linkedPrSection: AppBarMenuItem[] =
+    linkedPrItems.length > 0 ? [{ id: "git-linked-prs", inline: true, items: linkedPrItems }] : [];
+  const mergeBackItem: AppBarMenuItem[] = props.onMergeBack
+    ? [
+        {
+          id: "git-merge-back",
+          title: gt`Merge back to source`,
+          icon: PullRequestGlyph.merged,
+          subtitle: gt`Bring this thread's latest turn into its source`,
+          onPress: props.onMergeBack,
+        },
+      ]
+    : [];
+  // A draft keeps the project's own actions: its commits must be pushed before a cloud agent starts.
+  if (props.worksRemotely && props.hasThread !== false) {
+    const items: AppBarMenuItem[] = [
+      ...(props.currentBranch === null
+        ? []
+        : [
+            {
+              id: "git-status",
+              title: compactBranchLabel(props.currentBranch),
+              icon: "point.topleft.down.curvedto.point.bottomright.up" as const,
+              disabled: true,
+              onPress: () => {},
+            },
+          ]),
+      ...linkedPrSection,
+      ...mergeBackItem,
+      ...(model.linkedPullRequests.length > 0 || model.canLinkPullRequests
+        ? [
+            {
+              id: "git-more",
+              title: gt({ context: "menu item that opens more git actions" })`More`,
+              icon: "ellipsis" as const,
+              onPress: model.openGitInspector,
+            },
+          ]
+        : []),
+    ];
+    if (items.length === 0) return null;
+    return {
+      title: gt`Git controls`,
+      icon: "point.topleft.down.curvedto.point.bottomright.up",
+      separateBackground: false,
+      items,
+    };
+  }
   return {
     title: gt`Git controls`,
     icon: "point.topleft.down.curvedto.point.bottomright.up",
@@ -365,7 +418,7 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
           : [
               {
                 id: "git-status",
-                title: compactMenuBranchLabel(props.currentBranch),
+                title: compactBranchLabel(props.currentBranch),
                 icon: "point.topleft.down.curvedto.point.bottomright.up",
                 disabled: true,
                 subtitle: gt`Repository worktrees`,
@@ -375,22 +428,14 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
         : [
             {
               id: "git-status",
-              title: compactMenuBranchLabel(model.currentBranchLabel),
+              title: compactBranchLabel(model.currentBranchLabel),
               icon: "point.topleft.down.curvedto.point.bottomright.up",
               disabled: true,
               subtitle: compactMenuStatus(props.gitStatus, messages),
               onPress: () => {},
             },
           ]),
-      ...(linkedPrItems.length > 0
-        ? [
-            {
-              id: "git-linked-prs",
-              inline: true,
-              items: linkedPrItems,
-            },
-          ]
-        : []),
+      ...linkedPrSection,
       ...(!repositoriesOnly && !linkedPrPlan.quickActionDuplicatesLinkedPr
         ? [
             {
@@ -405,30 +450,24 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
             },
           ]
         : []),
-      {
-        id: "git-review",
-        title: gt`Review changes`,
-        icon: "text.bubble",
-        disabled: !(model.isRepo || repositoriesOnly) || props.hasThread === false,
-        subtitle:
-          props.hasThread === false
-            ? gt`Available after the first message`
-            : repositoriesOnly
-              ? gt`Turn diffs`
-              : gt`Turn diffs and worktree changes`,
-        onPress: model.openReview,
-      },
-      ...(props.onMergeBack
-        ? [
+      ...(props.worksRemotely
+        ? []
+        : [
             {
-              id: "git-merge-back",
-              title: gt`Merge back to source`,
-              icon: PullRequestGlyph.merged,
-              subtitle: gt`Bring this thread's latest turn into its source`,
-              onPress: props.onMergeBack,
+              id: "git-review",
+              title: gt`Review changes`,
+              icon: "text.bubble" as const,
+              disabled: !(model.isRepo || repositoriesOnly) || props.hasThread === false,
+              subtitle:
+                props.hasThread === false
+                  ? gt`Available after the first message`
+                  : repositoriesOnly
+                    ? gt`Turn diffs`
+                    : gt`Turn diffs and worktree changes`,
+              onPress: model.openReview,
             },
-          ]
-        : []),
+          ]),
+      ...mergeBackItem,
       {
         id: "git-more",
         title: gt({ context: "menu item that opens more git actions" })`More`,

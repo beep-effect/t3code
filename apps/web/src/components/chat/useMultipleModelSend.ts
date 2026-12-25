@@ -1,15 +1,13 @@
 import { useMessages, msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import {
-  type EnvironmentId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { savedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { useNavigate } from "@tanstack/react-router";
 import { newMessageId } from "~/lib/utils";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
@@ -25,6 +23,7 @@ import type { buildMessageContext } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
+import type { ProviderInstanceEntry } from "../../providerInstances";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
@@ -55,6 +54,7 @@ interface MultipleModelSendInput {
   readonly composerRef: ComposerHandleRef;
   readonly promptRef: { current: string };
   readonly runtimeMode: RuntimeMode;
+  readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly startFromOrigin: boolean;
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
@@ -77,6 +77,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     composerRef,
     promptRef,
     runtimeMode,
+    providerInstanceEntries,
     startFromOrigin,
     worktreeRepositories,
     resetLocalDispatch,
@@ -167,6 +168,12 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       );
       const starts = Promise.all(
         targets.map(async (target) => {
+          const targetRuntimeMode = savedRuntimeMode(
+            runtimeMode,
+            providerInstanceEntries.find(
+              (entry) => entry.instanceId === target.selection.instanceId,
+            )?.snapshot,
+          );
           const started = await startFanoutThread({
             retryKey: JSON.stringify([
               routeThreadKey,
@@ -194,14 +201,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   },
                   modelSelection: target.selection,
                   titleSeed: title,
-                  runtimeMode,
+                  runtimeMode: targetRuntimeMode,
                   interactionMode: DEFAULT_INTERACTION_MODE,
                   bootstrap: {
                     createThread: {
                       projectId: project.id,
                       title,
                       modelSelection: target.selection,
-                      runtimeMode,
+                      runtimeMode: targetRuntimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
                       branch,
                       worktreePath: null,

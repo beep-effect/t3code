@@ -22,8 +22,28 @@ Threads from the retired Grok Build ACP integration remain readable in T3 Code. 
 - When Grok Build asks a question, the thread shows a pending request. Choose an option or type your own answer. Stopping the turn cancels unanswered questions.
 - **Subagents**: `task` subagents appear as read-only child threads; message the parent thread to interact.
 - **Forking**: Uses a [portable handoff](./portable-handoffs.md) into a fresh Grok Build session.
-- **Cloud agents**: Not yet supported—runs operate locally in your T3 Code workspace.
+- **Cloud agents**: Grok Build runs locally in your T3 Code workspace. For Cursor's cloud agents, use [Cursor Cloud](./providers-cursor-cloud.md) with the same sign-in.
 - **Permissions**: **Full access** disables the SDK's sandbox; restricted modes enable it. On Windows, the Cursor SDK has no filesystem sandbox, so **Auto** and **Supervised** run without filesystem isolation when the SDK's Auto-review is enabled, while **Auto-accept edits** cannot start on Windows.
+
+## Sandbox blocked on Ubuntu
+
+Ubuntu 23.10 and later use AppArmor to block the sandbox that restricted modes need, so turns fail with "Grok Build could not start its command sandbox on this host". Allow it once on the machine that runs T3 Code:
+
+1. Save this as `/etc/apparmor.d/t3-cursor-sandbox`:
+
+   ```text
+   abi <abi/4.0>,
+   include <tunables/global>
+
+   profile t3-cursor-sandbox /**/node_modules/@cursor/sdk-linux-*/bin/cursorsandbox flags=(unconfined) {
+     userns,
+   }
+   ```
+
+2. Load it: `sudo apparmor_parser -r /etc/apparmor.d/t3-cursor-sandbox`
+3. Restart T3 Code. Until then, turns keep failing.
+
+The profile keeps working after T3 Code updates and leaves Ubuntu's restriction on for other programs. It matches by path, so any program saved at a matching path is allowed too. To avoid the setup, use **Full access**, which runs without the sandbox.
 
 ## MCP servers and plugins
 

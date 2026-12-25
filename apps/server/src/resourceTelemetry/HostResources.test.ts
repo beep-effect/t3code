@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { hostPressureWarningKinds } from "@t3tools/contracts";
+import { hostPressureWarningKinds } from "@t3tools/contracts/resourceTelemetry";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -9,9 +9,12 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as References from "effect/References";
+import * as Metric from "effect/Metric";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Config from "../config.ts";
@@ -134,6 +137,7 @@ const unlimitedCgroup = {
 const linuxHost = (
   files: Record<string, ReadonlyArray<string>>,
   probes: ReturnType<typeof makeHostProbes> = makeHostProbes(),
+  config = layerConfig,
 ) => {
   const reads = new Map<string, number>();
   return HostResources.layer.pipe(
@@ -160,7 +164,7 @@ const linuxHost = (
         Layer.succeed(HostProcess.Platform, "linux"),
         probes.layer,
         NativeTelemetryClient.layerTest(),
-        layerConfig,
+        config,
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => Effect.die("HostResources spawned on linux")),
@@ -178,6 +182,74 @@ const read = Effect.gen(function* () {
 });
 
 describe("HostResources.layer", () => {
+  it.effect("leaves idle pressure sampling off without OTLP metrics", () => {
+    const probes = makeHostProbes();
+    return Effect.gen(function* () {
+      yield* TestClock.adjust("65 seconds");
+      expect(probes.statfsCalls()).toBe(0);
+    }).pipe(Effect.provide(linuxHost({}, probes)));
+  });
+
+  it.effect("counts short pressure rises without clients and omits unread gauges", () => {
+    const meminfo = ["SwapFree: 4 kB\n"];
+    const changes: Array<Readonly<Record<string, unknown>>> = [];
+    const logger = Logger.make(({ fiber, logLevel }) => {
+      const fields = fiber.getRef(References.CurrentLogAnnotations);
+      if (logLevel === "Info" && fields["kind"] === "io") changes.push(fields);
+    });
+    const config = Layer.effect(
+      Config.ServerConfig,
+      Effect.map(Config.ServerConfig, (base) => ({
+        ...base,
+        otlpMetricsUrl: "http://localhost:4318/v1/metrics",
+      })),
+    ).pipe(Layer.provide(layerConfig));
+    return Effect.gen(function* () {
+      yield* TestClock.adjust("25 seconds");
+      expect(changes).toMatchObject([
+        { previousLevel: "none", level: "elevated", ioFull: 12 },
+        { previousLevel: "elevated", level: "severe", ioFull: 35 },
+        { previousLevel: "elevated", level: "none", ioFull: 0 },
+      ]);
+      const episodes = (yield* Metric.snapshot).filter(
+        (m) => m.id === "t3_host_pressure_episodes_total",
+      );
+      expect(episodes).toHaveLength(8);
+      expect(episodes.filter((m) => m.type === "Counter" && m.state.count > 0)).toMatchObject([
+        { attributes: { kind: "io", level: "elevated" }, state: { count: 1 } },
+        { attributes: { kind: "io", level: "severe" }, state: { count: 1 } },
+      ]);
+      expect((yield* Metric.snapshot).some((m) => m.id === "t3_host_pressure_level")).toBe(false);
+      yield* TestClock.adjust("36 seconds");
+      const metrics = yield* Metric.snapshot;
+      expect(metrics.filter((m) => m.id === "t3_host_pressure_level")).toMatchObject([
+        { attributes: { kind: "disk" }, state: { value: 0 } },
+        { attributes: { kind: "cpu" }, state: { value: 0 } },
+        { attributes: { kind: "io" }, state: { value: 0 } },
+      ]);
+      expect(metrics.find((m) => m.id === "t3_host_swap_free_bytes")?.state).toMatchObject({
+        value: 4096,
+      });
+      expect(metrics.some((m) => m.id === "t3_host_psi_memory_full_avg10_percent")).toBe(false);
+      meminfo[0] = "";
+      yield* TestClock.adjust("1 minute");
+      expect((yield* Metric.snapshot).some((m) => m.id === "t3_host_swap_free_bytes")).toBe(false);
+    }).pipe(
+      Effect.provide(
+        linuxHost(
+          {
+            "/proc/pressure/io": [12, 35, 15, 31, 8, 0].map((n) => `full avg60=${n}\n`),
+            "/proc/pressure/cpu": ["some avg60=0\n"],
+            "/proc/meminfo": meminfo,
+          },
+          makeHostProbes(),
+          config,
+        ).pipe(Layer.provide(Logger.layer([logger]))),
+      ),
+      Effect.provideService(Metric.MetricRegistry, new Map()),
+    );
+  });
+
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>
     Effect.gen(function* () {
       const snapshot = yield* read;
@@ -794,22 +866,61 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
-  it.effect("distinguishes reclaimable file cache from agents close to their memory limit", () =>
+  it.effect("reports low memory for stalled agents only when they are close to a limit", () =>
     Effect.gen(function* () {
       expect((yield* readPressure).memory).toBe("none");
-      expect((yield* readPressure).memory).toBe("elevated");
+      expect((yield* readPressure).memory).toBe("severe");
+      // Room in the agents slice, but not under its parent's tighter cap.
+      expect((yield* readPressure).memory).toBe("severe");
     }).pipe(
       Effect.provide(
         pressured({
           "/proc/meminfo": ["MemTotal: 120000000 kB\nMemAvailable: 88000000 kB\n"],
-          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=6.20\n"],
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=24.76\n"],
           "/sys/fs/cgroup/agents/memory.high": [`${100 * GiB}\n`],
           "/sys/fs/cgroup/agents/memory.max": [`${110 * GiB}\n`],
           "/sys/fs/cgroup/agents/memory.current": [`${99 * GiB}\n`],
           "/sys/fs/cgroup/agents/memory.stat": [
             `inactive_file ${75 * GiB}\n`,
             `inactive_file ${GiB}\n`,
+            `inactive_file ${75 * GiB}\n`,
           ],
+          "/sys/fs/cgroup/memory.high": ["max\n", "max\n", `${36 * GiB}\n`],
+          "/sys/fs/cgroup/memory.current": [`${35 * GiB}\n`],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("leaves reclaimable file cache and slab out of an agent's memory", () =>
+    Effect.gen(function* () {
+      const pressure = yield* readPressure;
+      expect(pressure.memory).toBe("severe");
+      expect(pressure.heaviestAgents).toHaveLength(1);
+      expect(pressure.heaviestAgents[0]?.memoryBytes).toBeLessThan(GiB);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=60.00\n"],
+          [`/sys/fs/cgroup${scope}/memory.current`]: [`${4500 * MiB}\n`],
+          [`/sys/fs/cgroup${scope}/memory.stat`]: [
+            `anon ${180 * MiB}\ninactive_file ${3900 * MiB}\nslab_reclaimable ${370 * MiB}\n`,
+          ],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("keeps an agent's own memory when its cache shrinks between the two reads", () =>
+    Effect.gen(function* () {
+      const pressure = yield* readPressure;
+      expect(pressure.heaviestAgents).toMatchObject([{ memoryBytes: 640 * MiB }]);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=60.00\n"],
+          [`/sys/fs/cgroup${scope}/memory.current`]: [`${700 * MiB}\n`],
+          [`/sys/fs/cgroup${scope}/memory.stat`]: [`anon ${640 * MiB}\nactive_file ${2 * GiB}\n`],
         }),
       ),
     ),

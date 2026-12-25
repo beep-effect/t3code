@@ -30,33 +30,40 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { savedRuntimeMode } from "@t3tools/client-runtime/state/thread-workspace-location";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProjectId, trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   managedRuntimeModeDenial,
+} from "@t3tools/contracts/managedPolicy";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
-  ProjectId,
-  resolveProjectProviderInstanceEnabled,
-  resolveReportedProviderEnabled,
-  trimAsciiWhitespace,
-  type EnvironmentId,
   type ScheduledTask,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import {
+  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
+} from "@t3tools/contracts/settings";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -67,11 +74,12 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, TextBlock, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import {
@@ -413,57 +421,6 @@ function FormField(props: {
   );
 }
 
-/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
-function ValueRow(props: {
-  readonly label: string;
-  readonly value: string;
-  readonly chevron: "down" | "right";
-  readonly onPress?: () => void;
-  readonly menu?: ReactNode;
-  readonly disabled?: boolean;
-}) {
-  const theme = useTheme();
-  const disabled = props.disabled === true;
-  const content = (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 52,
-        paddingLeft: 18,
-        paddingRight: 18,
-      }}
-      style={{ opacity: disabled ? 0.5 : 1 }}
-    >
-      <Text fontSize={17} color={theme.foreground}>
-        {props.label}
-      </Text>
-      <Text
-        fontSize={15}
-        color={theme.secondary}
-        numberOfLines={1}
-        iosRenderer="label"
-        textAlign="end"
-        layout={{ flex: 1 }}
-      >
-        {props.value}
-      </Text>
-      <Icon
-        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
-        size={14}
-        color={theme.tertiary}
-      />
-      {disabled ? null : props.menu}
-    </View>
-  );
-  return props.onPress === undefined || disabled ? (
-    content
-  ) : (
-    <Pressable onPress={props.onPress}>{content}</Pressable>
-  );
-}
-
 function Caption(props: { readonly children: string; readonly tone?: "danger" }) {
   const theme = useTheme();
   return (
@@ -615,13 +572,24 @@ function ScheduledTaskEditor(props: {
     shownSelection?.model ??
     (modelOptions.length > 0 ? m(msg("Choose model")) : m(msg("No models available")));
 
+  const modeForModel = ({ threadId, modelSelection }: ScheduledTaskDraft, mode: RuntimeMode) => {
+    const selection = threadId === null ? modelSelection : boundThread?.modelSelection;
+    return savedRuntimeMode(
+      mode,
+      config?.providers.find((provider) => provider.instanceId === selection?.instanceId),
+    );
+  };
+  const taskRuntimeMode = (current: ScheduledTaskDraft) => {
+    const mode = modeForModel(current, current.runtimeMode);
+    return clampManagedRuntimeMode(config?.managedPolicy, mode) ?? mode;
+  };
   const allowedRuntimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>
-      managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
-      choice.mode === draft.runtimeMode,
+      modeForModel(draft, choice.mode) === choice.mode &&
+      (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
+        choice.mode === draft.runtimeMode),
   );
-  const effectiveRuntimeMode =
-    clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode;
+  const effectiveRuntimeMode = taskRuntimeMode(draft);
   const runtimeModeLabel =
     RUNTIME_MODE_CHOICES.find((choice) => choice.mode === effectiveRuntimeMode)?.label ??
     effectiveRuntimeMode;
@@ -789,9 +757,7 @@ function ScheduledTaskEditor(props: {
                 baseRef: worktreeBaseRef,
                 startFromOrigin: currentDraft.startFromOrigin,
               },
-      runtimeMode:
-        clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
-        currentDraft.runtimeMode,
+      runtimeMode: taskRuntimeMode(currentDraft),
       interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",
@@ -854,6 +820,7 @@ function ScheduledTaskEditor(props: {
               ),
             );
 
+  const symbolOf = useEnvironmentSymbol();
   return (
     <SettingsPage lazy>
       {canOperate ? null : (
@@ -877,6 +844,7 @@ function ScheduledTaskEditor(props: {
                   items={targets.map((target) => ({
                     id: target.environmentId,
                     title: target.label,
+                    systemImage: symbolOf(target.environmentId),
                     group: "env",
                     on: target.environmentId === environmentId,
                   }))}
@@ -1398,6 +1366,7 @@ function ScheduledTaskEditor(props: {
           <Switch
             value={draft.enabled}
             disabled={disabled}
+            accessibilityTitle={m(msg({ context: "switch label, whether the task runs" })`Enabled`)}
             onChange={(enabled) => updateDraft((current) => ({ ...current, enabled }))}
           />
         </View>

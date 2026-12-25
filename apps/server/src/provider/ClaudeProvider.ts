@@ -1,12 +1,12 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import {
-  type ClaudeSettings,
-  type ModelCapabilities,
-  type ServerProvider,
-  type ServerProviderModel,
-  type ServerProviderSlashCommand,
-  type ServerProviderResetCredits,
-} from "@t3tools/contracts";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderSlashCommand,
+} from "@t3tools/contracts/server";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -14,11 +14,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
@@ -57,9 +60,9 @@ import {
   claudeLaunchArgParseOptions,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
+  readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
 } from "./Drivers/ClaudeSkills.ts";
-import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
@@ -180,7 +183,7 @@ function formatClaudeSubscriptionAuthLabel(subscriptionType: string): string {
   return `Claude ${subscriptionLabel} Subscription`;
 }
 
-function hasApiKey(apiKeySource: string | undefined): boolean {
+export function hasClaudeApiKey(apiKeySource: string | undefined): boolean {
   return Boolean(apiKeySource) && apiKeySource !== "none";
 }
 
@@ -189,7 +192,10 @@ function claudeAuthMetadata(input: {
   readonly authMethod: string | undefined;
   readonly apiKeySource: string | undefined;
 }): { readonly type: string; readonly label: string } | undefined {
-  if (normalizeClaudeAuthMethod(input.authMethod) === "apiKey" || hasApiKey(input.apiKeySource)) {
+  if (
+    normalizeClaudeAuthMethod(input.authMethod) === "apiKey" ||
+    hasClaudeApiKey(input.apiKeySource)
+  ) {
     return {
       type: "apiKey",
       label: "Claude API Key",
@@ -209,7 +215,11 @@ function claudeAuthMetadata(input: {
 function apiProviderAuthMetadata(
   apiProvider: string | undefined,
 ): { readonly type: string; readonly label: string } | undefined {
-  return apiProvider === "bedrock" ? { type: "bedrock", label: "Amazon Bedrock" } : undefined;
+  if (apiProvider === undefined || apiProvider === "firstParty") return undefined;
+  // Any API provider that is not Anthropic's own is a cloud deployment with its own model names.
+  return apiProvider === "bedrock"
+    ? { type: "bedrock", label: "Amazon Bedrock" }
+    : { type: "cloudProvider", label: "Cloud provider" };
 }
 
 /** Probe completion only proves Claude started. Only tokenSource: "none" disproves auth. */
@@ -224,7 +234,9 @@ function claudeAuthStatus(
   }
   if (capabilities.tokenSource !== "none") return "authenticated";
   // API keys can authenticate with tokenSource: none; also check key and account fields.
-  return hasApiKey(capabilities.apiKeySource) || capabilities.email || capabilities.subscriptionType
+  return hasClaudeApiKey(capabilities.apiKeySource) ||
+    capabilities.email ||
+    capabilities.subscriptionType
     ? "authenticated"
     : "unauthenticated";
 }
@@ -245,12 +257,26 @@ const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
  * mount that stops answering freezes the server. The server's spawner launches the CLI from the
  * process launcher and enters the cwd in the child.
  */
-function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn) {
-  return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) =>
+function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn, probeSignal: AbortSignal) {
+  return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) => {
     // The probe ignores stderr.
-    launch(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "ignore"] }) as ReturnType<
-      NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>
-    >;
+    const child = launch(command, args, {
+      cwd,
+      env,
+      signal,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    // The SDK gives an aborted CLI two seconds to exit before it aborts `signal`. One that has not
+    // started would spend them queued for a path check, ahead of the next health check.
+    probeSignal.addEventListener(
+      "abort",
+      () => {
+        if (child.pid === undefined) child.kill();
+      },
+      { once: true },
+    );
+    return child as ReturnType<NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>>;
+  };
 }
 
 /** Windows runs CreateProcess on the calling thread, so the probe launches from a launcher thread. */
@@ -277,7 +303,12 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     ...(spawnVia === "launcher-thread"
       ? { spawnClaudeCodeProcess: spawnClaudeProbeOffThread }
       : spawnVia !== undefined
-        ? { spawnClaudeCodeProcess: spawnClaudeProbeThroughLauncher(spawnVia) }
+        ? {
+            spawnClaudeCodeProcess: spawnClaudeProbeThroughLauncher(
+              spawnVia,
+              input.abortController.signal,
+            ),
+          }
         : {}),
     persistSession: false,
     pathToClaudeCodeExecutable: input.executablePath,
@@ -506,14 +537,30 @@ const CLAUDE_LAUNCH_ARG_AUTH_ENV = [
   "ANTHROPIC_BASE_URL",
 ] as const;
 
+// Claude Code drops the whole --settings layer, disableAllHooks included, over any other value.
+const ProbeEnabledPlugins = Schema.Record(
+  Schema.String,
+  Schema.Union([Schema.Boolean, Schema.Array(Schema.String)]),
+);
+const decodeProbeEnabledPlugins = Schema.decodeUnknownOption(ProbeEnabledPlugins);
+
 /**
- * The API key, token, and endpoint of an inline, absolute, or `~/` --settings launch argument,
- * which chat applies. Nothing else is taken: hooks, helpers, and PATH-like env could run code or
- * change what the probe launches. A project-relative file is not machine-wide.
+ * What the probe takes from the --settings launch argument, which chat applies: plugin switches,
+ * and the API key, token, and endpoint of an inline, absolute, or `~/` value. Nothing else is
+ * taken: hooks, helpers, and PATH-like env could run code or change what the probe launches.
+ * Auth in a project-relative file is not machine-wide.
  */
-const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(function* (
+const readClaudeLaunchArgProbeSettings = Effect.fn("readClaudeLaunchArgProbeSettings")(function* (
   claudeSettings: ClaudeSettings,
-): Effect.fn.Return<Record<string, string>, never, FileSystem.FileSystem | Path.Path> {
+  cwd: string | undefined,
+): Effect.fn.Return<
+  {
+    readonly authEnv: Record<string, string>;
+    readonly enabledPlugins: typeof ProbeEnabledPlugins.Type | undefined;
+  },
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
   const path = yield* Path.Path;
   const value =
     parseCliArgs(claudeSettings.launchArgs, claudeLaunchArgParseOptions).flags.settings?.trim() ??
@@ -521,27 +568,30 @@ const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(funct
   const machineWide =
     value.startsWith("{") ||
     (value.length > 0 && path.isAbsolute(expandHomePath(value, yield* HostProcess.HomeDirectory)));
-  if (!machineWide) return {};
   const settings = yield* readClaudeLaunchArgSettings({
     settings: claudeSettings,
-    cwd: null,
+    cwd: cwd ?? null,
     fileSystem: yield* FileSystem.FileSystem,
     path,
   }).pipe(Effect.orElseSucceed(() => undefined));
-  const env: Partial<Record<string, unknown>> = settings?.env ?? {};
-  return Object.fromEntries(
-    CLAUDE_LAUNCH_ARG_AUTH_ENV.flatMap((name) => {
-      const entry = env[name];
-      return typeof entry === "string" ? [[name, entry]] : [];
-    }),
-  );
+  const env: Partial<Record<string, unknown>> = (machineWide ? settings?.env : undefined) ?? {};
+  return {
+    authEnv: Object.fromEntries(
+      CLAUDE_LAUNCH_ARG_AUTH_ENV.flatMap((name) => {
+        const entry = env[name];
+        return typeof entry === "string" ? [[name, entry]] : [];
+      }),
+    ),
+    enabledPlugins: Option.getOrUndefined(decodeProbeEnabledPlugins(settings?.enabledPlugins)),
+  };
 });
 
 const encodeClaudeProbeSettingsFile = Schema.encodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
       disableAllHooks: Schema.Boolean,
-      env: Schema.Record(Schema.String, Schema.String),
+      env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      enabledPlugins: Schema.optionalKey(ProbeEnabledPlugins),
     }),
   ),
 );
@@ -561,7 +611,11 @@ const probeClaudeCapabilities = (
   });
   return Effect.gen(function* () {
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
-    const launchAuthEnv = yield* readClaudeLaunchArgAuthEnv(claudeSettings);
+    const { authEnv: launchAuthEnv, enabledPlugins } = yield* readClaudeLaunchArgProbeSettings(
+      claudeSettings,
+      cwd,
+    );
+    const hasLaunchAuth = Object.keys(launchAuthEnv).length > 0;
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
       claudeEnvironment,
@@ -577,7 +631,7 @@ const probeClaudeCapabilities = (
       : 0;
     // A private file keeps launch credentials off argv and at --settings precedence, as in chat.
     let settingsFile: string | undefined;
-    if (Object.keys(launchAuthEnv).length > 0) {
+    if (hasLaunchAuth || enabledPlugins !== undefined) {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       settingsFile = path.join(
@@ -588,7 +642,8 @@ const probeClaudeCapabilities = (
         settingsFile,
         yield* encodeClaudeProbeSettingsFile({
           ...CLAUDE_CAPABILITIES_PROBE_SETTINGS,
-          env: launchAuthEnv,
+          ...(hasLaunchAuth ? { env: launchAuthEnv } : {}),
+          ...(enabledPlugins === undefined ? {} : { enabledPlugins }),
         }),
         { mode: 0o600 },
       );
@@ -763,6 +818,26 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   };
 });
 
+export const claudeCustomEndpoint = Effect.fn("claudeCustomEndpoint")(function* (
+  capabilities: ClaudeCapabilitiesProbe,
+  claudeSettings: ClaudeSettings,
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+) {
+  const baseUrl =
+    capabilities.settingsBaseUrl ??
+    (yield* readClaudeSettingsEnv(claudeSettings, cwd, environment)).ANTHROPIC_BASE_URL ??
+    environment.ANTHROPIC_BASE_URL;
+  return customClaudeApiEndpointHost(baseUrl) !== undefined
+    ? URL.parse(baseUrl?.trim() ?? "")?.origin
+    : undefined;
+});
+
+const missingClaudeBinary = "Error: claude native binary not installed.";
+
+const isExecFormatError = (cause: unknown) =>
+  Predicate.hasProperty(cause, "code") && cause.code === "ENOEXEC";
+
 export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(function* (
   claudeSettings: ClaudeSettings,
   resolveCapabilities?: (
@@ -773,7 +848,14 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-  resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
+  resolveCredits?: (
+    version: string,
+    capabilities: ClaudeCapabilitiesProbe,
+    limits: ServerProviderUsageLimits,
+  ) => Effect.Effect<
+    | { readonly workspaceId: string | undefined; readonly usageLimits: ServerProviderUsageLimits }
+    | undefined
+  >,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -816,13 +898,27 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("claude", CLAUDE_VERSION_CHECK_TIMEOUT_MS, resolvedEnvironment),
     ),
+    // Node can throw ENOEXEC synchronously before the launcher produces any stderr.
+    Effect.catchDefect((cause) =>
+      isExecFormatError(cause)
+        ? Effect.fail(
+            PlatformError.systemError({
+              _tag: "BadResource",
+              module: "ChildProcess",
+              method: "spawn",
+              cause,
+            }),
+          )
+        : Effect.die(cause),
+    ),
     Effect.result,
   );
 
   if (Result.isFailure(versionProbe)) {
     const error = versionProbe.failure;
+    const invalidLauncher = error._tag === "PlatformError" && isExecFormatError(error.reason.cause);
     yield* Effect.logWarning("Claude Agent CLI health check failed.", {
-      errorTag: error._tag,
+      errorTag: invalidLauncher ? "ENOEXEC" : error._tag,
     });
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
@@ -836,7 +932,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         auth: { status: "unknown" },
         message: isCommandMissingCause(error)
           ? "Claude Agent CLI (`claude`) was not found on PATH."
-          : "Failed to execute Claude Agent CLI health check.",
+          : invalidLauncher
+            ? "Claude Agent CLI could not start (ENOEXEC). Check the executable path or reinstall Claude Code for this platform."
+            : "Failed to execute Claude Agent CLI health check.",
       },
     });
   }
@@ -861,8 +959,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const version = versionProbe.success.value;
   const parsedVersion = parseCliVersionResult(version);
   if (version.code !== 0) {
+    // Wrapper output can contain secrets. Recognize the npm stub without copying its text.
+    const missingBinary = version.stderr.split(/\r?\n/, 1)[0] === missingClaudeBinary;
     yield* Effect.logWarning("Claude Agent CLI version probe exited with a non-zero status.", {
       exitCode: version.code,
+      missingBinary,
       stdoutLength: version.stdout.length,
       stderrLength: version.stderr.length,
     });
@@ -876,7 +977,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: parsedVersion,
         status: "error",
         auth: { status: "unknown" },
-        message: "Claude Agent CLI is installed but failed to run.",
+        message: missingBinary
+          ? `${missingClaudeBinary} Reinstall Claude Code with optional dependencies and install scripts enabled.`
+          : "Claude Agent CLI is installed but failed to run.",
       },
     });
   }
@@ -931,12 +1034,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   // First-party account fields cannot verify custom endpoint credentials.
-  const baseUrl =
-    capabilities.settingsBaseUrl ??
-    (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
-    resolvedEnvironment.ANTHROPIC_BASE_URL;
-  const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
-  const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
+  const endpoint = yield* claudeCustomEndpoint(
+    capabilities,
+    claudeSettings,
+    cwd,
+    resolvedEnvironment,
+  );
+  const customApiEndpoint = endpoint !== undefined;
   if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
     const path = yield* Path.Path;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
@@ -964,7 +1068,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   // A proxy's ANTHROPIC_AUTH_TOKEN reads as an API key; the endpoint is what the token is for.
   const authMetadata =
-    apiProviderAuthMetadata(capabilities.apiProvider) ??
+    // A gateway is the custom endpoint itself, unlike a cloud deployment.
+    (customApiEndpoint && capabilities.apiProvider === "gateway"
+      ? undefined
+      : apiProviderAuthMetadata(capabilities.apiProvider)) ??
     (customApiEndpoint
       ? { type: "customEndpoint", label: "Custom API endpoint", ...(endpoint ? { endpoint } : {}) }
       : undefined) ??
@@ -985,13 +1092,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
           response: capabilities.usage,
           checkedAt: usageCheckedAt,
         }).limits;
-  const resetCredits =
-    resolveResetCredits &&
-    capabilities.subscriptionType &&
-    !usageLimits.unavailable &&
-    parsedVersion
-      ? yield* resolveResetCredits(parsedVersion)
+  const credits =
+    resolveCredits && !customApiEndpoint && parsedVersion
+      ? yield* resolveCredits(parsedVersion, capabilities, usageLimits)
       : undefined;
+  const workspaceId = credits?.workspaceId ?? capabilities.workspaceId;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
@@ -1007,11 +1112,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       auth: {
         status: "authenticated",
         ...(capabilities.email ? { email: capabilities.email } : {}),
-        ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         ...(authMetadata ? authMetadata : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
-      usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+      usageLimits: credits?.usageLimits ?? usageLimits,
     },
   });
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and

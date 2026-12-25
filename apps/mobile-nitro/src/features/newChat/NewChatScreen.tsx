@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -6,13 +7,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  AuthFilesystemReadScope,
-  type OrchestrationMessageContext,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { truncate } from "@t3tools/shared/String";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -56,7 +55,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
@@ -178,11 +176,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   } = context;
   const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
     context;
-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const canReadFiles =
+    useEnvironmentScope(environmentId, AuthFilesystemReadScope) && !context.worksRemotely;
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
-  const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
+  const gitMenu = useDraftGitMenu(
+    isScratchDraft ? null : project,
+    navigation,
+    context.worksRemotely,
+  );
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
   // be choosing No project, so the fallback waits until this screen is focused again.
@@ -337,7 +340,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         attachments,
         mentions,
         currentBranch,
-        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        isGitRepo: isScratchDraft
+          ? false
+          : branchList === null && (!ready || context.worksRemotely)
+            ? null
+            : isGitRepo,
         tracksGitRepositories: context.tracksGitRepositories,
       });
       if (result.failure !== null) {
@@ -374,7 +381,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
   const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
-  const machineIcon = ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
+  const machineIcon = MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
   const offlineDot =
     target?.connected === false ? (
       <View
@@ -456,16 +463,23 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   );
   const workspaceControls = (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 2 }}>
-      <InlineControl
-        icon={<WorkspaceIcon worktree={worktree} />}
-        label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
-        {...(context.canWorktree
-          ? {
-              onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
-            }
-          : {})}
-      />
-      {worktree && (context.repositoryChoices?.length ?? 0) > 0 ? (
+      {context.worksRemotely ? (
+        <InlineControl
+          icon="cloud"
+          label={m(msg({ context: "where the agent works, not on this machine" })`Cloud`)}
+        />
+      ) : (
+        <InlineControl
+          icon={<WorkspaceIcon worktree={worktree} />}
+          label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
+          {...(context.canWorktree
+            ? {
+                onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
+              }
+            : {})}
+        />
+      )}
+      {worktree && !context.worksRemotely && (context.repositoryChoices?.length ?? 0) > 0 ? (
         <InlineControl
           icon="folder.badge.plus"
           label={context.repositorySelection.label}
@@ -632,13 +646,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             paddingBottom: 8,
           }}
         >
-          <ProjectCloneBanner
-            clone={clone}
-            project={project}
-            onRemoved={() =>
-              updateNewChat({ projectId: null, baseBranch: null, repositories: null })
-            }
-          />
+          <ProjectCloneBanner clone={clone} project={project} />
         </View>
       ) : null}
       {threadRef === null || project === null ? null : (

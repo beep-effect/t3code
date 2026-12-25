@@ -1,12 +1,10 @@
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { accountEmail, quotaStale } from "@t3tools/client-runtime/providerQuota";
 import { refreshAccountLimits } from "@t3tools/client-runtime/state/usage";
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";

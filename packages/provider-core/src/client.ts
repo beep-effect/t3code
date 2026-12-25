@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type * as Schema from "effect/Schema";
 
 export type ProviderSettingsSchema = {
@@ -42,6 +42,8 @@ export interface ProviderClientDefinition {
   readonly environmentFields?: ReadonlyArray<ProviderEnvironmentField>;
   readonly hasDefaultInstance?: boolean;
   readonly badgeLabel?: string;
+  /** `false` for a hosted provider, which has no program to install on the environment. */
+  readonly needsProgram?: boolean;
   /** `false` lists the provider under Add provider's "Show more" instead of up front. */
   readonly featured?: boolean;
   /** ACP Registry entries for this same agent, left out of Add provider's Registry list. */

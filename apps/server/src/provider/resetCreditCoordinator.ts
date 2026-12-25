@@ -1,5 +1,6 @@
 /** Instances sharing a login directory share credits; serialize redemptions on that directory. */
-import type { ProviderConsumeResetCreditOutcome, ServerProvider } from "@t3tools/contracts";
+import type { ProviderConsumeResetCreditOutcome } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -11,7 +12,7 @@ import * as Semaphore from "effect/Semaphore";
 
 interface AccountRedemptionState {
   readonly lock: Semaphore.Semaphore;
-  readonly pendingKey: Ref.Ref<string | null>;
+  readonly pendingKeys: Map<string, string>;
 }
 
 export class ResetCreditCoordinator extends Context.Service<
@@ -22,6 +23,7 @@ export class ResetCreditCoordinator extends Context.Service<
       accountKey: string,
       consume: (idempotencyKey: string) => Effect.Effect<ProviderConsumeResetCreditOutcome, E, R>,
       isSettled?: (error: E) => boolean,
+      claim?: { readonly key: string; readonly allowed: Effect.Effect<boolean> },
     ) => Effect.Effect<ProviderConsumeResetCreditOutcome, E | PlatformError.PlatformError, R>;
   }
 >()("t3/provider/resetCreditCoordinator") {}
@@ -37,7 +39,7 @@ export const make = Effect.gen(function* () {
     if (existing) return existing;
     const candidate = {
       lock: yield* Semaphore.make(1),
-      pendingKey: yield* Ref.make<string | null>(null),
+      pendingKeys: new Map<string, string>(),
     };
     return yield* Ref.modify(statesRef, (states) => {
       const current = states.get(accountKey);
@@ -50,19 +52,22 @@ export const make = Effect.gen(function* () {
 
   const redeem: ResetCreditCoordinator["Service"]["redeem"] = Effect.fn(
     "resetCreditCoordinator.redeem",
-  )(function* (accountKey, consume, isSettled) {
+  )(function* (accountKey, consume, isSettled, claim) {
     const state = yield* stateFor(accountKey);
     return yield* state.lock.withPermits(1)(
       Effect.gen(function* () {
-        const existing = yield* Ref.get(state.pendingKey);
-        const idempotencyKey = existing ?? (yield* random.uuidV4());
-        yield* Ref.set(state.pendingKey, idempotencyKey);
+        if (claim && !(yield* claim.allowed)) return "noCredit" as const;
+        const key = claim?.key ?? "";
+        const idempotencyKey = state.pendingKeys.get(key) ?? (yield* random.uuidV4());
+        state.pendingKeys.set(key, idempotencyKey);
         const outcome = yield* consume(idempotencyKey).pipe(
           Effect.tapError((error) =>
-            isSettled?.(error) ? Ref.set(state.pendingKey, null) : Effect.void,
+            Effect.sync(() => {
+              if (isSettled?.(error)) state.pendingKeys.delete(key);
+            }),
           ),
         );
-        yield* Ref.set(state.pendingKey, null);
+        state.pendingKeys.delete(key);
         return outcome;
       }),
     );
@@ -83,13 +88,18 @@ export const refreshAfterRedemption = Effect.fn("resetCreditCoordinator.refreshA
     readonly outcome: ProviderConsumeResetCreditOutcome;
     readonly getSnapshot: Effect.Effect<UsageSnapshot>;
     readonly refresh: Effect.Effect<UsageSnapshot, never, R>;
+    readonly requiredWindows?: readonly string[];
   }) {
     const before = (yield* input.getSnapshot).usageLimits?.checkedAt;
     const confirmed = ({ usageLimits }: UsageSnapshot) =>
       input.outcome !== "reset" ||
       (usageLimits !== undefined &&
         usageLimits.checkedAt !== before &&
-        usageLimits.unavailable?.reason !== "probeFailed");
+        !usageLimits.unavailable &&
+        (input.requiredWindows?.every((id) =>
+          usageLimits.windows.some((window) => window.id === id),
+        ) ??
+          true));
     return yield* input.refresh.pipe(
       Effect.map(confirmed),
       Effect.repeat({

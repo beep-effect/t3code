@@ -1,9 +1,7 @@
-import {
-  ProviderInstanceId,
-  ProviderSetupError,
-  type OrchestrationV2ProviderCapabilities,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -64,6 +62,18 @@ export class ProviderAdapterRegistryV2 extends Context.Service<
   ProviderAdapterRegistryV2,
   ProviderAdapterRegistryV2Shape
 >()("t3/orchestration-v2/ProviderAdapterRegistry/ProviderAdapterRegistryV2") {}
+
+/** True for an agent working in its provider's cloud: a snapshot of the folder would show other edits. */
+export const worksOutsideCheckout = (
+  adapters: ProviderAdapterRegistryV2["Service"],
+  run: { readonly providerInstanceId: ProviderInstanceId },
+): Effect.Effect<boolean> =>
+  adapters.getMetadata === undefined
+    ? Effect.succeed(false)
+    : adapters.getMetadata(run.providerInstanceId).pipe(
+        Effect.map(({ capabilities }) => !capabilities.checkpointing.appCanCheckpointFilesystem),
+        Effect.orElseSucceed(() => false),
+      );
 
 export const layerFromProviderInstanceRegistry: Layer.Layer<
   ProviderAdapterRegistryV2,

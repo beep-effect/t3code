@@ -2,11 +2,21 @@ import {
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
 } from "@t3tools/client-runtime/contract-labels";
+import {
+  nextMessageRuntimeMode,
+  threadProviderSnapshot,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type {
-  ManagedPolicySummary,
   ProviderRuntimeModeLimit,
-  RuntimeMode,
-} from "@t3tools/contracts";
+  ServerConfig,
+  ServerProvider,
+} from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -97,6 +107,43 @@ export function resolveNewThreadRuntimeMode(
   return draftMode !== undefined && managedRuntimeModeDenial(policy, draftMode) === undefined
     ? draftMode
     : defaultMode;
+}
+
+/**
+ * The mode an existing thread's next message runs in. The composer, the settings sheet and the
+ * send all resolve through this, so what each shows is what is sent.
+ */
+export function resolveThreadRuntimeMode(input: {
+  readonly draftMode: RuntimeMode | undefined;
+  readonly thread: Parameters<typeof threadProviderSnapshot>[1] & {
+    readonly projectId: ProjectId;
+    readonly runtimeMode: RuntimeMode;
+  };
+  readonly modelSelection: Pick<ModelSelection, "instanceId">;
+  readonly serverConfig:
+    | (Pick<ServerConfig, "settings"> & {
+        readonly providers: ReadonlyArray<
+          Pick<ServerProvider, "instanceId" | "remoteWorkspace" | "supportedRuntimeModes">
+        >;
+      })
+    | null
+    | undefined;
+}): RuntimeMode {
+  const { thread, serverConfig } = input;
+  const providers = serverConfig?.providers;
+  const nextProvider = providers?.find(
+    (provider) => provider.instanceId === input.modelSelection.instanceId,
+  );
+  return nextMessageRuntimeMode({
+    pickedMode: input.draftMode,
+    threadMode: thread.runtimeMode,
+    threadProvider: threadProviderSnapshot(providers, thread),
+    nextProvider,
+    defaultMode: resolveProjectSettings(
+      serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
+      thread.projectId,
+    ).settings.defaultRuntimeMode,
+  });
 }
 
 export function compatibleRuntimeModeForChoices(

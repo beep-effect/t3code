@@ -11,13 +11,11 @@ import type { KnownTerminalSession } from "@t3tools/client-runtime/state/termina
 import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
-  DEFAULT_TERMINAL_ID,
-  type EnvironmentId,
   sessionGrantsScope,
-  type TerminalWriteInput,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_TERMINAL_ID, type TerminalWriteInput } from "@t3tools/contracts/terminal";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -45,6 +43,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  threadWorksRemotelyAtom,
 } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { EnvironmentConnectionNotice } from "../../ui/EnvironmentConnectionNotice.tsx";
@@ -226,7 +225,10 @@ function ThreadTerminal(props: {
   readonly inspector?: ThreadTerminalInspectorProps | undefined;
 }) {
   const { environmentId, threadId, terminalId, access } = props;
-  const { canOperate, canRead } = access;
+  // A link can open this screen for a cloud agent's thread, whose folder is not on this machine.
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom({ environmentId, threadId }));
+  const canOperate = access.canOperate && !worksRemotely;
+  const canRead = access.canRead && !worksRemotely;
   const {
     sessions: knownSessions,
     isPending: sessionsPending,
@@ -254,7 +256,7 @@ function ThreadTerminal(props: {
     environmentId,
     threadId,
   });
-  const workspaceRoot = project?.workspaceRoot ?? null;
+  const workspaceRoot = worksRemotely ? null : (project?.workspaceRoot ?? null);
   const terminalKey = `${environmentId}:${threadId}:${terminalId}`;
   const activeKnownSession =
     knownSessions?.find((session) => session.target.terminalId === terminalId) ?? null;
@@ -793,7 +795,7 @@ function ThreadTerminal(props: {
               },
             }
           : {})}
-        {...(menuItems.length === 0
+        {...(worksRemotely || menuItems.length === 0
           ? {}
           : { menu: { title: m(msg("Terminal options")), items: menuItems } })}
       />

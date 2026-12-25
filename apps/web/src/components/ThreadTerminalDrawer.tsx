@@ -29,17 +29,16 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
-  TerminalProcessChangedError,
-  type TerminalWriteInput,
-  type ContextMenuItem,
-  type ProviderInstanceId,
-  type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TerminalProcessChangedError, type TerminalWriteInput } from "@t3tools/contracts/terminal";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -90,6 +89,7 @@ import { readLocalApi } from "~/localApi";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "~/lib/terminalCloseConfirm";
 import { useClientSettings } from "../hooks/useSettings";
+import { useThreadWorksRemotely } from "../hooks/useThreadWorksRemotely";
 import { getFileMetadataQueryAtom } from "../hooks/useFileMetadata";
 import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -813,7 +813,6 @@ function TerminalSessionViewport({
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
         validateLink: (text) => validateTerminalLink(text),
-        linkFolder: cwd,
         onLinkHover: (text, ...fallbacks) =>
           setHoveredLink(text !== null && !isTerminalUrl(text) ? [text, ...fallbacks] : null),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
@@ -1791,6 +1790,8 @@ export default function ThreadTerminalDrawer({
   const gt = useGT();
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
+  const worksRemotely = useThreadWorksRemotely(threadRef);
+  const canStartTerminal = canOperateTerminal && !worksRemotely;
   const terminalArea = workspaceAreaProps("terminal", 5, gt`Terminal`);
   const isPanel = mode === "panel";
   const [advancedTypography] = useLocalStorage(
@@ -1980,15 +1981,15 @@ export default function ThreadTerminalDrawer({
     </TerminalActionButton>
   );
   const onSplitTerminalAction = () => {
-    if (!canOperateTerminal || hasReachedSplitLimit) return;
+    if (!canStartTerminal || hasReachedSplitLimit) return;
     onSplitTerminal();
   };
   const onSplitTerminalVerticalAction = () => {
-    if (!canOperateTerminal || hasReachedSplitLimit) return;
+    if (!canStartTerminal || hasReachedSplitLimit) return;
     onSplitTerminalVertical();
   };
   const onNewTerminalAction = () => {
-    if (!canOperateTerminal) return;
+    if (!canStartTerminal) return;
     onNewTerminal();
   };
   const confirmCloseTerminal = (terminalId: string) => {
@@ -2132,7 +2133,7 @@ export default function ThreadTerminalDrawer({
             size="xs"
             variant="outline"
             onClick={onNewTerminalAction}
-            disabled={!canOperateTerminal}
+            disabled={!canStartTerminal}
           >
             {newTerminalActionLabel}
           </Button>
@@ -2155,7 +2156,7 @@ export default function ThreadTerminalDrawer({
       {!hasTerminalSidebar && (
         <FloatingTerminalToolbar>
           <TerminalActionButton
-            disabled={!canOperateTerminal}
+            disabled={!canStartTerminal}
             className={`p-1 text-foreground/90 transition-colors ${
               hasReachedSplitLimit
                 ? "cursor-not-allowed opacity-64 hover:bg-transparent"
@@ -2168,7 +2169,7 @@ export default function ThreadTerminalDrawer({
           </TerminalActionButton>
           <div className="h-4 w-px bg-border/80" />
           <TerminalActionButton
-            disabled={!canOperateTerminal}
+            disabled={!canStartTerminal}
             className={`p-1 text-foreground/90 transition-colors ${
               hasReachedSplitLimit
                 ? "cursor-not-allowed opacity-64 hover:bg-transparent"
@@ -2181,7 +2182,7 @@ export default function ThreadTerminalDrawer({
           </TerminalActionButton>
           <div className="h-4 w-px bg-border/80" />
           <TerminalActionButton
-            disabled={!canOperateTerminal}
+            disabled={!canStartTerminal}
             className="p-1 text-foreground/90 transition-colors hover:bg-accent"
             onClick={onNewTerminalAction}
             label={newTerminalActionLabel}
@@ -2233,7 +2234,7 @@ export default function ThreadTerminalDrawer({
                 {/* Sits above the taller touch resize handle so its buttons keep their taps. */}
                 <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30">
                   <TerminalActionButton
-                    disabled={!canOperateTerminal}
+                    disabled={!canStartTerminal}
                     className={`inline-flex h-full items-center px-1 text-foreground/90 transition-colors ${
                       hasReachedSplitLimit
                         ? "cursor-not-allowed opacity-64 hover:bg-transparent"
@@ -2245,7 +2246,7 @@ export default function ThreadTerminalDrawer({
                     <SquareSplitHorizontal className="size-3.25" />
                   </TerminalActionButton>
                   <TerminalActionButton
-                    disabled={!canOperateTerminal}
+                    disabled={!canStartTerminal}
                     className={`inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 transition-colors ${
                       hasReachedSplitLimit
                         ? "cursor-not-allowed opacity-64 hover:bg-transparent"
@@ -2257,7 +2258,7 @@ export default function ThreadTerminalDrawer({
                     <SquareSplitVertical className="size-3.25" />
                   </TerminalActionButton>
                   <TerminalActionButton
-                    disabled={!canOperateTerminal}
+                    disabled={!canStartTerminal}
                     className="inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 transition-colors hover:bg-accent/70"
                     onClick={onNewTerminalAction}
                     label={newTerminalActionLabel}

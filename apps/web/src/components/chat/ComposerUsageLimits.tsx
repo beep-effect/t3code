@@ -1,4 +1,6 @@
-import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
+import { prepaidCreditRows } from "@t3tools/client-runtime/state/usage";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
@@ -115,6 +117,11 @@ function UsageLimitsBannerBody({
                   now={now}
                 />
               )}
+              {prepaidCreditRows(account.limits, now, messages).map((row) => (
+                <span className="text-xs text-muted-foreground tabular-nums" key={row.id}>
+                  {row.summary}
+                </span>
+              ))}
               {externalUsage ? (
                 <Button
                   size="sm"

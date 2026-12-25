@@ -1,8 +1,11 @@
 import { blockedSelection } from "@t3tools/client-runtime/providerQuota";
-import { EnvironmentId, AuthOrchestrationReadScope, type ModelSelection } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { refreshAccountLimits, limitsRefreshFailedAtom } from "@t3tools/client-runtime/state/usage";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";

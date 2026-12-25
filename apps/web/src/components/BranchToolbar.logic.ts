@@ -1,10 +1,6 @@
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type VcsRef,
-  type ProjectId,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind, WorktreeSubmodules } from "@t3tools/contracts/environment";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
@@ -117,6 +113,16 @@ export function resolveContextStripLabelsCompact(input: {
 export function resolveEnvModeLabel(mode: EnvMode, resolve: MessageResolver = mSource): string {
   return mode === "worktree" ? resolve(msg("New worktree")) : resolve(msg("Current checkout"));
 }
+
+export const CLOUD_WORKSPACE_LABEL = msg({
+  context: "where the agent works, not on this machine",
+})`Cloud`;
+export const CLOUD_WORKSPACE_DESCRIPTION = msg(
+  "Works on a copy of the repository in the provider's cloud. Push the commits it needs first.",
+);
+export const CLOUD_FILES_UNAVAILABLE = msg(
+  "This agent works in the provider's cloud, so its files aren't on this machine.",
+);
 
 export const WORKTREE_SUBMODULES_LABELS: Record<WorktreeSubmodules, string> = {
   recursive: msg("Recursive"),

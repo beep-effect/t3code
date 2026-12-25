@@ -1,11 +1,17 @@
+import * as NodeUtil from "node:util";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as UrlParams from "effect/http/UrlParams";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ClaudeResetCredits from "./claudeResetCredits.ts";
@@ -78,6 +84,10 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
       const { configDir } = yield* writeLogin;
       const client = HttpClient.make((request) => {
         expect(request.method).toBe("GET");
+        if (request.url.endsWith("/org-1/prepaid/credits"))
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, Response.json({ amount: 175 })),
+          );
         expect(request.url).toBe("https://api.anthropic.com/api/oauth/usage");
         expect(UrlParams.toString(request.urlParams)).toBe("cedar_ember=1&skip_spend=1");
         expect(request.headers.authorization).toBe("Bearer oauth-token");
@@ -92,11 +102,19 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           ),
         );
       });
-      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const credits = yield* ClaudeResetCredits.readClaudeCredits(
+        configDir,
+        "2.1.0",
+        undefined,
+        "org-1",
+      ).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
-      expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
+      expect(credits).toMatchObject({
+        resetCredits: { availableCount: 1, nextCreditId: "grant_a" },
+        prepaidCredits: [{ remaining: 1.75 }],
+      });
     }),
   );
 });
@@ -173,6 +191,185 @@ effectIt.layer(NodeServices.layer)("consumeClaudeResetCredit", (it) => {
           );
         }
       }
+    }),
+  );
+});
+
+effectIt.layer(NodeServices.layer)("reset credit failures", (it) => {
+  it.effect("say what went wrong without the login or the account", () =>
+    Effect.gen(function* () {
+      const offline = HttpClient.make((request) =>
+        Effect.fail(
+          new HttpClientError.HttpClientError({
+            reason: new HttpClientError.TransportError({
+              request,
+              cause: new TypeError("fetch failed for org-1", {
+                cause: Object.assign(new Error("connect org-1"), { code: "ECONNREFUSED" }),
+              }),
+            }),
+          }),
+        ),
+      );
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const login = yield* writeLogin;
+      const badLogin = ClaudeResetCredits.consumeClaudeResetCredit({
+        ...login,
+        version: "2.1.0",
+        grantId: "grant_a",
+        requestId: "r-1",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HttpClient.HttpClient, offline),
+        Effect.result,
+      );
+      yield* fs.writeFileString(
+        path.join(login.configDir, ".credentials.json"),
+        '{"claudeAiOauth":{"accessToken":["oauth-token"]}}',
+      );
+      for (const [attempt, message] of [
+        [consume(respond(500, { org: "org-1" })), "Claude could not redeem the reset (HTTP 500)."],
+        [
+          consume(respond(200, { result: "org-1" })),
+          "Claude could not redeem the reset (SchemaError).",
+        ],
+        [consume(offline), "Claude could not redeem the reset (ECONNREFUSED)."],
+        [badLogin, "Claude could not read its login (SchemaError)."],
+      ] as const) {
+        const result = yield* attempt;
+        if (result._tag !== "Failure") return expect(result._tag).toBe("Failure");
+        expect(result.failure.message).toBe(message);
+        const everything = NodeUtil.inspect(result.failure, { depth: Infinity, showHidden: true });
+        expect(everything).not.toMatch(/oauth-token|org-1/);
+      }
+    }),
+  );
+});
+
+describe("prepaid credits", () => {
+  it("converts cents once and rejects unknown balances", () => {
+    expect(ClaudeResetCredits.decodePrepaidCredits({ amount: 1234, currency: "usd" })).toEqual([
+      { id: "prepaid", label: "Prepaid credits", unit: "usd", remaining: 12.34 },
+    ]);
+    for (const invalid of [
+      null,
+      { amount: "1234" },
+      { amount: -1 },
+      { amount: 12, currency: "EUR" },
+    ]) {
+      expect(ClaudeResetCredits.decodePrepaidCredits(invalid)).toEqual([]);
+    }
+  });
+});
+
+effectIt.layer(NodeServices.layer)("setup-token credits", (it) => {
+  it.effect(
+    "uses the instance login for reads and redemption despite a different saved login",
+    () =>
+      Effect.gen(function* () {
+        const login = yield* writeLogin;
+        const setup = { token: "setup-test", organization: "instance-org" };
+        const client = HttpClient.make((request) => {
+          expect(request.headers.authorization).toBe("Bearer setup-test");
+          if (request.method === "POST") {
+            expect(request.url).toMatch(/\/instance-org\/reset_rate_limits$/);
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, Response.json({ result: "reset" })),
+            );
+          }
+          const data = request.url.endsWith("/usage")
+            ? { cedar_ember: { eligible: true, next_grant_id: "grant_a", grants: [grant({})] } }
+            : { amount: 225 };
+          return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(data)));
+        });
+        const credits = yield* ClaudeResetCredits.readClaudeCredits(
+          login.configDir,
+          "2.1.0",
+          setup.token,
+          setup.organization,
+        ).pipe(Effect.provideService(HttpClient.HttpClient, client));
+        expect(credits).toMatchObject({
+          resetCredits: { nextCreditId: "grant_a" },
+          prepaidCredits: [{ remaining: 2.25 }],
+        });
+        expect(
+          yield* ClaudeResetCredits.consumeClaudeResetCredit({
+            ...login,
+            setup,
+            version: "2.1.0",
+            grantId: "grant_a",
+            requestId: "req",
+          }).pipe(Effect.provideService(HttpClient.HttpClient, client)),
+        ).toBe("reset");
+      }),
+  );
+  it.effect("recovers both weekly windows when setup tokens lack SDK profile scope", () =>
+    Effect.gen(function* () {
+      const credits = yield* ClaudeResetCredits.readClaudeCredits(
+        ".",
+        "2.1.0",
+        "setup-test",
+        undefined,
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          respond(200, {
+            seven_day: { utilization: 41 },
+            limits: [
+              { kind: "weekly_scoped", percent: 23, scope: { model: { display_name: "Fable" } } },
+            ],
+          }),
+        ),
+      );
+      expect(credits.windows).toMatchObject([
+        { kind: "weekly", id: "seven_day", usedPercent: 41 },
+        { kind: "weekly", id: "seven_day_fable", label: "Fable", usedPercent: 23 },
+      ]);
+    }),
+  );
+
+  it.effect("honors Retry-After on the next probe while still reading prepaid credits", () =>
+    Effect.gen(function* () {
+      const retryAt = yield* Ref.make(0);
+      let reads = 0;
+      const client = HttpClient.make((request) => {
+        const usage = request.url.endsWith("/usage");
+        if (usage) reads++;
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            usage
+              ? Response.json({}, { status: 429, headers: { "retry-after": "3600" } })
+              : Response.json({ amount: 125 }),
+          ),
+        );
+      });
+      const probe = ClaudeResetCredits.readClaudeCredits(
+        ".",
+        "2.1.0",
+        "setup-test",
+        "instance-org",
+        retryAt,
+      ).pipe(Effect.provideService(HttpClient.HttpClient, client));
+      yield* probe;
+      expect(yield* probe).toMatchObject({ prepaidCredits: [{ remaining: 1.25 }] });
+      expect(reads).toBe(1);
+    }),
+  );
+
+  it.effect("reports denied access without exposing the error body", () =>
+    Effect.gen(function* () {
+      const credits = yield* ClaudeResetCredits.readClaudeCredits(
+        ".",
+        "2.1.0",
+        "setup-test",
+        "instance-org",
+      ).pipe(Effect.provideService(HttpClient.HttpClient, respond(403, { message: "private" })));
+      expect(credits).toMatchObject({
+        creditStatus: {
+          unavailable: { message: "Claude denied reset credit access for this sign-in." },
+        },
+      });
     }),
   );
 });

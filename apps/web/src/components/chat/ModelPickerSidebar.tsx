@@ -1,7 +1,7 @@
 import { quotaDeadlines } from "@t3tools/client-runtime/providerQuota";
 import { ModelPickerQuotaDetails, usePickerEmail } from "./ModelPickerQuota";
 import { Toolbar } from "@base-ui/react/toolbar";
-import { type ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useMessages } from "gt-react";
 import { PlusIcon, StarIcon } from "lucide-react";

@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  type ProjectScript,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
@@ -27,6 +24,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  threadWorksRemotelyAtom,
 } from "../../state/threads.ts";
 import type { MenuItem } from "../../ui/NavigationBar.tsx";
 import { msg } from "gt-i18n";
@@ -46,7 +44,7 @@ import {
 /**
  * apps/mobile's thread Terminal menu (threadTerminalMenu): the thread's live shells and a new one
  * first, then the project's scripts, as rows of the thread bar's menu. Empty without terminal
- * access.
+ * access and for a cloud agent's thread.
  */
 export function useThreadTerminalMenu(input: {
   readonly threadRef: ScopedThreadRef;
@@ -59,15 +57,18 @@ export function useThreadTerminalMenu(input: {
   const canRead = useEnvironmentScope(environmentId, AuthTerminalReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
+  const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const project = useAtomValue(
     projectAtomOrNone(environmentId, shell?.projectId ?? thread?.projection.thread.projectId),
   );
   const settings = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.settings;
   const { sessions } = useKnownTerminalSessions({ environmentId, threadId });
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(threadRef));
   const workspaceRoot = project?.workspaceRoot ?? null;
-  if (workspaceRoot === null || project === null || (!canRead && !canOperate)) return [];
+  if (worksRemotely || workspaceRoot === null || project === null || (!canRead && !canOperate)) {
+    return [];
+  }
 
   const menuSessions = buildTerminalMenuSessions(
     { knownSessions: sessions ?? [], workspaceRoot },

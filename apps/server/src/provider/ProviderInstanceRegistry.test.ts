@@ -5,21 +5,17 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  type ClaudeSettings,
-  type CodexSettings,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   type ResolvedProviderInstanceEnvironment,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-  SecretProviderId,
-  SettingsSecretValue,
-  type SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
+import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -35,7 +31,8 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
@@ -442,6 +439,31 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("only exports usage from the instance built for the requested account", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("account-a");
+      const account = (home: string) => ({
+        [instanceId]: {
+          driver: CodexDriver.driverKind,
+          usageAccess: "allowed" as const,
+          enabled: false,
+          config: makeCodexConfig({ homePath: home }),
+        },
+      });
+      const first = account("first");
+      const second = account("second");
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [CodexDriver],
+        configMap: first,
+      });
+      expect(yield* registry.usageSnapshots!(first)).toHaveLength(1);
+      expect(yield* registry.usageSnapshots!(second)).toEqual([]);
+      yield* mutator.reconcile(second);
+      expect(yield* registry.usageSnapshots!(first)).toEqual([]);
+      expect(yield* registry.usageSnapshots!(second)).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("retires the adapter only when a runtime setting changes", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
@@ -746,7 +768,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const makeClaudeResetRegistry = (usageAccess: "allowed" | undefined) =>
+  const makeClaudeResetRegistry = (usageAccess: "allowed" | undefined, mode?: "setup" | "proxy") =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -763,6 +785,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       );
       const client = HttpClient.make((request) =>
         Effect.gen(function* () {
+          if (request.url.endsWith("/api/oauth/profile")) {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ organization: { uuid: "profile-org" } }),
+            );
+          }
           if (request.url.endsWith("/api/oauth/usage")) {
             usageReads += 1;
             return HttpClientResponse.fromWeb(
@@ -771,7 +799,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
                 cedar_ember: {
                   eligible: true,
                   next_grant_id: "grant_a",
-                  grants: [{ id: "grant_a", resets_left: 1, usable_now: true }],
+                  grants: [{ id: "grant_a", type: "session", resets_left: 1, usable_now: true }],
                 },
               }),
             );
@@ -788,7 +816,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         driver: ProviderDriverKind.make("claudeAgent"),
         enabled: true,
         ...(usageAccess === undefined ? {} : { usageAccess }),
-        environment: [{ name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false }],
+        environment: [
+          { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
+          ...(mode
+            ? [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: "fake-token", sensitive: false }]
+            : []),
+          ...(mode === "proxy"
+            ? [{ name: "ANTHROPIC_BASE_URL", value: "https://proxy.example.com", sensitive: false }]
+            : []),
+        ],
         config: makeClaudeConfig({
           enabled: true,
           binaryPath: fixtures.claudeBinaryPath,
@@ -830,6 +866,28 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(after.auth.workspaceId).toBe("fake-org");
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
+
+  for (const mode of ["setup", "proxy"] as const) {
+    it.live.skipIf(windowsHost)(`keeps Claude setup-token usage tied to its ${mode} endpoint`, () =>
+      Effect.gen(function* () {
+        const { registry, instanceId, usageReads } = yield* makeClaudeResetRegistry(
+          "allowed",
+          mode,
+        );
+        const instance = yield* registry.getInstance(instanceId);
+        const before = yield* instance!.snapshot.refresh;
+        yield* instance!.snapshot.refreshUsage!();
+        const after = yield* instance!.snapshot.getSnapshot;
+        for (const snapshot of [before, after]) {
+          expect(snapshot.auth.workspaceId).toBe(mode === "setup" ? "profile-org" : undefined);
+          expect(snapshot.usageLimits?.resetCredits?.nextCreditId).toBe(
+            mode === "setup" ? "grant_a" : undefined,
+          );
+        }
+        if (mode === "proxy") expect(usageReads()).toBe(0);
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
+    );
+  }
 
   it.live.skipIf(windowsHost)("refreshes Claude usage after redeeming a reset", () =>
     Effect.gen(function* () {

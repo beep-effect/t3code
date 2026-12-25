@@ -33,6 +33,13 @@ describe("applyUsageLimitsUpdate", () => {
       },
     });
     expect(next).toBe(published);
+    expect(
+      applyUsageLimitsUpdate({
+        previous: published,
+        checkedAt,
+        update: { windows: [{ ...weekly, overageAllowed: true }] },
+      })?.windows.find((window) => window.id === weekly.id)?.overageAllowed,
+    ).toBe(true);
     const scoped = { checkedAt, windows: [{ ...weekly, modelIds: ["opencode/a"] }] };
     const providerScoped = { checkedAt, windows: [{ ...weekly, providerIds: ["opencode"] }] };
     expect(
@@ -56,6 +63,30 @@ describe("applyUsageLimitsUpdate", () => {
         update: { windows: [{ ...weekly, modelIds: ["opencode/b"] }] },
       })?.windows[0]?.modelIds,
     ).toEqual(["opencode/b"]);
+  });
+
+  it("keeps the credit read time through window ticks and overlapping probes", () => {
+    const balance = {
+      ...published,
+      prepaidCredits: [{ id: "balance", label: "Balance", unit: "usd" as const, remaining: 5 }],
+    };
+    const tick = applyUsageLimitsUpdate({
+      previous: balance,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, usedPercent: 45 }] },
+    });
+    expect(tick?.prepaidCheckedAt).toBe(checkedAt);
+    const probed = { ...balance, checkedAt: "2026-09-03T12:00:03.000Z" };
+    const merged = resolveUsageLimitsAfterProbe({ published: tick, probed });
+    expect(merged?.prepaidCheckedAt).toBe(probed.checkedAt);
+    expect(merged?.checkedAt).toBe(tick?.checkedAt);
+    expect(
+      applyUsageLimitsUpdate({
+        previous: merged,
+        checkedAt: "2026-09-03T12:00:09.000Z",
+        update: { windows: [{ ...session, usedPercent: 50 }] },
+      })?.prepaidCheckedAt,
+    ).toBe(probed.checkedAt);
   });
 
   it("upserts by id and keeps the reset a percent-only update omits", () => {

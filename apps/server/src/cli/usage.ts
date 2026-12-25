@@ -1,24 +1,21 @@
 import * as NodeWS from "@effect/platform-node/NodeWS";
+import { AuthOrchestrationReadScope, AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
-  AuthDiagnosticsReadScope,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  UsageDay,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
-  WS_METHODS,
-  WsRpcGroup,
-  type ServerConfig as ServerConfigSnapshot,
-  type ServerProviderUsageWindow,
-  type UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import type { ServerConfig as ServerConfigSnapshot } from "@t3tools/contracts/server";
+import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
+  collectLimitNotices,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
 import { CacheSavings } from "@t3tools/shared/usageMerge";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -31,9 +28,12 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
-import { Command, Flag, GlobalFlag } from "effect/cli";
-import { FetchHttpClient } from "effect/http";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -152,6 +152,7 @@ const runUsage = Effect.fn("cli.usage")(
   function* (
     name: "limits" | "tokens" | "cost",
     flags: CliAuthLocationFlags & {
+      readonly refresh?: boolean;
       readonly since?: Option.Option<UsageDay>;
       readonly until?: Option.Option<UsageDay>;
     },
@@ -202,6 +203,9 @@ const runUsage = Effect.fn("cli.usage")(
             return yield* Effect.gen(function* () {
               const client = yield* RpcClient.make(WsRpcGroup);
               if (name === "limits") {
+                // Not `fresh`: providers keep their own floor between reads.
+                if (flags.refresh)
+                  yield* client[WS_METHODS.serverRefreshProviders]({ limitsOnly: true });
                 // Hub limits are only on the opted-in config stream, not getConfig.
                 const result = yield* client[WS_METHODS.subscribeServerConfig]({
                   usageLimitSources: true,
@@ -284,9 +288,17 @@ export const usageCommand = Command.make("usage").pipe(
     "Read usage and subscription limits as JSON from the running local server.",
   ),
   Command.withSubcommands([
-    Command.make("limits", { baseDir: baseDirFlag }).pipe(
+    Command.make("limits", {
+      baseDir: baseDirFlag,
+      refresh: Flag.Boolean("refresh").pipe(
+        Flag.withDefault(false),
+        Flag.withDescription(
+          "Ask every provider for its limits first. A reading a few minutes old may be reused.",
+        ),
+      ),
+    }).pipe(
       Command.withDescription(
-        "Read cached subscription limits, including their checked/reset times. Never consumes resets.",
+        "Read subscription limits, including their checked/reset times. Cached unless --refresh. Never consumes resets.",
       ),
       Command.withHandler((flags) => runUsage("limits", flags)),
     ),

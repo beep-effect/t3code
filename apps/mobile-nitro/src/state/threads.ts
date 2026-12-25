@@ -22,21 +22,30 @@ import {
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  nextMessageRuntimeMode,
+  providerWorksRemotely,
+  threadProviderSnapshot,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  type ChatAttachment,
   type EnvironmentId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
   type ProjectId,
-  type RuntimeMode,
   type ThreadId,
-} from "@t3tools/contracts";
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -243,6 +252,7 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
 }).navigationThreadShellsAtom;
 
 export const environmentProjects = createEnvironmentProjectAtoms({
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
 });
@@ -266,6 +276,45 @@ export function projectAtomOrNone(
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
+const threadWorksRemotelyFamily = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key)!;
+  return Atom.make((get): boolean => {
+    const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
+    const providers = get(serverEnvironment.providersValueAtom(ref.environmentId));
+    return shell !== null && providerWorksRemotely(threadProviderSnapshot(providers, shell));
+  }).pipe(Atom.withLabel(`nitro:thread-works-remotely:${key}`));
+});
+
+/** Whether the thread's agent works in its provider's cloud, not in the project's folder. */
+export const threadWorksRemotelyAtom = (ref: ThreadRef) =>
+  threadWorksRemotelyFamily(scopedThreadKey(ref));
+
+/** The access mode a thread's next message runs in, for the model that message goes to. */
+export function threadNextRuntimeMode(input: {
+  readonly config: ServerConfig | null;
+  readonly project: EnvironmentProject | null;
+  readonly thread: Pick<EnvironmentThreadShell, "runtimeMode" | "modelSelection"> &
+    Partial<Pick<EnvironmentThreadShell, "runtime">>;
+  readonly picked: RuntimeMode | undefined;
+  readonly selection: ModelSelection | null;
+}): RuntimeMode {
+  const { config, project, thread } = input;
+  const nextProvider = config?.providers.find(
+    (provider) => provider.instanceId === input.selection?.instanceId,
+  );
+  return nextMessageRuntimeMode({
+    pickedMode: input.picked,
+    threadMode: thread.runtimeMode,
+    threadProvider: threadProviderSnapshot(config?.providers, thread),
+    nextProvider,
+    defaultMode: resolveProjectSettings(
+      config?.settings ?? DEFAULT_SERVER_SETTINGS,
+      project?.id ?? null,
+      project,
+    ).settings.defaultRuntimeMode,
+  });
+}
+
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
 export type ComposerSettings = {
   readonly modelSelection?: ModelSelection;
@@ -278,6 +327,26 @@ const composerSettingsFamily = Atom.family((_key: string) =>
 
 export const composerSettingsAtom = (ref: ThreadRef) =>
   composerSettingsFamily(`${ref.environmentId}:${ref.threadId}`);
+
+/** What the thread's composer shows for access mode, read when a message is sent or resumed. */
+export function readThreadNextRuntimeMode(
+  ref: ThreadRef,
+  thread: Pick<EnvironmentThreadShell, "projectId" | "runtimeMode" | "modelSelection">,
+  picked: ModelSelection | null | undefined,
+) {
+  return threadNextRuntimeMode({
+    config: appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId)),
+    project: appAtomRegistry.get(projectAtomOrNone(ref.environmentId, thread.projectId)),
+    thread: {
+      runtimeMode: thread.runtimeMode,
+      modelSelection: thread.modelSelection,
+      runtime:
+        appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref))?.runtime ?? null,
+    },
+    picked: appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode,
+    selection: picked ?? thread.modelSelection,
+  });
+}
 
 function updateComposerSettings(
   ref: ThreadRef,
@@ -378,6 +447,8 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** For a sender that keeps the text until then: the message may wait for a reconnect. */
+    readonly onSent?: () => void;
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
@@ -398,7 +469,7 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
+  const runtimeMode = readThreadNextRuntimeMode(input, thread.projection.thread, pick);
   const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
@@ -416,6 +487,7 @@ export function sendMessage(
           runtimeMode,
           interactionMode,
           dispatchMode: "queue",
+          waitForSession: input.onSent !== undefined,
         },
       })
     : null;
@@ -439,6 +511,7 @@ export function sendMessage(
         interactionMode,
         dispatchMode,
         ...(input.freshContext ? { freshContext: true } : {}),
+        ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
       },
     });
   return (

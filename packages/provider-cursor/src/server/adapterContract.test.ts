@@ -1,6 +1,6 @@
 import type { InteractionUpdate } from "@cursor/sdk";
 import { assert } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,23 +1,29 @@
 import { selectionOut } from "../features/usage/usageLimitsRefresh.ts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  providerWorksRemotely,
+  savedRuntimeMode,
+} from "@t3tools/client-runtime/state/thread-workspace-location";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
   ProjectId,
-  type RuntimeMode,
-  type ScopedThreadRef,
-  type ServerConfig,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
@@ -37,6 +43,7 @@ import {
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
@@ -86,6 +93,13 @@ export function selectNewChatProject(environmentId: EnvironmentId, projectId: Pr
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
 }
 
+/** Clears a removed project from the draft, unless the draft has since moved to another one. */
+export function leaveNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft?.environmentId !== environmentId || draft.projectId !== projectId) return;
+  updateNewChat({ projectId: null, baseBranch: null, repositories: null });
+}
+
 export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:new-chat-draft"),
@@ -121,6 +135,22 @@ export const newChatReadyAtom = Atom.family((key: string) =>
   ),
 );
 
+/** A cloud agent starts from the picked branch even while the draft's local mode is "local". */
+function pendingDraftBranch(
+  get: Atom.AtomContext,
+  draft: NonNullable<ComposerDraft["newChat"]>,
+): string | null {
+  if (draft.workspaceMode !== "local" || draft.baseBranch === null) return draft.baseBranch;
+  const config = get(serverEnvironment.configValueAtom(draft.environmentId));
+  const selection =
+    get(composerSettingsAtom(draft)).modelSelection ??
+    defaultNewThreadModel(config, get(environmentProjects.projectAtom(draft)));
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === selection?.instanceId,
+  );
+  return providerWorksRemotely(provider) ? draft.baseBranch : null;
+}
+
 /** `activeDraftKey` is the composer key of the draft open beside the list, which it leaves out. */
 export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined) => {
   const saved = Atom.map(composerDraftsAtom, (drafts) =>
@@ -146,7 +176,7 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
           draft: newChat,
           environmentId: newChat.environmentId,
           projectId: newChat.projectId,
-          branch: newChat.workspaceMode === "local" ? null : newChat.baseBranch,
+          branch: pendingDraftBranch(get, newChat),
           title: newChatTitle(text, attachments),
         },
       ];
@@ -208,24 +238,22 @@ export function newChatSent(threadId: ThreadId): Promise<void> {
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
 export function beginNewChat(): void {
   const preferences = readPreferences();
-  if (!preferences.useLastProjectForNewThreads) {
-    appAtomRegistry.set(newChatDraftAtom, freshDraft());
-    return;
-  }
   const previous = appAtomRegistry.get(newChatDraftAtom);
   const remembered = preferences.lastThreadProject;
-  const seed =
-    remembered !== null
+  const seed = !preferences.useLastProjectForNewThreads
+    ? null
+    : remembered !== null
       ? {
           environmentId: EnvironmentId.make(remembered.environmentId),
           projectId: ProjectId.make(remembered.projectId),
         }
-      : previous !== null
-        ? { environmentId: previous.environmentId, projectId: previous.projectId }
-        : undefined;
+      : previous;
   appAtomRegistry.set(newChatDraftAtom, {
     ...freshDraft(),
-    ...(seed === undefined ? {} : seed),
+    ...readNewChatSeed({
+      environmentId: seed?.environmentId ?? null,
+      projectId: seed?.projectId ?? null,
+    }),
   });
 }
 
@@ -259,6 +287,14 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
   });
+}
+
+/** A cloud agent starts from one branch, so picking it leaves the draft's pull request. */
+export function selectCloudBaseBranch(baseBranch: string): void {
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current === null) return;
+  const { pullRequestReference: _left, ...rest } = current;
+  appAtomRegistry.set(newChatDraftAtom, { ...rest, baseBranch });
 }
 
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {
@@ -347,15 +383,23 @@ export async function startNewChat(input: {
   }
   if (selectionOut(environmentId, modelSelection))
     return { failure: mNow(msg("Usage limit reached. Choose another model or wait for a reset.")) };
-  const runtimeMode =
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === modelSelection.instanceId,
+  );
+  const runtimeMode = savedRuntimeMode(
     settings.runtimeMode !== undefined &&
-    managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
+      managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
       ? settings.runtimeMode
-      : defaultNewThreadRuntimeMode(config, project);
+      : defaultNewThreadRuntimeMode(config, project),
+    provider,
+  );
+  const worksRemotely = input.isGitRepo !== false && providerWorksRemotely(provider);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const workspaceMode = worksRemotely
+    ? "worktree"
+    : canWorktree
+      ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+      : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const startFromOrigin =
@@ -391,7 +435,7 @@ export async function startNewChat(input: {
     workspaceMode,
     branch,
     startFromOrigin,
-    ...(workspaceMode === "worktree" && draft.repositories !== null
+    ...(workspaceMode === "worktree" && !worksRemotely && draft.repositories !== null
       ? { repositories: draft.repositories }
       : {}),
     createdAt: new Date().toISOString(),

@@ -14,12 +14,16 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
-import { ThreadId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -34,13 +38,6 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
-
-import {
-  AuthOrchestrationOperateScope,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import { composerContextImportsAtom } from "../../state/use-composer-drafts";
@@ -67,6 +64,7 @@ import {
   scheduleUnusedComposerAttachmentCleanup,
 } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -344,6 +342,15 @@ export function NewTaskDraftScreen(props: {
     ) {
       return null;
     }
+    // A handed share that another project reserved stays in the inbox and resumes there.
+    if (
+      !requireInitialProject &&
+      share.destination &&
+      (selectedProject.environmentId !== share.destination.environmentId ||
+        selectedProject.id !== share.destination.projectId)
+    ) {
+      return null;
+    }
     return {
       flowKey,
       routeKey: currentRoute.key,
@@ -495,7 +502,8 @@ export function NewTaskDraftScreen(props: {
         return;
       }
 
-      if (projects.length > 0 && !hasExplicitProject) {
+      // The route screen already waited for a share's environment, so its project is gone.
+      if ((projects.length > 0 || props.incomingShareId) && !hasExplicitProject) {
         // oxlint-disable-next-line react/set-state-in-effect -- A missing initial project needs a picker only until the draft has its own selection.
         setIsReturningToProjectPicker(true);
       }
@@ -520,7 +528,7 @@ export function NewTaskDraftScreen(props: {
       return;
     }
     if (selection.kind === "select") {
-      setProject(selection.project);
+      setProject(readNewThreadProject(selection.project));
       return;
     }
     if (selection.kind === "dismiss") {
@@ -593,6 +601,7 @@ export function NewTaskDraftScreen(props: {
     {
       workspaceMode: flow.workspaceMode,
       worktreePath: flow.selectedWorktreePath,
+      worksRemotely: flow.worksRemotely,
     },
     m,
   );
@@ -610,7 +619,7 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
-  async function handleStart(): Promise<import("@t3tools/contracts").MessageId | null> {
+  async function handleStart(): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
     if (
@@ -637,14 +646,17 @@ export function NewTaskDraftScreen(props: {
         draft.modelSelection ?? null,
         selectedProject.id,
       ) ?? flow.selectedModel;
-    const workspaceSelection = flow.resolveWorkspaceSelection(draft.workspaceSelection);
+    if (!modelSelection) return null;
+    const workspaceSelection = flow.resolveWorkspaceSelection(
+      draft.workspaceSelection,
+      modelSelection.instanceId,
+    );
     const workspaceMode = workspaceSelection.mode;
     const selectedBranchName = workspaceSelection.branch;
     const initialMessageText = draft.text.trim();
 
     if (
       attachmentBlockReason !== null ||
-      !modelSelection ||
       selectionOut(selectedProject.environmentId, modelSelection) ||
       (initialMessageText.length === 0 && draft.attachments.length === 0) ||
       flow.submitting ||
@@ -753,7 +765,9 @@ export function NewTaskDraftScreen(props: {
           ? gt`Starting the thread…`
           : flow.workspaceMode === "worktree" &&
               (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
-            ? gt`Choose a base branch before creating a worktree.`
+            ? flow.worksRemotely
+              ? gt`Choose branch`
+              : gt`Choose a base branch before creating a worktree.`
             : null
       : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
@@ -936,29 +950,43 @@ export function NewTaskDraftScreen(props: {
 
   const startsNewWorktree = flow.workspaceMode === "worktree";
   const offersRepositoryChoice =
-    startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
+    startsNewWorktree && !flow.worksRemotely && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
   const workspaceControls = (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
-      <ComposerInlineControl
-        accessibilityHint={
-          flow.workspaceMode === "local"
-            ? gt`Switches to a new worktree`
-            : gt`Switches to the current checkout`
-        }
-        accessibilityLabel={workspaceLabel}
-        disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
-        renderIcon={(size) => (
-          <NewTaskWorkspaceIcon
-            workspaceMode={flow.workspaceMode}
-            worktreePath={flow.selectedWorktreePath}
-            size={size}
+      {flow.worksRemotely ? (
+        <View className="min-h-8 shrink-0 flex-row items-center gap-1.5 px-2">
+          <SymbolView
+            name="cloud"
+            size={16}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
           />
-        )}
-        label={workspaceLabel}
-        maxWidth="100%"
-        onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
-        showChevron={false}
-      />
+          <Text className="text-sm text-foreground-muted">{workspaceLabel}</Text>
+        </View>
+      ) : (
+        <ComposerInlineControl
+          accessibilityHint={
+            flow.workspaceMode === "local"
+              ? gt`Switches to a new worktree`
+              : gt`Switches to the current checkout`
+          }
+          accessibilityLabel={workspaceLabel}
+          disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
+          renderIcon={(size) => (
+            <NewTaskWorkspaceIcon
+              workspaceMode={flow.workspaceMode}
+              worktreePath={flow.selectedWorktreePath}
+              size={size}
+            />
+          )}
+          label={workspaceLabel}
+          maxWidth="100%"
+          onPress={() =>
+            flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")
+          }
+          showChevron={false}
+        />
+      )}
 
       {offersRepositoryChoice ? (
         <View className="min-w-0 shrink">
@@ -1001,6 +1029,14 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       )}
+      {flow.worksRemotely ? (
+        <Text className="w-full px-2 text-xs text-foreground-muted">
+          <T>
+            Works on a copy of the repository in the provider's cloud. Push the commits it needs
+            first.
+          </T>
+        </Text>
+      ) : null}
     </View>
   );
 
@@ -1086,7 +1122,12 @@ export function NewTaskDraftScreen(props: {
       <ThreadScreenBinding
         environmentId={selectedProject.environmentId}
         header={
-          <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
+          <DraftThreadHeader
+            thread={thread}
+            project={selectedProject}
+            cwd={flow.workspaceCwd}
+            worksRemotely={flow.worksRemotely}
+          />
         }
         draftMode={{
           content: heroViewport,

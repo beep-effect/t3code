@@ -2,17 +2,14 @@ import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-label
 import {
   clampManagedRuntimeMode,
   type ManagedPolicySummary,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import {
-  updateComposerDraftSettings,
-  useComposerDraftSettings,
-} from "../../state/use-composer-drafts";
+import { updateComposerDraftSettings } from "../../state/use-composer-drafts";
 import { runtimeModeChoicesForSupportedModes } from "./thread-settings-options";
 
 /**
@@ -21,14 +18,14 @@ import { runtimeModeChoicesForSupportedModes } from "./thread-settings-options";
  */
 export function ManagedRuntimeModeNotice(props: {
   readonly threadKey: string;
-  readonly threadRuntimeMode: RuntimeMode;
+  /** The mode the next message runs in. */
+  readonly runtimeMode: RuntimeMode;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
   readonly policy: ManagedPolicySummary | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const draftSettings = useComposerDraftSettings(props.threadKey);
-  const runtimeMode = draftSettings.runtimeMode ?? props.threadRuntimeMode;
+  const { runtimeMode } = props;
   const denial = managedRuntimeModeDenial(props.policy, runtimeMode, messages);
   if (denial === undefined) return null;
   const choices = runtimeModeChoicesForSupportedModes(props.supportedRuntimeModes);

@@ -1,11 +1,8 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
-import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { isAgentMcpServerOff, isMcpStartupFailureObsolete } from "@t3tools/shared/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 
 import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
@@ -104,5 +101,25 @@ describe("resolveAgentTools", () => {
     expect(["figma", "docs", "tracker"].filter((name) => isAgentMcpServerOff(off, name))).toEqual([
       "figma",
     ]);
+  });
+
+  it("drops a startup failure only once settings no longer define its server", () => {
+    const off = { ...settings, disabledAgentMcpServers: ["figma"] };
+    const obsolete = (
+      definedBy: "agent" | "settings" | "project",
+      name: string,
+      project: typeof projectId | null,
+    ) => isMcpStartupFailureObsolete(off, { name, definedBy, projectId: project });
+    expect([
+      obsolete("settings", "removed", null),
+      obsolete("project", "removed", projectId),
+      obsolete("agent", "figma", projectId),
+    ]).toEqual([true, true, true]);
+    expect([
+      // `github` is switched off, and a thread can still switch it on.
+      obsolete("settings", "github", null),
+      obsolete("project", "tracker", projectId),
+      obsolete("agent", "own", projectId),
+    ]).toEqual([false, false, false]);
   });
 });

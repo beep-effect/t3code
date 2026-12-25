@@ -1,17 +1,13 @@
-import {
-  CommandId,
-  MessageId,
-  type OrchestrationV2DomainEvent,
-  type ProviderInstanceId,
-  type RunId,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
+  exhaustedUsageWindow,
   isSpentQuotaMessage,
   resolveUsageLimitFailover,
   type UsageLimitSpentMark,
@@ -28,6 +24,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -40,6 +37,31 @@ const SPENT_QUOTA_COOLDOWN_MINUTES = 6 * 60;
 const FAILOVER_SWEEP_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 const FAILOVER_SWEEP_INTERVAL_MS = 2 * 60 * 1000;
 const REMEMBERED_RUN_IDS = 2_000;
+
+interface SpentMark extends UsageLimitSpentMark {
+  /** When the run failed: a later usage reading with headroom ends the mark. Absent if none can. */
+  readonly failedAtMs?: number;
+}
+
+/**
+ * Whether usage read after `sinceMs` has a window left and none exhausted. Only a full reading
+ * counts: a streamed update dates the snapshot anew but can leave the spent window as it was.
+ */
+function showsHeadroom(provider: ServerProvider, sinceMs: number, nowMs: number) {
+  const limits = provider.usageLimits;
+  return (
+    limits !== undefined &&
+    limits.unavailable === undefined &&
+    Date.parse(usageProbeTime(provider) ?? "") > sinceMs &&
+    limits.windows.some(
+      ({ usedPercent, resetsAt }) =>
+        usedPercent !== undefined &&
+        usedPercent < 100 &&
+        !(resetsAt && Date.parse(resetsAt) <= nowMs),
+    ) &&
+    exhaustedUsageWindow(provider, nowMs) === undefined
+  );
+}
 
 function remember(seen: Set<RunId>, runId: RunId): void {
   seen.add(runId);
@@ -72,10 +94,33 @@ export const makeFailoverHandler = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
 
-  const spentInstances = new Map<ProviderInstanceId, UsageLimitSpentMark>();
+  const spentInstances = new Map<ProviderInstanceId, SpentMark>();
+  /** Marks a reading ended early, until they would have ended. */
+  const endedEarly = new Map<ProviderInstanceId, SpentMark>();
   const handledRunIds = new Set<RunId>();
   const markedRunIds = new Set<RunId>();
   const inFlightRunIds = new Set<RunId>();
+
+  const clearRecovered = (
+    providers: readonly ServerProvider[],
+    failedInstanceId: ProviderInstanceId,
+    nowMs: number,
+  ) => {
+    for (const marks of [spentInstances, endedEarly]) {
+      for (const [instanceId, { until }] of marks) {
+        if (until !== null && Date.parse(until) <= nowMs) marks.delete(instanceId);
+      }
+    }
+    for (const provider of providers) {
+      const { instanceId } = provider;
+      const mark = spentInstances.get(instanceId);
+      // The failed account is no switch target, and its mark holds the reset its thread waits for.
+      if (instanceId === failedInstanceId || mark?.failedAtMs === undefined) continue;
+      if (!showsHeadroom(provider, mark.failedAtMs, nowMs)) continue;
+      spentInstances.delete(instanceId);
+      endedEarly.set(instanceId, mark);
+    }
+  };
 
   const recordNotice = Effect.fn("UsageLimitFailoverWorker.recordNotice")(function* (input: {
     readonly threadId: ThreadId;
@@ -185,22 +230,31 @@ export const makeFailoverHandler = Effect.gen(function* () {
       const failure = latestRootProviderFailure(latest, turnItems);
       if (failure?.class !== "usage_limit") return;
 
+      const providers = yield* providerRegistry.getProviders;
+      clearRecovered(providers, latest.providerInstanceId, nowMs);
+
       // Marked once a run: the sweep calls this again and must not push the cooldown out.
       if (!markedRunIds.has(runId)) {
         remember(markedRunIds, runId);
-        const previous = spentInstances.get(latest.providerInstanceId);
+        const retried = endedEarly.get(latest.providerInstanceId);
+        const previous = spentInstances.get(latest.providerInstanceId) ?? retried;
         const parsedReset = failure.resetAt ? Date.parse(failure.resetAt) : Number.NaN;
         const reported =
           failure.resetAt && Number.isFinite(parsedReset) && parsedReset > nowMs
             ? failure.resetAt
             : null;
+        const spentQuota = isSpentQuotaMessage(failure.message);
+        // Usage windows say nothing about a spent balance. An account that fails again after a
+        // reading cleared it has a limit its windows don't show, and would be retried in a loop.
+        const readable =
+          !spentQuota &&
+          (previous === undefined || previous.failedAtMs !== undefined) &&
+          retried === undefined;
         const cooldownUntil = DateTime.formatIso(
           DateTime.addDuration(
             now,
             Duration.minutes(
-              isSpentQuotaMessage(failure.message)
-                ? SPENT_QUOTA_COOLDOWN_MINUTES
-                : DEFAULT_SPENT_COOLDOWN_MINUTES,
+              spentQuota ? SPENT_QUOTA_COOLDOWN_MINUTES : DEFAULT_SPENT_COOLDOWN_MINUTES,
             ),
           ),
         );
@@ -214,10 +268,17 @@ export const makeFailoverHandler = Effect.gen(function* () {
             (previous?.resetAt && Number.isFinite(previousResetMs) && previousResetMs > nowMs
               ? previous.resetAt
               : null),
+          ...(readable
+            ? {
+                failedAtMs: Math.max(
+                  previous?.failedAtMs ?? 0,
+                  DateTime.toEpochMillis(latest.completedAt ?? now),
+                ),
+              }
+            : {}),
         });
       }
 
-      const providers = yield* providerRegistry.getProviders;
       const decision = resolveUsageLimitFailover({
         pools: failover.pools,
         failedInstanceId: latest.providerInstanceId,

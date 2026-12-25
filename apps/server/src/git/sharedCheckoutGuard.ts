@@ -1,14 +1,13 @@
-import {
-  GitCommandError,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { isNetworkPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Semaphore from "effect/Semaphore";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -64,12 +63,42 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const projectService = yield* ProjectService.ProjectService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   // Archiving does not stop a run, so archived threads can still be working. Fails open.
   const activeSnapshot = yield* threadManagement
     .getShellSnapshot({ activityCandidatesOnly: true })
     .pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] })));
-  const activeThreads = [...activeSnapshot.threads, ...activeSnapshot.archivedThreads].filter(
-    (thread) => (thread.activityRunStatus ?? null) !== null,
+  // Switching a running turn to a cloud agent changes the thread's provider at once, but the local
+  // agent keeps editing this folder until it has stopped.
+  const worksElsewhere = Effect.fnUntraced(
+    function* (thread: OrchestrationV2ThreadShell) {
+      if (!(yield* ProviderAdapterRegistry.worksOutsideCheckout(adapters, thread))) return false;
+      const { runs, providerThreads, providerTurns } = yield* threadManagement.getThreadRecords(
+        thread.id,
+        ["runs", "providerThreads", "providerTurns"],
+        {
+          runningProviderTurnsOnly: true,
+          runStatuses: ["preparing", "starting", "running", "waiting"],
+        },
+      );
+      return yield* Effect.forEach(
+        [
+          // A run that is still starting has no provider turn yet.
+          ...runs,
+          ...providerThreads.filter((agent) =>
+            providerTurns.some((turn) => turn.providerThreadId === agent.id),
+          ),
+        ],
+        (agent) => ProviderAdapterRegistry.worksOutsideCheckout(adapters, agent),
+      ).pipe(Effect.map((outside) => !outside.includes(false)));
+    },
+    Effect.orElseSucceed(() => false),
+  );
+  const activeThreads = yield* Effect.filter(
+    [...activeSnapshot.threads, ...activeSnapshot.archivedThreads].filter(
+      (thread) => (thread.activityRunStatus ?? null) !== null,
+    ),
+    (thread) => worksElsewhere(thread).pipe(Effect.map((elsewhere) => !elsewhere)),
   );
   if (activeThreads.length === 0) return;
   // Touching a network path from Windows signs in to its host, so those stay as written.

@@ -6,15 +6,22 @@ import {
   writeTextToClipboard,
 } from "../hooks/useCopyToClipboard";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+import {
+  CloudIcon,
+  FolderGit2Icon,
+  FolderGitIcon,
+  FolderIcon,
+  PlusIcon,
+  ScaleIcon,
+} from "lucide-react";
 import {
   Fragment,
   type Ref,
@@ -47,6 +54,8 @@ import { useProject } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
+  CLOUD_WORKSPACE_DESCRIPTION,
+  CLOUD_WORKSPACE_LABEL,
   type EnvMode,
   type EnvironmentOption,
   type PreviousWorktreeSeed,
@@ -142,6 +151,8 @@ interface BranchToolbarProps {
   /** The machine row is hidden, so the workspace row shows even for a folder with no worktrees. */
   machineRowHidden?: boolean;
   forceNewWorktree?: boolean;
+  /** The agent works on a clone in its provider's cloud, so no local checkout is offered. */
+  worksInCloud?: boolean;
   ref?: Ref<BranchToolbarHandle>;
   environmentId: EnvironmentId;
   threadId: ThreadId;
@@ -211,6 +222,7 @@ interface RunContextSelectorProps {
   badgeWorkspaceMode?: boolean;
   workspaceRoot?: string;
   forceNewWorktree: boolean;
+  worksInCloud: boolean;
   /** False when the folder has no repository a worktree could come from. */
   offersWorkspaceModes: boolean;
   autoEnvironmentLabel?: string | undefined;
@@ -237,6 +249,7 @@ const RunContextSelector = memo(function RunContextSelector({
   badgeWorkspaceMode = false,
   workspaceRoot,
   forceNewWorktree: requestedForceNewWorktree,
+  worksInCloud,
   offersWorkspaceModes,
   autoEnvironmentLabel,
   onAutoEnvironment,
@@ -273,31 +286,40 @@ const RunContextSelector = memo(function RunContextSelector({
   // A folder no worktree can come from runs threads in place, whatever mode was requested.
   const forceNewWorktree = offersWorkspaceModes && requestedForceNewWorktree;
   const effectiveEnvMode = offersWorkspaceModes ? requestedEnvMode : "local";
-  const WorkspaceIcon =
-    effectiveEnvMode === "worktree"
+  const WorkspaceIcon = worksInCloud
+    ? CloudIcon
+    : effectiveEnvMode === "worktree"
       ? FolderGit2Icon
       : activeWorktreePath && offersWorkspaceModes
         ? FolderGitIcon
         : FolderIcon;
-  const workspaceLabel = forceNewWorktree
-    ? resolveEnvModeLabel("worktree", m)
-    : envModeLocked
-      ? resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)
-      : effectiveEnvMode === "worktree"
-        ? resolveEnvModeLabel("worktree", m)
-        : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
+  const workspaceLabel = worksInCloud
+    ? m(CLOUD_WORKSPACE_LABEL)
+    : forceNewWorktree
+      ? resolveEnvModeLabel("worktree", m)
+      : envModeLocked
+        ? resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)
+        : effectiveEnvMode === "worktree"
+          ? resolveEnvModeLabel("worktree", m)
+          : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
   const isPanel = mode !== "toolbar";
   const showMachineMenu = mode !== "workspace" && (showEnvironmentPicker || addTargets.length > 0);
   const showWorkspaceMenu =
-    mode !== "machine" && offersWorkspaceModes && (mode === "toolbar" || !forceNewWorktree);
+    mode !== "machine" &&
+    offersWorkspaceModes &&
+    !worksInCloud &&
+    (mode === "toolbar" || !forceNewWorktree);
   const isLocked =
-    envLocked || (mode === "machine" ? !showMachineMenu : envModeLocked || !showWorkspaceMenu);
+    envLocked ||
+    (mode === "machine" || (mode === "toolbar" && worksInCloud)
+      ? !showMachineMenu
+      : envModeLocked || !showWorkspaceMenu);
   const showEnvironmentIndicator = mode === "machine" || (mode === "toolbar" && showToolbarMachine);
   const machineLabel = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
   const context = showEnvironmentIndicator ? machineLabel : workspaceLabel;
   const panelLabel = isPanel ? gt`Run context: ${{ context }}` : undefined;
   const workspacePath =
-    forceNewWorktree || (effectiveEnvMode === "worktree" && !activeWorktreePath)
+    worksInCloud || forceNewWorktree || (effectiveEnvMode === "worktree" && !activeWorktreePath)
       ? null
       : (activeWorktreePath ?? workspaceRoot);
   const handleContextMenu = (event: ReactMouseEvent) => {
@@ -309,11 +331,19 @@ const RunContextSelector = memo(function RunContextSelector({
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
       label={
-        isPanel
-          ? forceNewWorktree
-            ? gt`Each model starts in its own worktree.`
-            : (workspacePath ?? workspaceLabel)
-          : workspaceLabel
+        worksInCloud ? (
+          m(CLOUD_WORKSPACE_DESCRIPTION)
+        ) : isPanel ? (
+          forceNewWorktree ? (
+            gt`Each model starts in its own worktree.`
+          ) : workspacePath ? (
+            <bdi dir="ltr">{workspacePath}</bdi>
+          ) : (
+            workspaceLabel
+          )
+        ) : (
+          workspaceLabel
+        )
       }
     >
       <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
@@ -735,6 +765,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   badgeWorkspaceMode = false,
   machineRowHidden = false,
   forceNewWorktree = false,
+  worksInCloud = false,
   ref,
   environmentId,
   threadId,
@@ -768,11 +799,12 @@ export const BranchToolbar = memo(function BranchToolbar({
   // The composer retains resolved thread details while bootstrap cleanup can remove its shell.
   const activeProjectRef = scopeProjectRef(environmentId, projectId);
   const activeProject = useProject(activeProjectRef);
-  const activeWorktreePath = forceNewWorktree ? null : worktreePath;
-  const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
+  const startsFromBranch = forceNewWorktree || worksInCloud;
+  const activeWorktreePath = startsFromBranch ? null : worktreePath;
+  const effectiveEnvMode = startsFromBranch ? "worktree" : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
-  const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
+  const canUsePreviousWorktree = !isServerThread && !envModeLocked && !startsFromBranch;
   const previousWorktreeSeed = useAtomValue(
     canUsePreviousWorktree
       ? previousWorktreeSeedAtomFamily(
@@ -834,7 +866,10 @@ export const BranchToolbar = memo(function BranchToolbar({
   if (!activeProject) return null;
 
   const startsNewWorktree =
-    showGitControls && effectiveEnvMode === "worktree" && activeWorktreePath === null;
+    showGitControls &&
+    !worksInCloud &&
+    effectiveEnvMode === "worktree" &&
+    activeWorktreePath === null;
   const offersRepositoryChoice =
     startsNewWorktree &&
     !isServerThread &&
@@ -843,6 +878,7 @@ export const BranchToolbar = memo(function BranchToolbar({
 
   const runContextProps = {
     forceNewWorktree,
+    worksInCloud,
     offersWorkspaceModes: showGitControls,
     workspaceRoot: activeProject.workspaceRoot,
     autoEnvironmentLabel,
@@ -891,6 +927,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           <BranchToolbarBranchSelector
             displayMode="panel"
             forceNewWorktree={forceNewWorktree}
+            worksInCloud={worksInCloud}
             className="w-full"
             environmentId={environmentId}
             threadId={threadId}
@@ -952,6 +989,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           {showGitControls ? (
             <BranchToolbarEnvModeSelector
               forceNewWorktree={forceNewWorktree}
+              worksInCloud={worksInCloud}
               envLocked={envModeLocked}
               effectiveEnvMode={effectiveEnvMode}
               activeWorktreePath={activeWorktreePath}
@@ -987,6 +1025,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       ) : (
         <BranchToolbarBranchSelector
           forceNewWorktree={forceNewWorktree}
+          worksInCloud={worksInCloud}
           ref={branchSelectorRef}
           className="min-w-0 flex-initial justify-end @xl/composer-surface:ml-auto"
           environmentId={environmentId}

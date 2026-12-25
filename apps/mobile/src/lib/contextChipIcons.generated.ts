@@ -41,8 +41,16 @@ export const PROVIDER_CHIP_ICONS: Readonly<
     source: require("../../assets/context-chip-icons/provider-cursor.png"),
     tintsIcon: true,
   },
+  cursorCloud: {
+    source: require("../../assets/context-chip-icons/provider-cursorCloud.png"),
+    tintsIcon: true,
+  },
   fx: {
     source: require("../../assets/context-chip-icons/provider-fx.png"),
+    tintsIcon: true,
+  },
+  githubCopilot: {
+    source: require("../../assets/context-chip-icons/provider-githubCopilot.png"),
     tintsIcon: true,
   },
   kiro: {

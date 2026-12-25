@@ -4,6 +4,7 @@ import {
   fillNewTaskWorkspaceBranch,
   filterNewTaskBranches,
   resolveNewTaskBranchWorktreePath,
+  resolveNewTaskDraftWorkspace,
   resolveNewTaskWorkspaceSelection,
 } from "./new-task-context-presentation";
 
@@ -78,5 +79,29 @@ describe("filterNewTaskBranches", () => {
         { name: "feature/ΟΣΑ" },
       ]);
     }
+  });
+});
+
+describe("resolveNewTaskDraftWorkspace for a cloud agent", () => {
+  it("never sends the draft's existing worktree or repositories", () => {
+    expect(
+      resolveNewTaskDraftWorkspace({
+        selection: {
+          mode: "local",
+          branch: "feature",
+          worktreePath: "/worktrees/feature",
+          startFromOrigin: true,
+          repositories: ["api"],
+          cloudBranch: "release",
+        },
+        canChooseWorkspace: true,
+        defaultMode: "local",
+        defaultModeSettled: true,
+        isGitRepo: true,
+        branches: [],
+        projectCwd: "/repo",
+        worksRemotely: true,
+      }),
+    ).toEqual({ mode: "worktree", branch: "release", worktreePath: null, startFromOrigin: true });
   });
 });

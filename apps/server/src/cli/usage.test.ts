@@ -1,23 +1,19 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
+import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CLIENT_CAPABILITIES_QUERY_PARAM,
-  DEFAULT_SERVER_SETTINGS,
-  AuthDiagnosticsReadScope,
-  AuthOrchestrationReadScope,
-  EnvironmentId,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  UsageDay,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
-  UsageLimitSourceId,
-  UsageTokenTotals,
-  ServerConfig,
-  type UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { UsageDay, UsageTokenTotals, type UsageSummary } from "@t3tools/contracts/usage";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -246,6 +242,16 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
         );
         return;
       }
+      if (request.tag === "server.refreshProviders") {
+        socket.send(
+          encodeJson({
+            _tag: "Exit",
+            requestId: request.id,
+            exit: { _tag: "Success", value: { providers: [] } },
+          }),
+        );
+        return;
+      }
       if (streamConfig) {
         socket.send(
           encodeJson({
@@ -412,6 +418,24 @@ describe("t3 usage", () => {
           ["subscribeServerConfig"],
         );
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+  it.effect("refreshes only usage limits before reading them, with the same read scope", () =>
+    Effect.gen(function* () {
+      const { baseDir, requests, sessions } = yield* setupServer(true);
+      yield* runCli(["usage", "limits", "--refresh", "--base-dir", baseDir]);
+      const output = yield* decodeLimits((yield* TestConsole.logLines).join("\n"));
+      assert.equal(output.accounts.length, 2);
+      assert.deepEqual(
+        sessions.map((session) => session.scopes),
+        [[AuthOrchestrationReadScope]],
+      );
+      const sent = requests.filter((r) => r._tag === "Request");
+      assert.deepEqual(
+        sent.map((r) => r.tag),
+        ["server.refreshProviders", "subscribeServerConfig"],
+      );
+      assert.deepEqual(sent[0]?.payload, { limitsOnly: true });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
   it.effect("reads token totals over RPC without double-counting reasoning", () =>
     Effect.gen(function* () {

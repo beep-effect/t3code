@@ -1,4 +1,5 @@
-import { EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET, ThreadId } from "@t3tools/contracts";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
@@ -131,6 +132,17 @@ describe("resolveMessageMedia", () => {
       alt: "Blocked",
     });
   });
+
+  it.each(["./assets/logo.png", "/workspace/after.png", "/workspace/demo.mp4"])(
+    "never reads a cloud agent's %s from the host",
+    (path) => {
+      const context = { ...baseContext, worksRemotely: true };
+      expect(resolveMessageMedia(path, "Media", context)).toEqual({
+        kind: "unavailable",
+        alt: "Media",
+      });
+    },
+  );
 
   it("routes video embeds and non-media workspace file embeds appropriately", () => {
     expect(resolveMessageMedia("/tmp/recording.mp4", "Demo", baseContext)).toMatchObject({

@@ -1,13 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import {
-  CommandId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -63,6 +57,7 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -88,7 +83,8 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     prefix: "t3-launch-test-",
     name: "thread-launch",
     baseDir: options.workspaceRoot,
-    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    adapterRegistry:
+      options.adapterRegistry ?? ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
     ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
   });
   const overrides = Layer.mergeAll(
@@ -358,6 +354,97 @@ it.live(
         });
       }),
     ),
+);
+
+it.live("an agent in its provider's cloud gets a branch to start from and no local checkout", () =>
+  withGitRepo("launch-cloud-", ({ tmp, repo, git }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(
+        [
+          {
+            ...codexAdapter,
+            getCapabilities: () =>
+              Effect.succeed({
+                ...CodexProviderCapabilities,
+                checkpointing: {
+                  ...CodexProviderCapabilities.checkpointing,
+                  appCanCheckpointFilesystem: false,
+                },
+              }),
+          },
+        ],
+        { continuationKeys: {} },
+      ),
+    });
+    return Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const worktree = path.join(tmp, "feature");
+      const detached = path.join(tmp, "detached");
+      const origin = path.join(tmp, "origin.git");
+      for (const args of [
+        ["init", "--bare", origin],
+        ["remote", "add", "origin", origin],
+        ["push", origin, "main", "main:unfetched"],
+        ["update-ref", "refs/remotes/origin/main", "main"],
+        ["branch", "unfetched"],
+        ["branch", "local-only"],
+        ["worktree", "add", "-b", "feature", worktree],
+        ["worktree", "add", "--detach", detached],
+      ]) {
+        yield* git.execute({ operation: "launch-test", cwd: repo, args });
+      }
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const start = Effect.fnUntraced(function* (
+        name: string,
+        workspace: ThreadLaunch.ThreadLaunchInput["workspaceStrategy"],
+      ) {
+        const { threadId } = yield* launches.launch(
+          launchInput({ command: `command:launch:cloud:${name}`, workspace }),
+        );
+        const { branch, worktreePath } = (yield* threads.getThreadProjection(threadId)).thread;
+        return { branch, worktreePath };
+      });
+
+      assert.deepEqual(
+        yield* start("remote", { type: "worktree", baseRef: "main", startFromOrigin: true }),
+        { branch: "origin/main", worktreePath: null },
+      );
+      assert.deepEqual(
+        yield* start("unfetched", {
+          type: "worktree",
+          baseRef: "unfetched",
+          startFromOrigin: true,
+        }),
+        { branch: "origin/unfetched", worktreePath: null },
+      );
+      assert.deepEqual(
+        yield* start("local", { type: "worktree", baseRef: "local-only", startFromOrigin: true }),
+        { branch: "local-only", worktreePath: null },
+      );
+      assert.deepEqual(
+        yield* start("folder", { type: "existing_worktree", worktreePath: worktree }),
+        { branch: "feature", worktreePath: null },
+      );
+      assert.deepEqual(yield* start("head", { type: "worktree", baseRef: "HEAD" }), {
+        branch: "main",
+        worktreePath: null,
+      });
+      // The detached commit is the starting point, but the folder is not the agent's to set up.
+      const { threadId } = yield* launches.launch(
+        launchInput({
+          command: "command:launch:cloud:detached",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: detached },
+        }),
+      );
+      const { runs, thread } = yield* preparationSettled(threadId);
+      assert.equal(runs[0]?.status, "starting");
+      assert.equal(thread.worktreePath, detached);
+      assert.equal(fixture.setupCalls.length, 0);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
 );
 
 it.live("an agent's launch never starts work above the modes it asks for", () =>
@@ -671,6 +758,91 @@ it.live(
     ),
 );
 
+it.live.each([
+  // The agent already works in the worktree, so its packages must still finish installing.
+  {
+    name: "leaves a background setup script running",
+    holdsAgent: false,
+    expected: { phase: "done", script: "done", keepsWorktree: true },
+  },
+  {
+    name: "cancels a setup script the agent waits for",
+    holdsAgent: true,
+    expected: { phase: "cancelled", script: "skipped", keepsWorktree: false },
+  },
+])("Stop $name", ({ holdsAgent, expected }) =>
+  withGitRepo("launch-stop-setup-", ({ repo }) =>
+    Effect.gen(function* () {
+      const scriptStarted = yield* Deferred.make<void>();
+      const scriptExited = yield* Deferred.make<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: ({ worktreePath }) =>
+          Effect.succeed({
+            status: "started" as const,
+            scriptId: "install",
+            scriptName: "Install",
+            scriptCommand: "npm install",
+            terminalId: "setup-install",
+            cwd: worktreePath,
+            async: !holdsAgent,
+            completion: Deferred.succeed(scriptStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(scriptExited)),
+              Effect.as({ exitCode: 0, durationMs: 0 }),
+            ),
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const { threadId, projection } = yield* launches.launch(
+          launchInput({
+            command: "command:launch:stop-setup",
+            thread: "thread:stop-setup",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* Deferred.await(scriptStarted);
+        if (!holdsAgent) {
+          assert.equal((yield* preparationSettled(threadId)).runs[0]?.status, "starting");
+        }
+        yield* threads.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("command:stop-setup"),
+          threadId,
+          runId: projection.runs[0]!.id,
+        });
+        yield* threads.streamStoredEventsFrom({ threadId }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              (event.payload.status === "interrupted" || event.payload.status === "cancelled"),
+          ),
+          Stream.runHead,
+        );
+        if (!holdsAgent) yield* Deferred.succeed(scriptExited, undefined);
+        const setup = yield* tracker.stream({ threadId }).pipe(
+          Stream.filter((snapshot) => snapshot !== null && snapshot.phase !== "running"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(
+          {
+            phase: setup!.phase,
+            script: setup!.stages.find((stage) => stage.id === "setup-script")!.status,
+            keepsWorktree: thread.worktreePath !== null,
+          },
+          expected,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 const launchInExistingTaskFolder = <E>(
   prefix: string,
   run: (folder: {
@@ -770,6 +942,64 @@ it.live("a thread on one checkout of a task folder renames only that checkout", 
       assert.equal(yield* current(api), "generated-branch");
       assert.equal(yield* current(projectPath), branch);
     }),
+  ),
+);
+
+it.live("a chosen thread or task title names the branch without asking a model", () =>
+  withGitRepo("launch-title-branch-", ({ repo }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const workspace = { type: "worktree", baseRef: "main" } as const;
+      const launch = Effect.fnUntraced(function* (name: string, title: string) {
+        const launched = yield* launches.launch({
+          ...launchInput({
+            command: `command:launch:${name}`,
+            thread: `thread:${name}`,
+            message: "Fix the login redirect",
+            workspace,
+          }),
+          title,
+          titleRenamed: true,
+        });
+        return yield* preparationSettled(launched.threadId);
+      });
+      const parent = yield* launch("first", "Expired sessions");
+      assert.equal(parent.thread.branch, "t3/expired-sessions");
+      assert.equal(
+        (yield* launch("second", "Expired sessions")).thread.branch,
+        "t3/expired-sessions-1",
+      );
+      // The start of the prompt was not chosen, so the model still names it.
+      assert.equal((yield* launch("prompt", "Fix the login")).thread.branch, "generated-branch");
+
+      const delegate = Effect.fnUntraced(function* (name: string, title?: string) {
+        const run = parent.runs[0]!;
+        const commandId = CommandId.make(`command:delegate:${name}`);
+        const { storedEvents } = yield* threads.dispatch({
+          type: "delegated_task.request",
+          commandId,
+          parentThreadId: parent.thread.id,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Check how long a session lasts",
+          ...(title === undefined ? {} : { title }),
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: workspace,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const child = storedEvents.flatMap(({ event }) =>
+          event.type === "run.created" ? [event.payload] : [],
+        )[0]!;
+        yield* launches.prepareRun({ commandId, threadId: child.threadId, runId: child.id });
+        return (yield* preparationSettled(child.threadId)).thread.branch;
+      });
+      assert.equal(yield* delegate("titled", "Session length"), "t3/session-length");
+      assert.equal(yield* delegate("untitled"), "generated-branch-1");
+    }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer)),
   ),
 );
 

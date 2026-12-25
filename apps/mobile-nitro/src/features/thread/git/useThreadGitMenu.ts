@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
+import { compactBranchLabel, resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
+import type { ThreadOutline } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
@@ -14,8 +14,8 @@ import {
   threadPullRequestKeyOf,
   truncateEnd,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -44,47 +44,6 @@ import {
   termKind,
   useThreadGit,
 } from "./threadGit.ts";
-
-const REGIONAL_INDICATOR = /^\p{RI}$/u;
-const EMOJI_SEQUENCE =
-  /\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*(?:\u200d\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*)*/gu;
-
-// Regional indicators pair into flags from the start of their run, so an odd
-// count before the offset means it falls inside a flag.
-function splitsFlag(value: string, offset: number): boolean {
-  let before = 0;
-  while (REGIONAL_INDICATOR.test(value.slice(offset - 2 * before - 2, offset - 2 * before))) {
-    before += 1;
-  }
-  return before % 2 === 1 && REGIONAL_INDICATOR.test(value.slice(offset, offset + 2));
-}
-
-/** apps/mobile's compactMenuBranchLabel: long branch names keep their start and end. */
-export function compactBranchLabel(value: string, maxLength = 18): string {
-  if (value.length <= maxLength) return value;
-  const headLength = Math.ceil((maxLength - 1) / 2);
-  const tailStart = value.length - Math.floor((maxLength - 1) / 2);
-  let headEnd = splitsSurrogatePair(value, headLength) ? headLength - 1 : headLength;
-  let tailFrom = splitsSurrogatePair(value, tailStart) ? tailStart + 1 : tailStart;
-  for (const match of value.matchAll(EMOJI_SEQUENCE)) {
-    const start = match.index;
-    if (start >= tailStart) break;
-    const end = start + match[0].length;
-    if (start < headLength && headLength < end) headEnd = start;
-    if (tailStart < end) tailFrom = end;
-  }
-  // Drop a letter whose marks cross the head cut, so the head never grows.
-  if (/^\p{M}/u.test(value.slice(headEnd))) {
-    headEnd = value.slice(0, headEnd).search(/\P{M}?\p{M}*$/u);
-  }
-  if (splitsFlag(value, headEnd)) headEnd -= 2;
-  if (splitsFlag(value, tailFrom)) tailFrom += 2;
-  const marks = /\p{M}*/uy;
-  marks.lastIndex = tailFrom;
-  marks.test(value);
-  tailFrom = marks.lastIndex;
-  return `${value.slice(0, headEnd)}…${value.slice(tailFrom)}`;
-}
 
 export function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver): string {
   if (status === null) return resolve(msg("Checking status"));
@@ -169,7 +128,7 @@ export function quickActionIcon(kind: string, action: string | undefined): strin
  */
 export function useThreadGitMenu(input: {
   readonly threadRef: ScopedThreadRef;
-  readonly projection: ThreadStructure | null;
+  readonly projection: ThreadOutline | null;
   readonly navigation: StackNavigationProp<DetailRoutes>;
   readonly onOpenReview?: () => void;
   readonly onOpenGitOverview?: () => void;
@@ -185,7 +144,7 @@ export function useThreadGitMenu(input: {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
-  const { status, target, shell } = git;
+  const { status, target, shell, worksRemotely } = git;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
   const supportsPullRequestLinks = useAtomValue(
     environmentServerConfigsAtom,
@@ -340,7 +299,7 @@ export function useThreadGitMenu(input: {
       : []),
   ];
   const items: MenuItem[] = [
-    ...(repositoriesOnly
+    ...(repositoriesOnly || worksRemotely
       ? // A worktree thread of such a folder still has a branch: its repositories are on it.
         shell?.branch == null
         ? []
@@ -350,7 +309,7 @@ export function useThreadGitMenu(input: {
               title: compactBranchLabel(shell.branch),
               icon: "point.topleft.down.curvedto.point.bottomright.up",
               disabled: true,
-              subtitle: m(msg("Repository worktrees")),
+              ...(worksRemotely ? {} : { subtitle: m(msg("Repository worktrees")) }),
               onPress: () => {},
             },
           ]
@@ -365,7 +324,7 @@ export function useThreadGitMenu(input: {
           },
         ]),
     ...linkedPrMenuItems,
-    ...(!repositoriesOnly && !linkedPrPlan.quickActionDuplicatesLinkedPr
+    ...(!repositoriesOnly && !worksRemotely && !linkedPrPlan.quickActionDuplicatesLinkedPr
       ? [
           {
             id: "git-quick-action",
@@ -379,15 +338,23 @@ export function useThreadGitMenu(input: {
           },
         ]
       : []),
-    {
-      id: "git-review",
-      title: m(msg("Review changes")),
-      icon: "text.bubble",
-      disabled: !(isRepo || repositoriesOnly),
-      subtitle: repositoriesOnly ? m(msg("Turn diffs")) : m(msg("Turn diffs and worktree changes")),
-      onPress: () =>
-        input.onOpenReview ? input.onOpenReview() : navigation.push("ThreadReview", threadRef),
-    },
+    ...(worksRemotely
+      ? []
+      : [
+          {
+            id: "git-review",
+            title: m(msg("Review changes")),
+            icon: "text.bubble",
+            disabled: !(isRepo || repositoriesOnly),
+            subtitle: repositoriesOnly
+              ? m(msg("Turn diffs"))
+              : m(msg("Turn diffs and worktree changes")),
+            onPress: () =>
+              input.onOpenReview
+                ? input.onOpenReview()
+                : navigation.push("ThreadReview", threadRef),
+          },
+        ]),
     ...(mergeBackTarget !== null && mergeBackRun !== null
       ? [
           {
@@ -399,20 +366,24 @@ export function useThreadGitMenu(input: {
           },
         ]
       : []),
-    {
-      id: "git-more",
-      title: m(msg({ context: "menu item that opens more git actions" })`More`),
-      icon: "ellipsis",
-      subtitle: repositoriesOnly
-        ? m(msg("Repositories"))
-        : tracksRepositories
-          ? m(msg("Commit, branches, repositories"))
-          : m(msg("Commit, files, branches")),
-      onPress: () =>
-        input.onOpenGitOverview
-          ? input.onOpenGitOverview()
-          : navigation.push("GitOverview", threadRef),
-    },
+    ...(worksRemotely
+      ? []
+      : [
+          {
+            id: "git-more",
+            title: m(msg({ context: "menu item that opens more git actions" })`More`),
+            icon: "ellipsis",
+            subtitle: repositoriesOnly
+              ? m(msg("Repositories"))
+              : tracksRepositories
+                ? m(msg("Commit, branches, repositories"))
+                : m(msg("Commit, files, branches")),
+            onPress: () =>
+              input.onOpenGitOverview
+                ? input.onOpenGitOverview()
+                : navigation.push("GitOverview", threadRef),
+          },
+        ]),
   ];
   return {
     title: m(msg("Git controls")),

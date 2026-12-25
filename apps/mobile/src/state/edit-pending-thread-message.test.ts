@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
@@ -19,6 +19,7 @@ vi.mock("./atom-registry", () => ({
     get: (atom: string) => (atom === "dispatching" ? state.dispatching : state.held),
   },
 }));
+vi.mock("./server", () => ({ serverEnvironment: { configValueAtom: () => "config" } }));
 vi.mock("./use-thread-outbox", () => ({
   dispatchingQueuedMessageIdsAtom: "dispatching",
   editingQueuedMessageIdsAtom: "editing",

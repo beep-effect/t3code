@@ -1,5 +1,7 @@
 import { msg, type M } from "gt-i18n";
-import type { ModelSelection, ServerProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { planUsageWindows, windowLimitsModel } from "@t3tools/shared/usageLimits";
 
 const freshnessMs = 5 * 60_000;

@@ -6,11 +6,9 @@ import {
   quotaDeadlines,
   quotaStale,
 } from "@t3tools/client-runtime/providerQuota";
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { limitsRefreshFailedAtom } from "@t3tools/client-runtime/state/usage";
 import { useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";

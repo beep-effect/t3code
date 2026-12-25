@@ -3,9 +3,9 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation } from "@react-navigation/native";
 import { vcsActionLabelText } from "@t3tools/client-runtime/state/vcs";
 import { useGT, useMessages } from "gt-react-native";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { AuthFilesystemReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -21,12 +21,15 @@ export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject;
   readonly cwd: string | null;
+  /** The agent will work on its own clone, so this machine's files are not the thread's files. */
+  readonly worksRemotely: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
   const environmentId = props.thread.environmentId;
-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const canReadFiles =
+    useEnvironmentScope(environmentId, AuthFilesystemReadScope) && !props.worksRemotely;
   const canWriteGit = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const status = useEnvironmentQuery(
     props.cwd ? vcsEnvironment.status({ environmentId, input: { cwd: props.cwd } }) : null,
@@ -52,14 +55,15 @@ export function DraftThreadHeader(props: {
       draft
       title={gt`New thread`}
       subtitle=""
-      hasThreadCwd={props.cwd !== null}
-      cwd={props.cwd}
+      hasThreadCwd={props.cwd !== null && !props.worksRemotely}
+      cwd={props.worksRemotely ? null : props.cwd}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}
       gitControls={{
         environmentId,
         threadId: props.thread.id,
         hasThread: false,
+        worksRemotely: props.worksRemotely,
         tracksRepositories: (props.project.trackedFolders?.length ?? 0) > 0,
         currentBranch: props.thread.branch,
         gitStatus: status.data,

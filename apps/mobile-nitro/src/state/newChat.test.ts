@@ -1,6 +1,6 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
@@ -63,6 +63,7 @@ vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
+vi.mock("./newThreadProject.ts", () => ({ readNewChatSeed: (seed: object) => seed }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
@@ -103,6 +104,7 @@ import {
   restoreUnsentNewChats,
   sendNewChat,
   startNewChat,
+  selectCloudBaseBranch,
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -224,6 +226,13 @@ it("keeps the pull request when the draft switches back to a new worktree", asyn
     workspaceMode: "worktree",
     pullRequestReference,
   });
+});
+
+it("starts a cloud chat from the picked branch instead of the pull request", async () => {
+  selectCloudBaseBranch("release");
+  await send();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ branch: "release" });
+  expect(enqueueNewChat.mock.calls[0]?.[0]).not.toHaveProperty("pullRequestReference");
 });
 
 it("drops the pull request when the project cannot take a worktree", async () => {

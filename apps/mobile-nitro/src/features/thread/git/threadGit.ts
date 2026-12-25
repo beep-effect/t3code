@@ -14,15 +14,18 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type GitRunStackedActionResult,
-  type ScopedThreadRef,
-  type VcsListRefsInput,
-  type VcsRef,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
-import { resolveAutoFeatureBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { Atom, AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  GitRunStackedActionResult,
+  VcsListRefsInput,
+  VcsRef,
+  VcsStatusResult,
+} from "@t3tools/contracts/git";
+import { resolveAutoFeatureBranchName, sanitizeNewRefName } from "@t3tools/shared/git";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -44,6 +47,7 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
   threadEnvironment,
+  threadWorksRemotelyAtom,
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
 import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
@@ -83,7 +87,9 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
   const worktreePath = detailWorktreePath ?? shell?.worktreePath ?? null;
   const workspaceRoot = project?.workspaceRoot || null;
-  const cwd = worktreePath ?? workspaceRoot;
+  const worksRemotely = useAtomValue(threadWorksRemotelyAtom(threadRef));
+  // A cloud agent's branch is not checked out in the project's folder, so no git action applies.
+  const cwd = worksRemotely ? null : (worktreePath ?? workspaceRoot);
   const target: ThreadGitTarget | null =
     cwd === null || workspaceRoot === null || shell === null
       ? null
@@ -118,6 +124,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   return {
     target,
+    worksRemotely,
     shell,
     status,
     statusError,
@@ -309,7 +316,7 @@ export function createThreadWorktree(
           input: {
             cwd: target.workspaceRoot,
             refName: input.baseBranch,
-            newRefName: sanitizeFeatureBranchName(input.newBranch),
+            newRefName: sanitizeNewRefName(input.newBranch),
             path: null,
           },
         },

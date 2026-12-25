@@ -1,11 +1,10 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageLimits,
-  type UsageLimitSourceSnapshot,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageLimits,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 
 import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
@@ -112,6 +111,39 @@ function shown(
 }
 
 describe("resolveThreadDetailsLimits", () => {
+  it("keeps each routed credit account once across multiple windows, including credit-only denials", () => {
+    const credit = { id: "balance", label: "Balance", unit: "usd" as const, remaining: 0 };
+    const limits = limitsAt(10);
+    const creditStatus = { unavailable: { message: "No access" } };
+    const sources = [
+      hub("Hub", [
+        {
+          id: "a.json",
+          limits: {
+            ...limits,
+            windows: [
+              ...limits.windows,
+              { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 30 },
+            ],
+            prepaidCredits: [credit],
+          },
+        },
+        { id: "b.json", limits: { ...unsupported, creditStatus } },
+      ]),
+    ];
+    const resolved = resolveThreadDetailsLimits(
+      instanceId,
+      null,
+      [claudeInstance(unsupported)],
+      sources,
+      now,
+    );
+    expect(
+      resolved?.kind === "pool" && resolved.accounts.map(({ limits }) => limits),
+    ).toMatchObject([{ prepaidCredits: [credit] }, { creditStatus }]);
+    expect(resolved?.kind === "pool" && resolved.windows).toHaveLength(2);
+  });
+
   it("pools only the accounts the hub routes the model to, even of another driver", () => {
     const sources = [
       hub("Hub", [

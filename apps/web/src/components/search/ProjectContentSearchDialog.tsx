@@ -1,5 +1,6 @@
 import { Spinner } from "~/components/ui/spinner";
-import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { ProjectContentMatch } from "@t3tools/contracts/project";
 
 import { plural, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
@@ -9,13 +10,16 @@ import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useAct
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { useThreadWorksRemotely } from "~/hooks/useThreadWorksRemotely";
 import { useProjectContentSearch } from "~/state/queries";
 import {
   contentSearchFileCount,
   groupContentMatches,
 } from "@t3tools/client-runtime/project-content-search";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { readEnvironmentScope } from "~/state/session";
 
+import { CLOUD_FILES_UNAVAILABLE } from "../BranchToolbar.logic";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { ScrollArea } from "../ui/scroll-area";
@@ -57,8 +61,9 @@ function SearchOptionButton(props: {
   );
 }
 
-function EmptyContentSearchDialog() {
+function EmptyContentSearchDialog(props: { readonly worksRemotely: boolean }) {
   const gt = useGT();
+  const messages = useMessages();
   return (
     <CommandPaletteContent
       aria-label={gt`Search project contents`}
@@ -71,7 +76,11 @@ function EmptyContentSearchDialog() {
       value=""
     >
       <p className="m-auto px-6 text-center text-muted-foreground text-sm">
-        <T>Open a project to search its files.</T>
+        {props.worksRemotely ? (
+          messages(CLOUD_FILES_UNAVAILABLE)
+        ) : (
+          <T>Open a project to search its files.</T>
+        )}
       </p>
     </CommandPaletteContent>
   );
@@ -148,7 +157,9 @@ function OpenContentSearchDialog(props: {
       return;
     }
     props.onOpenChange(false);
-    useRightPanelStore.getState().openFile(target.threadRef, match.path, match.lineNumber);
+    useRightPanelStore
+      .getState()
+      .openFile(target.threadRef, projectPanelPath(match.path), match.lineNumber);
   };
   const fileCount = contentSearchFileCount(matches);
   const showSearchStatus =
@@ -271,7 +282,7 @@ function OpenContentSearchDialog(props: {
                   />
                   <span className="font-medium text-foreground">{group.name}</span>
                   {group.directory ? (
-                    <span className="min-w-0 truncate text-muted-foreground">
+                    <span dir="ltr" className="min-w-0 truncate text-muted-foreground">
                       {group.directory}
                     </span>
                   ) : null}
@@ -306,7 +317,7 @@ function OpenContentSearchDialog(props: {
                     >
                       {match.lineNumber}
                     </span>
-                    <span className="min-w-0 flex-1 truncate whitespace-pre">
+                    <span dir="ltr" className="min-w-0 flex-1 truncate whitespace-pre">
                       <HighlightedSearchLine
                         match={match}
                         path={group.path}
@@ -329,14 +340,15 @@ function OpenContentSearchDialog(props: {
 
 export function ProjectContentSearchDialog(props: ProjectContentSearchDialogProps) {
   const target = useActiveProjectTarget();
+  const worksRemotely = useThreadWorksRemotely(target?.threadRef ?? null);
 
-  return target ? (
+  return target && !worksRemotely ? (
     <OpenContentSearchDialog
       key={`${target.environmentId}:${target.cwd}`}
       onOpenChange={props.onOpenChange}
       target={target}
     />
   ) : (
-    <EmptyContentSearchDialog />
+    <EmptyContentSearchDialog worksRemotely={worksRemotely} />
   );
 }

@@ -1,11 +1,8 @@
 import { modelQuota } from "@t3tools/client-runtime/providerQuota";
 import { ModelPickerQuotaDetails, usePickerEmail } from "./ModelPickerQuota";
 import { Popover, PopoverTrigger, PopoverPopup } from "../ui/popover";
-import {
-  type ServerProvider,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
