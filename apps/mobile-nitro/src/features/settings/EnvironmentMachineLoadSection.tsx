@@ -14,6 +14,7 @@ import {
   workloadTokens,
   workloadTokenTotal,
   workloadTurnStatusLabel,
+  workloadUnavailable,
   workloadWindowLabel,
 } from "@t3tools/client-runtime/workload-summary";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -73,11 +74,12 @@ export function EnvironmentMachineLoadSection({
   const locale = useFormattingLocale();
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
+  const connectionPhase = presentation?.connection.phase ?? "offline";
   const access = workloadAccess(
     supported,
     resolveUsageAccess(
       {
-        connectionPhase: presentation?.connection.phase ?? "offline",
+        connectionPhase,
         session: AsyncResult.getOrElse(sessionResult, () => null),
         hasSessionError: sessionResult._tag === "Failure",
       },
@@ -100,6 +102,7 @@ export function EnvironmentMachineLoadSection({
   const [latest, setLatest] = useState(data);
   if (data !== null && data !== latest) setLatest(data);
   const summary = access.canRead ? latest : null;
+  const unavailable = workloadUnavailable(access, connectionPhase, summary !== null, m);
   const error = result._tag === "Failure" ? formatQueryError(result.cause, m) : null;
   const time = (epochMs: number) => periodTime(epochMs, summary?.generatedAt ?? epochMs, locale);
 
@@ -111,8 +114,8 @@ export function EnvironmentMachineLoadSection({
           msg`Covers turns run by ${{ product: "T3 Code" }}. The Usage page also counts work outside it, so the totals differ.`,
         )}
       >
-        {access.message !== null ? (
-          <TextBlock lines={[access.message]} />
+        {unavailable !== null ? (
+          <TextBlock lines={[unavailable]} />
         ) : (
           <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 12 }}>
             <SegmentedControl
@@ -126,7 +129,7 @@ export function EnvironmentMachineLoadSection({
             />
           </View>
         )}
-        {error !== null ? (
+        {unavailable === null && error !== null ? (
           <ProblemRow
             title={m(msg("Could not read the machine load"))}
             reason={error}
@@ -135,7 +138,7 @@ export function EnvironmentMachineLoadSection({
         ) : null}
         {summary !== null ? (
           <Overview summary={summary} time={time} />
-        ) : access.message === null && error === null ? (
+        ) : unavailable === null && error === null ? (
           <Row title={m(msg("Loading…"))} accessory={<ActivityIndicator />} />
         ) : null}
       </GroupedSection>

@@ -13,6 +13,7 @@ import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { mSource, msg, part as gtPart, plural, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import type { EnvironmentConnectionPhase } from "./connection/presentation.ts";
 import type { resolveUsageAccess } from "./state/usageAccess.ts";
 
 const HOUR_MS = 3_600_000;
@@ -45,6 +46,22 @@ export function workloadAccess(
       message: resolve(msg("Update this environment to record machine load.")),
     };
   return { canRead: true, isPending: false, message: null };
+}
+
+/**
+ * What to say instead of loading, or null. A connection that keeps retrying counts as pending, but
+ * may never answer. An answer that arrived before the connection dropped stays.
+ */
+export function workloadUnavailable(
+  access: ReturnType<typeof workloadAccess>,
+  connectionPhase: EnvironmentConnectionPhase,
+  hasSummary: boolean,
+  resolve: M = mSource,
+): string | null {
+  if (access.message !== null) return access.message;
+  if (hasSummary || connectionPhase === "connected" || connectionPhase === "connecting")
+    return null;
+  return resolve(msg("This environment is not connected."));
 }
 
 export interface WorkloadFormat {

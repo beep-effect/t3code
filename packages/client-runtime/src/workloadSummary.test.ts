@@ -1,7 +1,13 @@
 import type { WorkloadEpisode, WorkloadSummary } from "@t3tools/contracts/resourceTelemetry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workloadAccess, workloadCost, workloadReport, workloadTokens } from "./workloadSummary.ts";
+import {
+  workloadAccess,
+  workloadCost,
+  workloadReport,
+  workloadTokens,
+  workloadUnavailable,
+} from "./workloadSummary.ts";
 
 const HOUR = 3_600_000;
 const NO_TOKENS = {
@@ -174,4 +180,20 @@ it("asks only a server that records and grants access", () => {
   expect(
     workloadAccess(true, { canReadDiagnostics: false, isPending: false, error: "No access" }),
   ).toEqual({ canRead: false, isPending: false, message: "No access" });
+});
+
+it("says a machine is not connected instead of loading for as long as it retries", () => {
+  const pending = { canRead: false, isPending: true, message: null };
+  const readable = { canRead: true, isPending: false, message: null };
+  const notConnected = "This environment is not connected.";
+
+  expect(workloadUnavailable(pending, "reconnecting", false)).toBe(notConnected);
+  expect(workloadUnavailable(readable, "offline", false)).toBe(notConnected);
+  expect(workloadUnavailable(pending, "connecting", false)).toBeNull();
+  expect(workloadUnavailable(readable, "connected", false)).toBeNull();
+  // An answer that arrived before the connection dropped stays on screen.
+  expect(workloadUnavailable(readable, "reconnecting", true)).toBeNull();
+  expect(workloadUnavailable({ ...pending, message: "No access" }, "connected", false)).toBe(
+    "No access",
+  );
 });
