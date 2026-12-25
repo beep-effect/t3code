@@ -7,6 +7,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts/environment";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import { WORKLOAD_WINDOW_MAX_MS } from "@t3tools/contracts/resourceTelemetry";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import type { ServerConfig as ServerConfigSnapshot } from "@t3tools/contracts/server";
 import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
@@ -58,6 +59,8 @@ const CalendarDay = UsageDay.check(
     { message: "Expected a valid calendar date (YYYY-MM-DD)." },
   ),
 );
+
+const MAX_HOURS = WORKLOAD_WINDOW_MAX_MS / 3_600_000;
 
 const reportWindow = (window: ServerProviderUsageWindow) => ({
   ...window,
@@ -150,17 +153,18 @@ function usageReport(name: "tokens" | "cost", summary: UsageSummary) {
 
 const runUsage = Effect.fn("cli.usage")(
   function* (
-    name: "limits" | "tokens" | "cost",
+    name: "limits" | "tokens" | "cost" | "load",
     flags: CliAuthLocationFlags & {
       readonly refresh?: boolean;
       readonly since?: Option.Option<UsageDay>;
       readonly until?: Option.Option<UsageDay>;
+      readonly hours?: number;
     },
   ) {
     const today = UsageDay.make(DateTime.formatIsoDate(yield* DateTime.now));
     const sinceDay = flags.since ? Option.getOrElse(flags.since, () => today) : today;
     const untilDay = flags.until ? Option.getOrElse(flags.until, () => today) : today;
-    if (name !== "limits" && sinceDay > untilDay) {
+    if (sinceDay > untilDay) {
       return yield* new UsageCommandError({ message: "--since must not be after --until." });
     }
     const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
@@ -244,6 +248,10 @@ const runUsage = Effect.fn("cli.usage")(
                   });
                 return limitsReport(snapshot, DateTime.formatIso(yield* DateTime.now));
               }
+              if (name === "load")
+                return yield* client[WS_METHODS.serverGetWorkloadSummary]({
+                  windowMs: Duration.toMillis(Duration.hours(flags.hours ?? MAX_HOURS)),
+                });
               const summary = yield* client[WS_METHODS.serverGetUsageSummary]({
                 sinceDay,
                 untilDay,
@@ -323,6 +331,19 @@ export const usageCommand = Command.make("usage").pipe(
         ),
         Command.withHandler((flags) => runUsage(name, flags)),
       ),
+    ),
+    Command.make("load", {
+      baseDir: baseDirFlag,
+      hours: Flag.Int("hours").pipe(
+        Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_HOURS }))),
+        Flag.withDefault(MAX_HOURS),
+        Flag.withDescription(`Hours to look back, 1 to ${MAX_HOURS}. Defaults to ${MAX_HOURS}.`),
+      ),
+    }).pipe(
+      Command.withDescription(
+        "Read when this machine was short of memory, CPU or storage, and which agents and turns were running.",
+      ),
+      Command.withHandler((flags) => runUsage("load", flags)),
     ),
   ]),
 );
