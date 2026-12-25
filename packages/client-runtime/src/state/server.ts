@@ -1886,6 +1886,13 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       },
     }),
+    workloadSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:workload-summary",
+      tag: WS_METHODS.serverGetWorkloadSummary,
+      // The server adds one reading a minute.
+      staleTimeMs: 60_000,
+      refreshIntervalMs: 60_000,
+    }),
     searchAcpRegistry: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:acp-registry:search",
       tag: WS_METHODS.serverSearchAcpRegistry,
