@@ -49,6 +49,8 @@ export {
   voiceAudioGrantSavedKey,
 } from "./destination.ts";
 export {
+  DICTATE_AND_SEND_CUE_TONES,
+  DICTATE_AND_SEND_CUE_VIBRATION,
   DICTATE_AND_SEND_DELAY_MS,
   DictateAndSend,
   transitionDictateAndSend,

@@ -8,6 +8,34 @@ export type DictateAndSendState =
 
 export type DictateAndSendCue = "listening" | "stopped" | "sent" | "cancelled";
 
+/** One short tone sequence per cue, so every client sounds the same. */
+export const DICTATE_AND_SEND_CUE_TONES: Record<
+  DictateAndSendCue,
+  ReadonlyArray<{ readonly hz: number; readonly ms: number }>
+> = {
+  listening: [
+    { hz: 660, ms: 70 },
+    { hz: 880, ms: 90 },
+  ],
+  stopped: [{ hz: 660, ms: 90 }],
+  sent: [
+    { hz: 880, ms: 60 },
+    { hz: 1320, ms: 120 },
+  ],
+  cancelled: [
+    { hz: 440, ms: 90 },
+    { hz: 330, ms: 140 },
+  ],
+};
+
+/** Vibration per cue in milliseconds, alternating on and off. */
+export const DICTATE_AND_SEND_CUE_VIBRATION: Record<DictateAndSendCue, ReadonlyArray<number>> = {
+  listening: [30],
+  stopped: [30, 60, 30],
+  sent: [80],
+  cancelled: [30, 60, 30, 60, 30],
+};
+
 export type DictateAndSendEvent =
   | { readonly type: "toggle"; readonly voicePhase: VoiceInputPhase }
   | { readonly type: "panic" }
