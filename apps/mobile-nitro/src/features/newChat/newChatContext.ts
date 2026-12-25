@@ -102,6 +102,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   const m = useMessages();
   const useLastProject = useAtomValue(preferencesAtom, (p) => p.useLastProjectForNewThreads);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const lastModelSelection = useAtomValue(preferencesAtom, (p) => p.lastModelSelection);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const targets = useAtomValue(newChatTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
@@ -184,7 +185,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
-  const modelSelection = pickedModel ?? defaultNewThreadModel(config, project);
+  const modelSelection = pickedModel ?? defaultNewThreadModel(config, project, lastModelSelection);
   // Unread refs count as a repository here, as they do for the send.
   const worksRemotely =
     !isScratchDraft &&

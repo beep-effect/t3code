@@ -18,6 +18,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
   signsInOutsideApp,
@@ -287,6 +288,7 @@ export function ProviderAccount(props: {
     !active &&
     (signOutOfAgent ||
       (signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true));
+  const signOutBlocked = active ? null : providerSignOutBlocked(provider);
   const agentAction = active ? undefined : provider.auth.action;
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const disabled = pending || authError !== null || discovering || state === null;
@@ -407,6 +409,10 @@ export function ProviderAccount(props: {
     );
   };
   const signOut = async () => {
+    if (signOutBlocked !== null) {
+      await showAlert(m(msg("Can't sign out")), m(signOutBlocked));
+      return;
+    }
     const warning = m(
       msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
     );
@@ -476,7 +482,7 @@ export function ProviderAccount(props: {
               disabled,
             },
           ]),
-    ...(canSignOut
+    ...(canSignOut || signOutBlocked !== null
       ? [
           {
             id: "signOut",
