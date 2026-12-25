@@ -131,9 +131,11 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const normalizeWorkspaceRoot: WorkspacePaths["Service"]["normalizeWorkspaceRoot"] = Effect.fn(
-    "WorkspacePaths.normalizeWorkspaceRoot",
-  )(function* (workspaceRoot, options) {
+  // Untraced: a caller that expects a missing folder catches it, and must not leave a failed span.
+  const normalizeWorkspaceRoot = Effect.fnUntraced(function* (
+    workspaceRoot: string,
+    options?: { readonly createIfMissing?: boolean },
+  ) {
     const normalizedWorkspaceRoot = path.resolve(
       expandHomePath(workspaceRoot, yield* HostProcess.HomeDirectory),
     );

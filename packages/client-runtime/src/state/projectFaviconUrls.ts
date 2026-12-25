@@ -30,7 +30,8 @@ const IDLE_TIME_TO_LIVE = "60 minutes";
 
 /**
  * A project's icon URL in its environment: minted on each new session, renewed on an interval and
- * on `refresh`, resolved against the current HTTP origin. A failed mint keeps the URL shown.
+ * on `refresh`, resolved against the current HTTP origin. A failed mint, or one made while the
+ * project's folder is missing, keeps the URL shown.
  */
 const makeProjectFaviconUrlChanges = (
   target: ProjectFaviconKey,
@@ -52,7 +53,11 @@ const makeProjectFaviconUrlChanges = (
             ? Stream.empty
             : SubscriptionRef.changes(refreshes).pipe(Stream.switchMap(() => mint)),
         ),
-        Stream.filterMap(Option.match({ onNone: () => Result.failVoid, onSome: Result.succeed })),
+        Stream.filterMap((asset) =>
+          Option.isSome(asset) && !asset.value.projectFolderMissing
+            ? Result.succeed(asset.value)
+            : Result.failVoid,
+        ),
       );
       const httpBaseUrls = SubscriptionRef.changes(supervisor.prepared).pipe(
         Stream.map(Option.map((connection) => connection.httpBaseUrl)),
