@@ -15,11 +15,12 @@ import { environmentSession } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { EnvironmentMachineLoadSection } from "./EnvironmentMachineLoadSection.tsx";
 import { selectOnlySettingsEnvironment } from "./EnvironmentPicker.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
 import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
-/** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
+/** apps/mobile's environment detail page: connection, routes, T3 Code updates, providers and machine load. */
 export function EnvironmentScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -103,6 +104,12 @@ export function EnvironmentScreen() {
       ) : null}
       {presentation.serverConfig !== null && !outdated ? (
         <ProvidersSection environmentId={environmentId} />
+      ) : null}
+      {presentation.serverConfig !== null && !outdated ? (
+        <EnvironmentMachineLoadSection
+          environmentId={environmentId}
+          supported={presentation.serverConfig.environment.capabilities.workloadHistory}
+        />
       ) : null}
     </SettingsPage>
   );
