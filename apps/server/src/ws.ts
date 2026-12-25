@@ -198,6 +198,9 @@ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
+import * as PushDevices from "./persistence/PushDevices.ts";
+import * as FcmSender from "./push/FcmSender.ts";
+import { directPushUserId, PushDeviceStoreError } from "@t3tools/contracts/pushDevice";
 import {
   SHELL_EVENT_BATCH_SIZE,
   applyShellStreamWireOptions,
@@ -1275,6 +1278,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverSetTelemetryTier,
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
+  WS_METHODS.serverRegisterPushDevice,
+  WS_METHODS.serverUnregisterPushDevice,
   WS_METHODS.serverRefreshProviders,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
@@ -2325,6 +2330,8 @@ export const layerServerConfigWsRpc = (options: {
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
+      const pushDevices = yield* PushDevices.PushDeviceRepository;
+      const fcmSender = yield* FcmSender.FcmSender;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
@@ -2571,6 +2578,21 @@ export const layerServerConfigWsRpc = (options: {
           Effect.fnUntraced(function* (rule) {
             return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
           }),
+        [WS_METHODS.serverRegisterPushDevice]:
+          /* Request instrumentation already owns the span; keep this helper in that context. */
+          Effect.fnUntraced(function* (device) {
+            yield* pushDevices
+              .upsert(currentSession.sessionId, device)
+              .pipe(Effect.mapError((cause) => new PushDeviceStoreError({ cause })));
+            return {
+              enabled: yield* fcmSender.isConfigured,
+              userId: directPushUserId(device.deviceId),
+            };
+          }),
+        [WS_METHODS.serverUnregisterPushDevice]: ({ deviceId }) =>
+          pushDevices
+            .remove(deviceId)
+            .pipe(Effect.mapError((cause) => new PushDeviceStoreError({ cause }))),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
