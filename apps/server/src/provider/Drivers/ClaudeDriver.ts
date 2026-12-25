@@ -250,8 +250,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             : ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath),
       ),
     );
-    // The token is fixed for this instance, which is rebuilt when its environment changes, so a
-    // refusal stands.
+    // A token without the profile scope is refused every time, so a refusal is kept longer. It still
+    // expires, because an organization or a network can also refuse a good token for a while.
     const setupOrganizations = yield* Cache.makeWith(
       (version: string) =>
         setupToken
@@ -262,7 +262,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       {
         capacity: 1,
         timeToLive: (exit) =>
-          Exit.isSuccess(exit) && exit.value === null ? Duration.infinity : CAPABILITIES_PROBE_TTL,
+          Exit.isSuccess(exit) && exit.value === null ? Duration.hours(6) : CAPABILITIES_PROBE_TTL,
       },
     );
     const resetRetryAt = yield* Ref.make(0);
@@ -622,7 +622,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       accentColor,
       enabled,
       snapshot,
-      invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
+      invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+        Effect.andThen(Cache.invalidateAll(setupOrganizations)),
+      ),
       workspaceRescans: Stream.fromQueue(workspaceRescans),
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.
       runtimeModeLimitsForCwd: (cwd: string) =>
