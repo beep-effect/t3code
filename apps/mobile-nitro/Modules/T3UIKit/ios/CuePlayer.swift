@@ -16,8 +16,8 @@ enum CuePlayer {
       // iOS mutes both while a session records, unless the session asks for them.
       try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
       vibrate(vibration)
-      if let soundID = soundID(frequencies: frequencies, durations: durations) {
-        AudioServicesPlaySystemSound(soundID)
+      if let cue = soundID(frequencies: frequencies, durations: durations) {
+        AudioServicesPlaySystemSound(cue)
       }
     }
   }
