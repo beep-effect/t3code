@@ -7,6 +7,14 @@ import { use, useEffect } from "react";
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
+export const THREAD_STEP_COMMANDS = [
+  "thread.previous",
+  "thread.next",
+  "project.previous",
+  "project.next",
+] as const;
+type ThreadStepCommand = (typeof THREAD_STEP_COMMANDS)[number];
+
 export type HardwareKeyboardCommand =
   | ModelPickerJumpKeybindingCommand
   | ThreadJumpKeybindingCommand
@@ -24,6 +32,9 @@ export type HardwareKeyboardCommand =
   | "copyThreadReference"
   | "toggleSidebar"
   | "cycleHost"
+  | "composer.dictateAndSend"
+  | "thread.settle"
+  | ThreadStepCommand
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
   | "threadJumpRelease";

@@ -2,6 +2,7 @@ import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { threadTitleActions } from "@t3tools/client-runtime/state/thread-list";
 import {
   createContext,
   use,
@@ -23,6 +24,9 @@ import {
 } from "../layout/workspace/workspace-selection-store";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import { useQuietThreadShell, useThreadWorksRemotely } from "../../state/entities";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadShells } from "../../state/threads";
+import { useThreadListActions } from "../home/useThreadListActions";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
 import { CommandPalette } from "./CommandPalette";
@@ -32,6 +36,7 @@ import {
   LOCAL_FOLDER_COMMANDS,
   parseActiveThreadPath,
   subscribeToHardwareKeyboardCommandRegistrations,
+  THREAD_STEP_COMMANDS,
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands";
 import { threadJumpHints } from "./threadKeyboardShortcuts";
@@ -57,6 +62,7 @@ export function HardwareKeyboardCommandProvider({
 }: PropsWithChildren<{ readonly pathname: string }>) {
   const navigation = useNavigation();
   const messages = useMessages();
+  const { settleThread, unsettleThread } = useThreadListActions();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const activeThreadRef = useMemo(() => parseActiveThreadPath(pathname), [pathname]);
@@ -115,12 +121,15 @@ export function HardwareKeyboardCommandProvider({
   );
   const enabledCommands = useMemo(() => {
     const commands = new Set<HardwareKeyboardCommand>(registeredCommands);
-    commands.add("newTask");
+    const terminalOpen = activeThreadRef !== null && pathname.split("/")[4] === "terminal";
+    // Android captures keys ahead of the terminal, where Ctrl+N is the shell's own.
+    if (Platform.OS !== "android" || !terminalOpen) commands.add("newTask");
     commands.add("commandPalette");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
       for (const command of commands) {
         if (command.startsWith("thread.jump.")) commands.delete(command);
       }
+      for (const command of THREAD_STEP_COMMANDS) commands.delete(command);
     }
     if (pathname !== "/" || navigation.canGoBack()) commands.add("back");
     if (activeThreadRef !== null) {
@@ -128,7 +137,8 @@ export function HardwareKeyboardCommandProvider({
       commands.add("agents");
       commands.add("terminal");
       commands.add("review");
-      if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
+      commands.add("thread.settle");
+      if (!terminalOpen) commands.add("copyThreadReference");
     }
     if (worksRemotely) for (const command of LOCAL_FOLDER_COMMANDS) commands.delete(command);
     return [...commands];
@@ -187,6 +197,14 @@ export function HardwareKeyboardCommandProvider({
 
       const thread = parseActiveThreadPath(pathname);
       if (!thread) return;
+      if (command === "thread.settle") {
+        const shell = appAtomRegistry
+          .get(environmentThreadShells.threadShellsAtom)
+          .find((row) => row.id === thread.threadId && row.environmentId === thread.environmentId);
+        if (!shell || threadTitleActions(shell, new Date().toISOString()) === null) return;
+        void (shell.settledOverride === "settled" ? unsettleThread(shell) : settleThread(shell));
+        return;
+      }
       if (command === "files" && !/\/files(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadFiles", thread);
       }
@@ -200,7 +218,16 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [messages, copyTarget, navigation, pathname, showCopyFeedback, worksRemotely],
+    [
+      messages,
+      copyTarget,
+      navigation,
+      pathname,
+      settleThread,
+      showCopyFeedback,
+      unsettleThread,
+      worksRemotely,
+    ],
   );
 
   const palette = useMemo(

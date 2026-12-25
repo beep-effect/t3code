@@ -297,6 +297,18 @@ export function SettingsVoiceRouteScreen() {
             disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
             onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
           />
+          <SettingsSwitchRow
+            label={gt`Dictate and send tones`}
+            subtitle={gt`Play a short tone when the dictate and send shortcut starts, stops, sends or cancels.`}
+            value={
+              !AsyncResult.isSuccess(preferences) ||
+              preferences.value.dictationTonesEnabled !== false
+            }
+            disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+            onValueChange={(dictationTonesEnabled) =>
+              void savePreferences({ dictationTonesEnabled })
+            }
+          />
         </SettingsSection>
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow
