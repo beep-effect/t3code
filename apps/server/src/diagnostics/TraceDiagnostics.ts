@@ -223,10 +223,31 @@ export function makeTraceDiagnosticsAggregator(
     { count: number; failureCount: number; totalDurationMs: number; maxDurationMs: number }
   >();
   const failuresByKey = new Map<string, ServerTraceDiagnosticsFailureSummary>();
+  // Error messages of each span's failed children, by the parent's trace and span id.
+  const failedChildMessages = new Map<string, Set<string>>();
   const latestFailures: ServerTraceDiagnosticsRecentFailure[] = [];
   const slowestSpans: ServerTraceDiagnosticsSpanOccurrence[] = [];
   const latestWarningAndErrorLogs: ServerTraceDiagnosticsLogEvent[] = [];
   const logLevelCounts: Record<string, number> = {};
+
+  const isPassedOnFailure = (
+    span: Readonly<Record<string, unknown>>,
+    traceId: string,
+    spanId: string,
+    message: string,
+  ): boolean => {
+    const parentSpanId = toStringValue(span.parentSpanId);
+    if (parentSpanId) {
+      const parentKey = `${traceId}\0${parentSpanId}`;
+      const messages = failedChildMessages.get(parentKey);
+      if (messages) messages.add(message);
+      else failedChildMessages.set(parentKey, new Set([message]));
+    }
+    const key = `${traceId}\0${spanId}`;
+    const isPassedOn = failedChildMessages.get(key)?.has(message) ?? false;
+    failedChildMessages.delete(key);
+    return isPassedOn;
+  };
 
   const addLine = (line: string) => {
     if (line.trim().length === 0) return;
@@ -274,7 +295,6 @@ export function makeTraceDiagnosticsAggregator(
       exitTag === "Interrupted" ||
       attributes["effect.fiber.interrupted"] === true ||
       (status.code === "1" && status.message === "Interrupted");
-    if (isFailure) failureCount += 1;
     if (isInterrupted) interruptionCount += 1;
 
     const spanSummary = spansByName.get(name) ?? {
@@ -312,12 +332,16 @@ export function makeTraceDiagnosticsAggregator(
       }
     }
 
-    if (isFailure) {
+    const cause = !isFailure
+      ? null
+      : exitTag === "Failure"
+        ? readExitCause(parsed.exit)
+        : (toStringValue(status.message)?.trim() ?? "Failure");
+    // An error fails every span it passes through on its way up. Children are written before their
+    // parent, so only the span where the error began counts. Stack lines differ between those spans.
+    if (cause !== null && !isPassedOnFailure(parsed, traceId, spanId, cause.split("\n", 1)[0]!)) {
+      failureCount += 1;
       endedAt ??= DateTime.makeUnsafe(endedAtMs);
-      const cause =
-        exitTag === "Failure"
-          ? readExitCause(parsed.exit)
-          : (toStringValue(status.message)?.trim() ?? "Failure");
       insertBounded(
         latestFailures,
         { name, durationMs, endedAt, traceId, spanId, cause },
