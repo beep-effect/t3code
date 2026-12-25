@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   workloadAccess,
   workloadCost,
+  workloadEndings,
   workloadPeriodLabel,
   workloadReport,
   workloadTokens,
@@ -205,4 +206,18 @@ it("shows one time for a period within a single minute", () => {
 
   expect(workloadPeriodLabel(period, time)).toBe("minute 1");
   expect(workloadPeriodLabel({ ...period, endedAt: 120_000 }, time)).toBe("minute 1 – minute 2");
+});
+
+describe("workloadEndings", () => {
+  it("says that out-of-memory turns are part of the other endings", () => {
+    const usage = {
+      outcomes: { completed: 13, interrupted: 1, failed: 1, cancelled: 0, oomKilled: 1 },
+    };
+    expect(workloadEndings(usage)).toEqual([
+      { label: "Completed", count: 13 },
+      { label: "Interrupted", count: 1 },
+      { label: "Failed", count: 1 },
+      { label: "Of these, out of memory", count: 1 },
+    ]);
+  });
 });

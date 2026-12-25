@@ -9893,6 +9893,7 @@
   "7c2f5e122192f98b": "Przerwana",
   "eba81c3abf0b6a74": "Niepowodzenie",
   "d657a280a81f7493": "Anulowana",
+  "b25f132010b9a571": "W tym z braku pamięci",
   "18436c87e8033824": "Okres obciążenia maszyny",
   "d8c0507a81e97f12": "Odśwież obciążenie maszyny",
   "3dff36a640e8a749": "Wczytywanie obciążenia maszyny...",
@@ -9926,7 +9927,6 @@
   "c777dcec7fc957e8": ["tokeny: ", ["tokens"]],
   "e7454303587f019c": ["zgłoszone tokeny: ", ["tokens"], ", części brakuje"],
   "d0bb9d9eda33bab5": ["początek: ", ["start"], ", znaleziona jako nieukończona: ", ["end"]],
-  "c452f469fbde88cc": "Brak pamięci",
   "93691618d68db590": "Jak zakończyły się tury",
   "2a5ac9673d540622": "Model",
   "b8a998cadb747e74": [

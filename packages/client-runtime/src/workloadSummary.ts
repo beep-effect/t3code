@@ -342,7 +342,10 @@ export function workloadTurnStatusLabel(status: WorkloadTurnStatus, resolve: M =
   }
 }
 
-/** How many turns ended each way, without the ways none did. */
+/**
+ * How many turns ended each way, without the ways none did. Turns stopped by an
+ * out-of-memory kill come last: they are already counted under one of the endings.
+ */
 export function workloadEndings(
   { outcomes }: Pick<WorkloadUsage, "outcomes">,
   resolve: M = mSource,
@@ -352,6 +355,6 @@ export function workloadEndings(
       label: workloadTurnStatusLabel(status, resolve),
       count: outcomes[status],
     })),
-    { label: resolve(msg("Out of memory")), count: outcomes.oomKilled },
+    { label: resolve(msg("Of these, out of memory")), count: outcomes.oomKilled },
   ].filter(({ count }) => count > 0);
 }

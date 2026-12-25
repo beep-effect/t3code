@@ -4027,7 +4027,7 @@
   "7c2f5e122192f98b": "Przerwana",
   "eba81c3abf0b6a74": "Niepowodzenie",
   "d657a280a81f7493": "Anulowana",
-  "c452f469fbde88cc": "Brak pamięci",
+  "b25f132010b9a571": "W tym z braku pamięci",
   "b153ba11b13829e6": ["Zatwierdź to urządzenie na ", ["host"], ". Pokazuje kod ", ["verificationCode"], "."],
   "f2364cf2e915fb11": "Nie udało się utworzyć dowodu autoryzacji websocket.",
   "fa218ed09d743bea": "Twoje logowanie do chmury się zmieniło. Zaloguj się ponownie, aby autoryzować środowisko.",

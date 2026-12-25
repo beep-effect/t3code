@@ -3738,7 +3738,7 @@
   "7c2f5e122192f98b": "Interrompido",
   "eba81c3abf0b6a74": "Falhou",
   "d657a280a81f7493": "Cancelado",
-  "c452f469fbde88cc": "Sem memória",
+  "b25f132010b9a571": "Destes, por falta de memória",
   "b153ba11b13829e6": ["Aprove este dispositivo em ", ["host"], ". Ele mostra o código ", ["verificationCode"], "."],
   "f2364cf2e915fb11": "Não foi possível criar a prova de autorização do websocket.",
   "fa218ed09d743bea": "Seu login na nuvem mudou. Entre novamente para autorizar o ambiente.",

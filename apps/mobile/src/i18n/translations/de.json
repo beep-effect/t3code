@@ -3766,7 +3766,7 @@
   "7c2f5e122192f98b": "Unterbrochen",
   "eba81c3abf0b6a74": "Fehlgeschlagen",
   "d657a280a81f7493": "Abgebrochen",
-  "c452f469fbde88cc": "Kein Speicher mehr",
+  "b25f132010b9a571": "Davon wegen Speichermangels",
   "b153ba11b13829e6": ["Genehmige dieses Gerät auf ", ["host"], ". Dort wird der Code ", ["verificationCode"], " angezeigt."],
   "f2364cf2e915fb11": "Der Autorisierungsnachweis für die WebSocket-Verbindung konnte nicht erstellt werden.",
   "fa218ed09d743bea": "Deine Cloud-Anmeldung hat sich geändert. Melde dich erneut an, um die Umgebung zu autorisieren.",

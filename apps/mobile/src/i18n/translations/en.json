@@ -3729,7 +3729,7 @@
   "7c2f5e122192f98b": "Interrupted",
   "eba81c3abf0b6a74": "Failed",
   "d657a280a81f7493": "Cancelled",
-  "c452f469fbde88cc": "Out of memory",
+  "b25f132010b9a571": "Of these, out of memory",
   "b153ba11b13829e6": ["Approve this device on ", ["host"], ". It shows code ", ["verificationCode"], "."],
   "f2364cf2e915fb11": "Could not create the websocket authorization proof.",
   "fa218ed09d743bea": "Your cloud sign-in changed. Sign in again to authorize the environment.",

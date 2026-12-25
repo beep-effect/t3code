@@ -3728,7 +3728,7 @@
   "7c2f5e122192f98b": "Interrumpido",
   "eba81c3abf0b6a74": "Fallido",
   "d657a280a81f7493": "Cancelado",
-  "c452f469fbde88cc": "Sin memoria",
+  "b25f132010b9a571": "De ellos, por falta de memoria",
   "b153ba11b13829e6": ["Aprueba este dispositivo en ", ["host"], ". Muestra el código ", ["verificationCode"], "."],
   "f2364cf2e915fb11": "No se pudo crear la prueba de autorización del websocket.",
   "fa218ed09d743bea": "Tu inicio de sesión en la nube cambió. Vuelve a iniciar sesión para autorizar el entorno.",

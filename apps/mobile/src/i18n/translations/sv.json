@@ -3732,7 +3732,7 @@
   "7c2f5e122192f98b": "Avbruten",
   "eba81c3abf0b6a74": "Misslyckad",
   "d657a280a81f7493": "Annullerad",
-  "c452f469fbde88cc": "Slut på minne",
+  "b25f132010b9a571": "Varav på grund av minnesbrist",
   "b153ba11b13829e6": ["Godkänn den här enheten på ", ["host"], ". Den visar koden ", ["verificationCode"], "."],
   "f2364cf2e915fb11": "Kunde inte skapa auktoriseringsbeviset för websocket.",
   "fa218ed09d743bea": "Din molninloggning har ändrats. Logga in igen för att auktorisera miljön.",
