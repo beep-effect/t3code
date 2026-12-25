@@ -13091,15 +13091,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
-        const backgroundTaskLaunch = (
+        const findWorkflowMemberToolCall = Effect.fnUntraced(function* (toolUseId: string) {
+          for (const member of (yield* Ref.get(workflowMemberStates)).values()) {
+            const toolCall = member.toolCalls.get(toolUseId);
+            if (toolCall !== undefined) return toolCall;
+          }
+          return undefined;
+        });
+
+        const backgroundTaskLaunch = Effect.fnUntraced(function* (
           activeContext: ActiveClaudeTurnContext | null,
           toolUseId: string | undefined,
-        ): Pick<OrchestrationV2PendingBackgroundTask, "command" | "itemId" | "sourceThreadId"> => {
+        ) {
           // A background subagent keeps launching shells after the root turn settles.
           const launch =
             toolUseId === undefined
               ? undefined
-              : (activeContext?.toolCalls.get(toolUseId) ?? subagentToolCalls.get(toolUseId));
+              : (activeContext?.toolCalls.get(toolUseId) ??
+                subagentToolCalls.get(toolUseId) ??
+                (yield* findWorkflowMemberToolCall(toolUseId)));
           const command =
             launch?.classification.itemType === "command_execution" ||
             launch?.toolName === "Monitor"
@@ -13114,7 +13124,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }),
             sourceThreadId: launch.threadId,
           };
-        };
+        });
 
         const applyBackgroundTaskRosterMessage = Effect.fnUntraced(function* (input: {
           readonly nativeThreadId: string;
@@ -13159,7 +13169,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (task !== null) {
                 // A foreground command Claude moved to the background first appears here.
                 nextTasks.push({
-                  ...backgroundTaskLaunch(input.activeContext, task.nativeItemId),
+                  ...(yield* backgroundTaskLaunch(input.activeContext, task.nativeItemId)),
                   ...task,
                 });
               }
@@ -13186,7 +13196,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return false;
             }
             yield* upsertPendingBackgroundTask(input.nativeThreadId, {
-              ...backgroundTaskLaunch(input.activeContext, message.tool_use_id),
+              ...(yield* backgroundTaskLaunch(input.activeContext, message.tool_use_id)),
               ...claudePendingBackgroundTask({
                 taskId: message.task_id,
                 taskType: claudeTaskTypeFromSdkMessage(message),
@@ -13660,6 +13670,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
                 if (held.size === 0)
                   heldTurnNotificationsByNativeThread.delete(liveQuery.nativeThreadId);
+              }
+              // A wake's tool call can start before this turn's prompt reaches Claude and return after.
+              // Its result joins the buffered call, or the wake's run would replay the call as failed.
+              const resultIds = new Set(
+                claudeToolResultBlocksFromUserMessage(message).map((block) => block.tool_use_id),
+              );
+              const buffered = (yield* Ref.get(wakeBuffers)).get(liveQuery.nativeThreadId);
+              if (
+                !bufferedWakeSources.has(message) &&
+                buffered?.messages.some((entry) =>
+                  claudeToolUseBlocksFromAssistantMessage(entry).some((toolUse) =>
+                    resultIds.has(toolUse.id),
+                  ),
+                )
+              ) {
+                yield* bufferWakeMessage({
+                  nativeThreadId: liveQuery.nativeThreadId,
+                  source: liveQuery.query,
+                  message,
+                });
+                return;
               }
             }
             const lifecycle = claudePromptLifecycle(message);
