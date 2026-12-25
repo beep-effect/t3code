@@ -250,6 +250,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             : ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath),
       ),
     );
+    // A token without the profile scope is refused every time, so a refusal is kept longer. It still
+    // expires, because an organization or a network can also refuse a good token for a while.
     const setupOrganizations = yield* Cache.makeWith(
       (version: string) =>
         setupToken
@@ -257,7 +259,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               Effect.provideService(HttpClient.HttpClient, httpClient),
             )
           : Effect.undefined,
-      { capacity: 1, timeToLive: () => CAPABILITIES_PROBE_TTL },
+      {
+        capacity: 1,
+        timeToLive: (exit) =>
+          Exit.isSuccess(exit) && exit.value === null ? Duration.hours(6) : CAPABILITIES_PROBE_TTL,
+      },
     );
     const resetRetryAt = yield* Ref.make(0);
     const resolveCredits = Effect.fn("ClaudeDriver.resolveCredits")(
@@ -276,7 +282,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           return undefined;
         const organization =
           (yield* readOrganizationId) ??
-          (setupToken ? yield* Cache.get(setupOrganizations, version) : undefined);
+          (setupToken ? yield* Cache.get(setupOrganizations, version) : undefined) ??
+          undefined;
         const { windows, ...credits } = yield* ClaudeResetCredits.readClaudeCredits(
           configDir,
           version,
@@ -615,7 +622,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       accentColor,
       enabled,
       snapshot,
-      invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
+      invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+        Effect.andThen(Cache.invalidateAll(setupOrganizations)),
+      ),
       workspaceRescans: Stream.fromQueue(workspaceRescans),
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.
       runtimeModeLimitsForCwd: (cwd: string) =>

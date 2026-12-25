@@ -106,6 +106,8 @@ export const AssetCreateUrlResult = Schema.Struct({
   /** Changes only when the file's contents or identity change, unlike `relativeUrl`, which is re-signed on every mint. */
   fileRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   mcpAppDocumentProof: Schema.optionalKey(TrimmedNonEmptyString),
+  /** The project's folder is missing, such as on a disconnected drive, so its icon is unknown. */
+  projectFolderMissing: Schema.optionalKey(Schema.Boolean),
 });
 export type AssetCreateUrlResult = typeof AssetCreateUrlResult.Type;
 

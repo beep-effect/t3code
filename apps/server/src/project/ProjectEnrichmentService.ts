@@ -165,11 +165,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       // A missing folder answers at once, so it needs no backoff and shows its icon soon after
       // its drive is back.
       timeToLive: (exit, workspaceRoot) =>
-        Exit.isSuccess(exit) &&
-        Option.exists(
-          Exit.findErrorOption(exit.value),
-          ProjectFaviconResolver.isMissingWorkspaceRoot,
-        )
+        Exit.isSuccess(exit) && Exit.isSuccess(exit.value) && exit.value.value === undefined
           ? FAILURE_BASE_TTL
           : faviconTtl.timeToLive(exit, workspaceRoot),
     },
@@ -230,7 +226,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         repositoryIdentityResolved,
         enrichment: {
           repositoryIdentity: availableValue(Option.some(repositoryIdentity)),
-          faviconPath: availableValue(faviconPath),
+          faviconPath: availableValue(faviconPath) ?? null,
           repositoryIdentityResolved,
         },
       });
@@ -241,13 +237,6 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     workspaceRoot: string,
   ) {
     const faviconPath = yield* Cache.get(faviconCache, workspaceRoot);
-    const isMissingWorkspaceRoot = Option.exists(
-      Exit.findErrorOption(faviconPath),
-      ProjectFaviconResolver.isMissingWorkspaceRoot,
-    );
-    if (isMissingWorkspaceRoot) {
-      return;
-    }
     yield* logFailure(workspaceRoot, "faviconPath", faviconPath);
   });
 
@@ -307,7 +296,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         repositoryIdentity: repositoryIdentityResolved
           ? availableValue(repositoryIdentity)
           : (lastRepositoryIdentities.get(workspaceRoot) ?? null),
-        faviconPath: availableValue(faviconPath),
+        faviconPath: availableValue(faviconPath) ?? null,
         repositoryIdentityResolved,
       };
     },
