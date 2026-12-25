@@ -25,6 +25,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
 import {
+  CURSOR_ASK_QUESTION_TOOL_NAME,
   makeCursorQuestions,
   type CursorQuestion,
   type CursorQuestionResult,
@@ -852,8 +853,9 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           const questions =
             onQuestion === undefined || sendInput.summarize === true
               ? undefined
-              : makeCursorQuestions((question) =>
-                  Effect.runPromiseWith(context)(onQuestion(question)),
+              : makeCursorQuestions(
+                  (question) => Effect.runPromiseWith(context)(onQuestion(question)),
+                  { parentSessionId: agent.agentId },
                 );
           if (questions) questionListeners.add(questions);
           const closeQuestions = Effect.sync(() => {
@@ -865,7 +867,20 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           const startSdkRun = (signal: AbortSignal) => {
             if (sendInput.summarize === true) return agent.summarize();
             // onAskQuestion is a per-send extension in our pinned SDK patch.
-            const local = { ...sendInput.options?.local, onAskQuestion: questions?.onAskQuestion };
+            // Cursor's backend omits built-in AskQuestion for SDK runs, so also bind
+            // AskQuestion as an in-process SDK custom tool on the same question bridge.
+            const customTools =
+              questions === undefined
+                ? sendInput.options?.local?.customTools
+                : {
+                    ...sendInput.options?.local?.customTools,
+                    [CURSOR_ASK_QUESTION_TOOL_NAME]: questions.customTool,
+                  };
+            const local = {
+              ...sendInput.options?.local,
+              ...(customTools === undefined ? {} : { customTools }),
+              onAskQuestion: questions?.onAskQuestion,
+            };
             const options: SendOptions = {
               ...sendInput.options,
               ...(questions === undefined ? {} : { local }),
