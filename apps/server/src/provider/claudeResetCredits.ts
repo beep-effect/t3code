@@ -310,6 +310,7 @@ export function decodePrepaidCredits(value: unknown): Credits["prepaidCredits"] 
 const unavailable = (message: string): Credits => ({ creditStatus: { unavailable: { message } } });
 const Profile = Schema.Struct({ organization: Schema.Struct({ uuid: Schema.NonEmptyString }) });
 
+/** Null when Claude refuses the token, undefined when the read failed and is worth repeating. */
 export const readSetupOrganization = Effect.fn("Claude.readSetupOrganization")(
   function* (token: string, version: string) {
     const client = yield* HttpClient.HttpClient;
@@ -318,6 +319,7 @@ export const readSetupOrganization = Effect.fn("Claude.readSetupOrganization")(
         withClaudeHeaders(token, version),
       ),
     );
+    if (response.status === 401 || response.status === 403) return null;
     const profile = yield* HttpClientResponse.schemaBodyJson(Profile)(
       yield* HttpClientResponse.filterStatusOk(response),
     );

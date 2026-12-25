@@ -250,6 +250,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             : ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath),
       ),
     );
+    // The token is fixed for this instance, which is rebuilt when its environment changes, so a
+    // refusal stands.
     const setupOrganizations = yield* Cache.makeWith(
       (version: string) =>
         setupToken
@@ -257,7 +259,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               Effect.provideService(HttpClient.HttpClient, httpClient),
             )
           : Effect.undefined,
-      { capacity: 1, timeToLive: () => CAPABILITIES_PROBE_TTL },
+      {
+        capacity: 1,
+        timeToLive: (exit) =>
+          Exit.isSuccess(exit) && exit.value === null ? Duration.infinity : CAPABILITIES_PROBE_TTL,
+      },
     );
     const resetRetryAt = yield* Ref.make(0);
     const resolveCredits = Effect.fn("ClaudeDriver.resolveCredits")(
@@ -276,7 +282,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           return undefined;
         const organization =
           (yield* readOrganizationId) ??
-          (setupToken ? yield* Cache.get(setupOrganizations, version) : undefined);
+          (setupToken ? yield* Cache.get(setupOrganizations, version) : undefined) ??
+          undefined;
         const { windows, ...credits } = yield* ClaudeResetCredits.readClaudeCredits(
           configDir,
           version,
