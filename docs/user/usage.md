@@ -31,7 +31,7 @@ t3 usage load --hours 6
 
 `tokens` and `cost` report daily totals by model. Each date defaults to today in UTC. Both dates are inclusive. Token totals count reasoning tokens once. Costs estimate what the same usage would cost at API rates. In `cost`, check `cacheSavingsStatus` before using `cacheSavingsUsd`. Check `unpricedRecords` for records with no known price and `accessRequests` for providers awaiting usage access in the app.
 
-`load` reports when the machine was short of memory, CPU, or storage in the last hours (1 to 24, default 24), which processes were killed for lack of memory, and which agents and turns were running at the time. T3 Code takes one reading a minute while the server runs and keeps 24 hours of them. `null` means the system does not report that figure. `estimatedCostUsd` is an approximate price at API rates for turns that T3 Code ran, so it differs from `cost`, which also counts work outside it.
+`load` reports when the machine was short of memory, CPU, or storage in the last hours (1 to 24, default 24), which processes were killed for lack of memory, and which agents and turns were running at the time. T3 Code takes about one reading a minute while the server runs, or fewer under **Battery saver**, and keeps 24 hours of them. `null` means the figure was not reported. `estimatedCostUsd` is an approximate price at API rates for turns that T3 Code ran, so it differs from `cost`, which also counts work outside it.
 
 ## Custom model prices and filtering
 
