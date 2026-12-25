@@ -456,6 +456,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     MainActor.assumeIsolated { HitchMonitor.shared.clear() }
   }
 
+  func playCue(frequencies: [Double], durations: [Double], vibration: [Double]) throws {
+    CuePlayer.play(frequencies: frequencies, durations: durations, vibration: vibration)
+  }
+
   func impactHaptic() throws {
     DispatchQueue.main.async {
       UIImpactFeedbackGenerator(style: .light).impactOccurred()

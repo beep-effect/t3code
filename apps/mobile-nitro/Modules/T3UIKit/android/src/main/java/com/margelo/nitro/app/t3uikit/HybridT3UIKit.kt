@@ -1342,6 +1342,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  override fun playCue(frequencies: DoubleArray, durations: DoubleArray, vibration: DoubleArray) {
+    CuePlayer.play(AndroidHost.context, frequencies, durations, vibration)
+  }
+
   override fun isHitchRecording(): Boolean = AndroidHitchMonitor.isEnabled(AndroidHost.context)
 
   override fun setHitchRecording(enabled: Boolean) {
@@ -1687,6 +1691,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
           KeyEvent.KEYCODE_I -> "toggleInspector"
+          KeyEvent.KEYCODE_S -> "composer.dictateAndSend"
+          KeyEvent.KEYCODE_D -> "thread.settle"
+          KeyEvent.KEYCODE_N -> "newTask"
+          KeyEvent.KEYCODE_DPAD_LEFT -> "thread.previous"
+          KeyEvent.KEYCODE_DPAD_RIGHT -> "thread.next"
+          KeyEvent.KEYCODE_DPAD_UP -> "project.previous"
+          KeyEvent.KEYCODE_DPAD_DOWN -> "project.next"
           else -> null
         }
       }
@@ -1699,6 +1710,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           KeyEvent.KEYCODE_R -> "review"
           KeyEvent.KEYCODE_C -> "copyThreadReference"
           KeyEvent.KEYCODE_H -> "cycleHost"
+          KeyEvent.KEYCODE_S -> "thread.settle"
+          KeyEvent.KEYCODE_LEFT_BRACKET -> "thread.previous"
+          KeyEvent.KEYCODE_RIGHT_BRACKET -> "thread.next"
           else -> null
         }
       }
