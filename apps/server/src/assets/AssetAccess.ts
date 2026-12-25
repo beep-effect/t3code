@@ -830,7 +830,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           relativePath: null,
           expiresAt,
         };
-        fileName = PROJECT_FAVICON_FALLBACK_MARKER;
+        // Clients that predate `projectFolderMissing` delete their saved icon on the fallback
+        // marker, but keep it when a URL fails to load, as this one does.
+        fileName = "project-folder-missing";
         projectFolderMissing = true;
         break;
       }
