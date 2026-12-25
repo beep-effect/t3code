@@ -63,6 +63,11 @@ interface TraceDiagnosticsErrorSummary {
 const DEFAULT_SLOW_SPAN_THRESHOLD_MS = 1_000;
 const TOP_LIMIT = 10;
 const RECENT_LIMIT = 20;
+// Effect's MCP server names a request's method in `mcp.method.name` and sets no `rpc.method`.
+const STREAMING_MCP_METHODS: ReadonlySet<string> = new Set([
+  "subscriptions/listen",
+  "events/stream",
+]);
 
 export function toRotatedTracePaths(
   traceFilePath: string,
@@ -286,7 +291,9 @@ export function makeTraceDiagnosticsAggregator(
 
     // A subscription's span lasts until the client unsubscribes, so its duration is not latency.
     const isClosedSubscription =
-      isInterrupted && STREAMING_RPC_METHODS.has(toStringValue(attributes["rpc.method"]) ?? "");
+      isInterrupted &&
+      (STREAMING_RPC_METHODS.has(toStringValue(attributes["rpc.method"]) ?? "") ||
+        STREAMING_MCP_METHODS.has(toStringValue(attributes["mcp.method.name"]) ?? ""));
     if (!isClosedSubscription) {
       if (durationMs >= slowSpanThresholdMs) {
         slowSpanCount += 1;
