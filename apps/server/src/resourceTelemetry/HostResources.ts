@@ -1529,7 +1529,13 @@ const make = Effect.fn("makeHostResources")(function* () {
       }).pipe(Effect.map((read) => ({ ...scope, ...read }))),
     );
     const exited = agentScope.takeExitedOomKills ? yield* agentScope.takeExitedOomKills : [];
-    const live = new Set(scopes.map((scope) => scope.path));
+    // A scope can exit while it is read, which leaves its count only among the exited.
+    const killed = new Map<string, AgentScope.AgentScopeOomKills>();
+    for (const scope of [...scopes, ...exited]) {
+      const oomKills = scope.oomKills ?? 0;
+      if (oomKills > (killed.get(scope.path)?.oomKills ?? 0))
+        killed.set(scope.path, { ...scope, oomKills });
+    }
     const macRoots = platform === "darwin" ? agentScope.processes?.roots : undefined;
     const macAgents =
       macRoots?.size && nativeTelemetry.processFootprints
@@ -1601,17 +1607,12 @@ const make = Effect.fn("makeHostResources")(function* () {
         ),
         agents: yield* counter(ownedSlice, ownedKills),
       },
-      killedAgents: [
-        ...scopes.map((scope) => ({ ...scope, oomKills: scope.oomKills ?? 0 })),
-        ...exited.filter((scope) => !live.has(scope.path)),
-      ]
-        .filter((scope) => scope.oomKills > 0)
-        .map((scope) => ({
-          scope: scope.path,
-          threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
-          agent: scope.agent,
-          oomKills: scope.oomKills,
-        })),
+      killedAgents: [...killed.values()].map((scope) => ({
+        scope: scope.path,
+        threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
+        agent: scope.agent,
+        oomKills: scope.oomKills,
+      })),
       agents: heaviest.map((agent) => ({
         ...agent,
         cpuCores: agent.cpuCores === null ? null : Math.round(agent.cpuCores * 100) / 100,

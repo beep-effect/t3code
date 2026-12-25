@@ -32,6 +32,7 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as Config from "../config.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as HostResources from "./HostResources.ts";
@@ -120,8 +121,8 @@ const turn = (overrides: Partial<WorkloadTurn>): WorkloadTurn => ({
 const summarize = (
   samples: ReadonlyArray<SampleOptions>,
   turns: ReadonlyArray<WorkloadTurn> = [],
-) =>
-  WorkloadHistory.summarize({ samples: samples.map(sample), turns }, NOW, WORKLOAD_WINDOW_MAX_MS);
+  windowMs = WORKLOAD_WINDOW_MAX_MS,
+) => WorkloadHistory.summarize({ samples: samples.map(sample), turns }, NOW, windowMs);
 
 const killed = (oomKills: number, scope = "scope-a") => ({
   scope,
@@ -195,6 +196,28 @@ describe("summarize", () => {
     ]);
   });
 
+  it("keeps readings and turns from before the clock was set back out of the window", () => {
+    const starved = { availableShare: 0.05, stalled: { memory: 30 } };
+    expect(
+      summarize(
+        [
+          { minute: 120, uptimeMinute: 0 },
+          { minute: 121, uptimeMinute: 1, ...starved },
+          { minute: 210, uptimeMinute: 90, ...starved },
+          { minute: 98, uptimeMinute: 98, ...starved },
+          { minute: 99, uptimeMinute: 99, ...starved },
+        ],
+        [turn({ startedAt: minute(119), completedAt: minute(121) }), turn({})],
+        10 * MINUTE,
+      ),
+    ).toMatchObject({
+      recordedSince: minute(90),
+      recordedMinutes: 1,
+      starvedMinutes: 0,
+      usage: { turns: 1 },
+    });
+  });
+
   it("reports a gap's kills once, without agents, turns or starved minutes", () => {
     const summary = summarize(
       [
@@ -216,6 +239,10 @@ describe("summarize", () => {
       oomKills: { machine: 1 },
       kills: [{ spansGap: true, agents: [] }],
       episodes: [{ spansGap: true, worstStall: { memory: 0.5 }, turns: [], heaviestAgents: [] }],
+    });
+    expect(summarize([{ minute: 60 }, { minute: 90, machineKills: 1 }])).toMatchObject({
+      kills: [{ spansGap: true }],
+      episodes: [],
     });
   });
 
@@ -301,21 +328,28 @@ describe("summarize", () => {
   });
 
   it("leaves local commands out of usage and counts missing tokens and prices", () => {
+    const unreported = turn({ tokens: null, usageComplete: false, estimatedCostUsd: 0 });
     expect(
       summarize(
         [],
         [
           turn({ tokens: null }),
-          turn({ tokens: null, usageComplete: false, status: "failed", oomKilled: true }),
+          { ...unreported, status: "failed", oomKilled: true },
           turn({ model: "model-b", costSource: "unpriced", estimatedCostUsd: 0 }),
         ],
       ).usage,
     ).toMatchObject({
       turns: 2,
       outcomes: { completed: 1, failed: 1, oomKilled: 1 },
+      tokens: { outputTokens: 10 },
       incompleteTurns: 1,
       unpricedTurns: 1,
+      topModels: [
+        { model: "model-b", tokens: { outputTokens: 10 } },
+        { model: "model-a", tokens: null },
+      ],
     });
+    expect(summarize([], [unreported]).usage.tokens).toBeNull();
   });
 });
 
@@ -402,10 +436,29 @@ describe("WorkloadHistory.layer", () => {
       expect(yield* restart("last")).toMatchObject({ recordedMinutes: 1, usage: { turns: 2 } });
     }).pipe(Effect.provide(layerFiles)),
   );
+
+  it.effect("records in memory when it cannot open its log", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { stateDir } = yield* Config.ServerConfig;
+      yield* fs.remove(stateDir, { recursive: true, force: true });
+      yield* fs.writeFileString(stateDir, "");
+      yield* TestClock.setTime(NOW);
+      const summary = yield* Effect.gen(function* () {
+        const history = yield* WorkloadHistory.WorkloadHistory;
+        yield* history.recordTurn(turnRecord("recent", NOW));
+        return yield* history.read({ windowMs: WORKLOAD_WINDOW_MAX_MS });
+      }).pipe(Effect.provide(layerHistory));
+      expect(summary.usage.turns).toBe(1);
+    }).pipe(Effect.provide(layerFiles)),
+  );
 });
 
 describe("WorkloadHistory.layerTurnRecorder", () => {
-  it.effect("records an ended turn once and marks its later out-of-memory error", () =>
+  it.effect.each([
+    ["the last recorded turn", true],
+    ["the server's start, with no turn in the log", false],
+  ])("records turns ended after %s and marks a later out-of-memory error", ([_, hasRecorded]) =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const at = DateTime.makeUnsafe(NOW);
@@ -478,25 +531,28 @@ describe("WorkloadHistory.layerTurnRecorder", () => {
         ],
       });
       const recordedBefore = yield* eventSink.latestSequence();
-      // The server stopped after it stored the end of the turn and before it recorded it.
-      yield* eventSink.write({
+      const endTurn = eventSink.write({
         commandId: CommandId.make("command:runtime-reconcile:startup"),
         events: [turnEvent("running"), turnEvent("cancelled")],
       });
+      if (hasRecorded) yield* endTurn;
 
       const recorded: Array<WorkloadHistory.TurnRecord> = [];
       const ended = yield* Deferred.make<void>();
       const marked = yield* Deferred.make<string>();
       const layerRecorded = Layer.succeed(WorkloadHistory.WorkloadHistory, {
         read: () => Effect.die("unused"),
-        lastTurnSequence: Effect.succeed(recordedBefore),
+        lastTurnSequence: Effect.succeed(hasRecorded ? recordedBefore : null),
         recordTurn: (turn) => {
           recorded.push(turn);
           return Effect.asVoid(Deferred.succeed(ended, undefined));
         },
         markOomKilled: (turnId) => Effect.asVoid(Deferred.succeed(marked, turnId)),
       });
+      const activation = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
+        if (!hasRecorded) yield* endTurn;
+        yield* Deferred.succeed(activation, undefined);
         yield* Deferred.await(ended);
         yield* eventSink.write({
           events: [
@@ -531,7 +587,16 @@ describe("WorkloadHistory.layerTurnRecorder", () => {
           ],
         });
         expect(yield* Deferred.await(marked)).toBe(providerTurnId);
-      }).pipe(Effect.provide(WorkloadHistory.layerTurnRecorder.pipe(Layer.provide(layerRecorded))));
+      }).pipe(
+        Effect.provide(
+          WorkloadHistory.layerTurnRecorder.pipe(
+            Layer.provide(layerRecorded),
+            Layer.provide(
+              Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
+            ),
+          ),
+        ),
+      );
       expect(recorded).toMatchObject([
         {
           id: providerTurnId,

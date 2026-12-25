@@ -653,11 +653,16 @@ describe("HostResources.readLoad", () => {
   const slice = "/agents/owned";
   const live = `${slice}/t3code-claude-0123abcd.scope`;
   const exited = `${slice}/t3code-codex-4567cdef.scope`;
+  // Still listed, but gone before its files could be read.
+  const exiting = `${slice}/t3code-claude-89abcdef.scope`;
 
   it.effect("averages since its own last reading and keeps the kills of an exited agent", () => {
     const exitedKills = [
       [],
-      [{ path: exited, threadId: undefined, agent: "codex", oomKills: 2 }],
+      [
+        { path: exited, threadId: undefined, agent: "codex", oomKills: 2 },
+        { path: exiting, threadId: "thread-2", agent: "claude", oomKills: 1 },
+      ],
     ] satisfies Array<ReadonlyArray<AgentScope.AgentScopeOomKills>>;
     return Effect.gen(function* () {
       const host = yield* HostResources.HostResources;
@@ -666,7 +671,10 @@ describe("HostResources.readLoad", () => {
       yield* TestClock.adjust("1 minute");
       const second = yield* host.readLoad;
 
-      expect(first).toMatchObject({ cpuUtilization: null, agents: [{ cpuCores: null }] });
+      expect(first).toMatchObject({
+        cpuUtilization: null,
+        agents: [{ cpuCores: null }, { cpuCores: null }],
+      });
       expect(second).toMatchObject({
         at: 60_000,
         bootId: "boot-a",
@@ -684,8 +692,14 @@ describe("HostResources.readLoad", () => {
           machine: { source: "host", value: 3 },
           agents: { source: `/sys/fs/cgroup${slice}:7`, value: 2 },
         },
-        killedAgents: [{ scope: exited, threadId: null, agent: "codex", oomKills: 2 }],
-        agents: [{ threadId: "thread-1", agent: "claude", memoryBytes: 900 * MiB, cpuCores: 0.5 }],
+        killedAgents: [
+          { scope: exited, threadId: null, agent: "codex", oomKills: 2 },
+          { scope: exiting, threadId: "thread-2", agent: "claude", oomKills: 1 },
+        ],
+        agents: [
+          { threadId: "thread-1", agent: "claude", memoryBytes: 900 * MiB, cpuCores: 0.5 },
+          { threadId: "thread-2", memoryBytes: 0 },
+        ],
         otherAgentsMemoryBytes: 300 * MiB,
       });
     }).pipe(
@@ -716,7 +730,10 @@ describe("HostResources.readLoad", () => {
               controlGroups: Effect.succeed({
                 slice: "/agents",
                 ownedSlice: slice,
-                scopes: [{ path: live, threadId: "thread-1", agent: "claude" }],
+                scopes: [
+                  { path: live, threadId: "thread-1", agent: "claude" },
+                  { path: exiting, threadId: "thread-2", agent: "claude" },
+                ],
               }),
               takeExitedOomKills: Effect.sync(() => exitedKills.shift() ?? []),
             }),

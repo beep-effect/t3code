@@ -848,7 +848,7 @@ export type WorkloadTurn = typeof WorkloadTurn.Type;
 export const WorkloadCause = Schema.Literals(["memory", "agentsMemory", "cpu", "io"]);
 export type WorkloadCause = typeof WorkloadCause.Type;
 
-/** Consecutive starved readings, or a gap in recording with a stall or kill across it. */
+/** Consecutive starved readings, or a gap in recording that was starved on average. */
 export const WorkloadEpisode = Schema.Struct({
   startedAt: NonNegativeInt,
   endedAt: NonNegativeInt,
@@ -873,7 +873,8 @@ export const WorkloadModelUsage = Schema.Struct({
   driver: ProviderDriverKind,
   model: Schema.NullOr(TrimmedNonEmptyString),
   turns: NonNegativeInt,
-  tokens: UsageTokenTotals,
+  /** Null when none were reported. */
+  tokens: Schema.NullOr(UsageTokenTotals),
   estimatedCostUsd: Schema.Number,
   unpricedTurns: NonNegativeInt,
 });
@@ -890,7 +891,8 @@ export const WorkloadUsage = Schema.Struct({
     /** Also counted under its status. */
     oomKilled: NonNegativeInt,
   }),
-  tokens: UsageTokenTotals,
+  /** Null when none were reported. */
+  tokens: Schema.NullOr(UsageTokenTotals),
   /** Approximate price at API rates, not a bill. */
   estimatedCostUsd: Schema.Number,
   /** Turns with tokens but no known price. */

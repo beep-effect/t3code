@@ -392,13 +392,19 @@ function toEpisode(
   };
 }
 
-const addTokens = (left: UsageTokenTotals, right: UsageTokenTotals): UsageTokenTotals => ({
-  uncachedInputTokens: left.uncachedInputTokens + right.uncachedInputTokens,
-  cachedInputTokens: left.cachedInputTokens + right.cachedInputTokens,
-  cacheCreationTokens: left.cacheCreationTokens + right.cacheCreationTokens,
-  outputTokens: left.outputTokens + right.outputTokens,
-  reasoningTokens: left.reasoningTokens + right.reasoningTokens,
-});
+function addTokens(
+  left: UsageTokenTotals | null,
+  right: UsageTokenTotals | null,
+): UsageTokenTotals | null {
+  if (left === null || right === null) return left ?? right;
+  return {
+    uncachedInputTokens: left.uncachedInputTokens + right.uncachedInputTokens,
+    cachedInputTokens: left.cachedInputTokens + right.cachedInputTokens,
+    cacheCreationTokens: left.cacheCreationTokens + right.cacheCreationTokens,
+    outputTokens: left.outputTokens + right.outputTokens,
+    reasoningTokens: left.reasoningTokens + right.reasoningTokens,
+  };
+}
 
 function summarizeUsage(ended: ReadonlyArray<WorkloadTurn>): WorkloadUsage {
   // Complete without tokens means a local command, which did no model work.
@@ -413,7 +419,7 @@ function summarizeUsage(ended: ReadonlyArray<WorkloadTurn>): WorkloadUsage {
       driver: turn.driver,
       model: turn.model,
       turns: (usage?.turns ?? 0) + 1,
-      tokens: addTokens(usage?.tokens ?? EMPTY_TOTALS, turn.tokens ?? EMPTY_TOTALS),
+      tokens: addTokens(usage?.tokens ?? null, turn.tokens),
       estimatedCostUsd: (usage?.estimatedCostUsd ?? 0) + turn.estimatedCostUsd,
       unpricedTurns: (usage?.unpricedTurns ?? 0) + (unpriced(turn) ? 1 : 0),
     });
@@ -427,7 +433,7 @@ function summarizeUsage(ended: ReadonlyArray<WorkloadTurn>): WorkloadUsage {
       cancelled: count((turn) => turn.status === "cancelled"),
       oomKilled: count((turn) => turn.oomKilled),
     },
-    tokens: turns.reduce((sum, turn) => addTokens(sum, turn.tokens ?? EMPTY_TOTALS), EMPTY_TOTALS),
+    tokens: turns.reduce<UsageTokenTotals | null>((sum, turn) => addTokens(sum, turn.tokens), null),
     estimatedCostUsd: turns.reduce((sum, turn) => sum + turn.estimatedCostUsd, 0),
     unpricedTurns: count(unpriced),
     incompleteTurns: count((turn) => !turn.usageComplete),
@@ -435,10 +441,34 @@ function summarizeUsage(ended: ReadonlyArray<WorkloadTurn>): WorkloadUsage {
       .toSorted(
         (left, right) =>
           right.estimatedCostUsd - left.estimatedCostUsd ||
-          totalTokens(right.tokens) - totalTokens(left.tokens),
+          totalTokens(right.tokens ?? EMPTY_TOTALS) - totalTokens(left.tokens ?? EMPTY_TOTALS),
       )
       .slice(0, MAX_MODELS),
   };
+}
+
+/**
+ * Dates readings back from the newest by uptime, so that a wall clock that was set does not move
+ * them to another time, such as the future. Without a comparable uptime they keep their order.
+ */
+function redated(samples: ReadonlyArray<LoadSample>, now: number): ReadonlyArray<LoadSample> {
+  const dated: Array<LoadSample> = [];
+  let next: LoadSample | undefined;
+  for (const sample of samples.toReversed()) {
+    const elapsedMs =
+      next?.bootId === sample.bootId && next.uptimeMs !== null && sample.uptimeMs !== null
+        ? next.uptimeMs - sample.uptimeMs
+        : -1;
+    next = {
+      ...sample,
+      at:
+        next !== undefined && elapsedMs >= 0
+          ? Math.max(0, next.at - elapsedMs)
+          : Math.min(sample.at, next?.at ?? now),
+    };
+    dated.push(next);
+  }
+  return dated.toReversed();
 }
 
 export function summarize(
@@ -451,9 +481,12 @@ export function summarize(
   windowMs: number,
 ): WorkloadSummary {
   const windowStartedAt = Math.max(0, now - windowMs);
-  const samples = records.samples.filter((sample) => sample.at >= windowStartedAt);
-  const intervals = records.samples.flatMap((to, index) => {
-    const from = records.samples[index - 1];
+  const readings = redated(records.samples, now);
+  const samples = readings.filter((sample) => sample.at >= windowStartedAt);
+  // A turn that ended before the clock was set back has a date to come.
+  const turns = records.turns.filter((turn) => turn.completedAt <= now);
+  const intervals = readings.flatMap((to, index) => {
+    const from = readings[index - 1];
     if (from === undefined || to.at <= windowStartedAt) return [];
     return intervalBetween(from, to) ?? [];
   });
@@ -468,17 +501,15 @@ export function summarize(
   const runs: Array<Array<Interval>> = [];
   let previous: Interval | undefined;
   for (const interval of intervals) {
-    if (interval.gap) {
-      if (interval.causes.length > 0 || wasKilled(interval.kill)) runs.push([interval]);
-    } else if (interval.causes.length > 0) {
-      if (previous !== undefined && !previous.gap && previous.causes.length > 0)
+    if (interval.causes.length > 0) {
+      if (!interval.gap && previous?.gap === false && previous.causes.length > 0)
         runs.at(-1)!.push(interval);
       else runs.push([interval]);
     }
     previous = interval;
   }
   const episodes = runs
-    .map((run) => toEpisode(run, records.turns, windowStartedAt))
+    .map((run) => toEpisode(run, turns, windowStartedAt))
     .toSorted(
       (left, right) =>
         Number(wasKilled(right)) - Number(wasKilled(left)) || right.endedAt - left.endedAt,
@@ -529,7 +560,7 @@ export function summarize(
       .slice(0, MAX_EPISODES)
       .toSorted((left, right) => right.endedAt - left.endedAt),
     moreEpisodes: Math.max(0, episodes.length - MAX_EPISODES),
-    usage: summarizeUsage(records.turns.filter((turn) => turn.completedAt >= windowStartedAt)),
+    usage: summarizeUsage(turns.filter((turn) => turn.completedAt >= windowStartedAt)),
   };
 }
 
@@ -568,7 +599,7 @@ const make = Effect.gen(function* () {
   };
   const forgetOld = (now: number) => {
     const oldest = now - WORKLOAD_WINDOW_MAX_MS;
-    samples = samples.filter((sample) => sample.at >= oldest);
+    samples = redated(samples, now).filter((sample) => sample.at >= oldest);
     turns = new Map([...turns].filter(([, turn]) => turn.completedAt >= oldest));
   };
 
@@ -592,7 +623,13 @@ const make = Effect.gen(function* () {
     filePath,
     maxBytes: LOG_MAX_BYTES,
     maxFiles: LOG_MAX_FILES,
-  }).pipe(Effect.orDie);
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not open the load history, so it will not survive a restart", {
+        cause,
+      }).pipe(Effect.as({ write: () => Effect.void })),
+    ),
+  );
   // A crash can cut the last line short; the newline keeps it from spoiling the next one.
   let separator = "\n";
   let writeFailed = false;
@@ -745,7 +782,8 @@ export const layerTurnRecorder = Layer.effectDiscard(
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
 
-    const record = Effect.fn("WorkloadHistory.recordEvent")(function* ({
+    // Runs for every update of every turn item, so it opens no span.
+    const record = Effect.fnUntraced(function* ({
       sequence,
       commandId,
       event,
@@ -813,11 +851,16 @@ export const layerTurnRecorder = Layer.effectDiscard(
       });
     });
 
+    // A log without turns starts here, before crash recovery ends the turns it finds open.
+    const startSequence = yield* eventSink
+      .latestSequence()
+      .pipe(Effect.orElseSucceed(() => undefined));
     yield* forkParked(
       Effect.gen(function* () {
         const latest = yield* eventSink.latestSequence();
+        const lastRecorded = (yield* history.lastTurnSequence) ?? startSequence ?? latest;
         // A restored database can end before the last recorded turn.
-        const afterSequence = Math.min((yield* history.lastTurnSequence) ?? latest, latest);
+        const afterSequence = Math.min(lastRecorded, latest);
         yield* Stream.merge(
           eventSink.stream({ eventType: "provider-turn.updated", afterSequence }),
           eventSink.stream({ eventType: "turn-item.updated", afterSequence: latest }),
