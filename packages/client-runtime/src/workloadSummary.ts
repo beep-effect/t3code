@@ -148,13 +148,11 @@ function calmText(everyResource: boolean, hours: number | null, resolve: M): str
       );
 }
 
-/** The one resource that ran short, or null when there were several or not every period is listed. */
+/** The one resource that ran short, or null when there were several. */
 function mainCause(summary: WorkloadSummary): "memory" | "cpu" | "io" | null {
-  if (summary.moreEpisodes > 0) return null;
-  const causes = summary.episodes
-    .filter((episode) => !episode.spansGap)
-    .flatMap((episode) => episode.causes)
-    .map((cause) => (cause === "agentsMemory" ? "memory" : cause));
+  const causes = summary.starvedCauses.map((cause) =>
+    cause === "agentsMemory" ? "memory" : cause,
+  );
   return causes.length > 0 && causes.every((cause) => cause === causes[0]) ? causes[0]! : null;
 }
 

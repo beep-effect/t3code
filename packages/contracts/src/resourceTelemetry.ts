@@ -912,6 +912,8 @@ export const WorkloadSummary = Schema.Struct({
   recordedMinutes: NonNegativeInt,
   /** Null when no cause in `measures` could be judged. */
   starvedMinutes: Schema.NullOr(NonNegativeInt),
+  /** What ran short in those minutes, over every period and not only the listed ones. */
+  starvedCauses: Schema.Array(WorkloadCause),
   averageCpuUtilization: Schema.NullOr(Share),
   lowestAvailableMemoryBytes: Schema.NullOr(NonNegativeInt),
   totalMemoryBytes: Schema.NullOr(NonNegativeInt),
@@ -925,10 +927,10 @@ export const WorkloadSummary = Schema.Struct({
     oomKills: Schema.Boolean,
   }),
   oomKills: WorkloadOomKills,
-  /** Newest first; at most 20. */
+  /** Newest first; at most 10. */
   kills: Schema.Array(WorkloadKill),
   moreKills: NonNegativeInt,
-  /** Newest first; at most 20, keeping those with a kill over others. */
+  /** Newest first; at most 8, keeping those with a kill and then the longest. */
   episodes: Schema.Array(WorkloadEpisode),
   moreEpisodes: NonNegativeInt,
   usage: WorkloadUsage,

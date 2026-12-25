@@ -17,6 +17,7 @@ const calm: WorkloadSummary = {
   recordedSince: 0,
   recordedMinutes: 1440,
   starvedMinutes: 0,
+  starvedCauses: [],
   averageCpuUtilization: 0.41,
   lowestAvailableMemoryBytes: 3,
   totalMemoryBytes: 10,
@@ -60,7 +61,9 @@ describe("workloadReport", () => {
     expect(
       report({
         starvedMinutes: 34,
-        episodes: [episode(["memory"]), episode(["agentsMemory"])],
+        starvedCauses: ["memory", "agentsMemory"],
+        episodes: [episode(["memory"])],
+        moreEpisodes: 1,
         oomKills: { machine: 2, agents: 1 },
       }),
     ).toEqual({
@@ -74,7 +77,9 @@ describe("workloadReport", () => {
         starvedMinutes: 1,
         generatedAt: HOUR,
         recordedMinutes: 60,
-        episodes: [episode(["memory", "cpu"])],
+        starvedCauses: ["memory", "cpu"],
+        episodes: [episode(["memory"])],
+        moreEpisodes: 1,
       }).headline,
     ).toBe("Short of resources for 1 minute in the last hour.");
   });

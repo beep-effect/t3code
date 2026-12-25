@@ -56,9 +56,10 @@ const TURN_STREAM_RETRY_DELAY = "1 minute";
 /** More missed readings than this are a gap: nothing is known about the time in between. */
 const GAP_INTERVALS = 3;
 const SHORT_MEMORY_SHARE = 0.1;
-const MAX_KILLS = 20;
-const MAX_EPISODES = 20;
-const MAX_EPISODE_TURNS = 10;
+// Agents read the whole report from the CLI, so a bad day must stay a few thousand tokens.
+const MAX_KILLS = 10;
+const MAX_EPISODES = 8;
+const MAX_EPISODE_TURNS = 5;
 const MAX_EPISODE_AGENTS = 5;
 const MAX_MODELS = 5;
 
@@ -512,7 +513,9 @@ export function summarize(
     .map((run) => toEpisode(run, turns, windowStartedAt))
     .toSorted(
       (left, right) =>
-        Number(wasKilled(right)) - Number(wasKilled(left)) || right.endedAt - left.endedAt,
+        Number(wasKilled(right)) - Number(wasKilled(left)) ||
+        right.endedAt - right.startedAt - (left.endedAt - left.startedAt) ||
+        right.endedAt - left.endedAt,
     );
   const kills = intervals
     .filter((interval) => wasKilled(interval.kill))
@@ -539,6 +542,7 @@ export function summarize(
       measures.memory || measures.cpu || measures.io
         ? minutes(recorded.filter((interval) => interval.causes.length > 0))
         : null,
+    starvedCauses: [...new Set(recorded.flatMap((interval) => interval.causes))],
     averageCpuUtilization:
       cpuDuration === 0
         ? null

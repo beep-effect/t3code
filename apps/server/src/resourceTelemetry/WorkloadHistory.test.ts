@@ -196,6 +196,22 @@ describe("summarize", () => {
     ]);
   });
 
+  it("lists the longest periods and names what ran short in the others too", () => {
+    const starved = (at: number, stalled: { memory?: number; io?: number }) => [
+      { minute: at, availableShare: 0.05 },
+      { minute: at + 1, availableShare: 0.05, stalled },
+    ];
+    const summary = summarize([
+      ...starved(1, { io: 30 }),
+      ...starved(3, { memory: 30 }),
+      { minute: 5, availableShare: 0.05, stalled: { memory: 60 } },
+      ...Array.from({ length: 8 }, (_, index) => starved(7 + index * 2, { memory: 30 })).flat(),
+    ]);
+    expect(summary).toMatchObject({ starvedCauses: ["io", "memory"], moreEpisodes: 2 });
+    expect(summary.episodes).toHaveLength(8);
+    expect(summary.episodes.at(-1)).toMatchObject({ startedAt: minute(3), endedAt: minute(5) });
+  });
+
   it("keeps readings and turns from before the clock was set back out of the window", () => {
     const starved = { availableShare: 0.05, stalled: { memory: 30 } };
     expect(

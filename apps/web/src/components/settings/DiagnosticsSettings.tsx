@@ -93,9 +93,9 @@ export function StatBlock({
 }) {
   const gt = useGT();
   return (
-    <div className="min-w-0 border-border/60 px-4 py-3 sm:px-5">
-      <div className="flex min-w-0 items-center gap-1.5 text-2xs font-medium uppercase tracking-widest text-muted-foreground/70">
-        <span className="min-w-0 truncate">{label}</span>
+    <div className="flex min-w-0 flex-col justify-between border-border/60 px-4 py-3 sm:px-5">
+      <div className="flex min-w-0 items-start gap-1.5 text-2xs font-medium uppercase tracking-widest text-muted-foreground/70">
+        <span className="min-w-0 wrap-break-word">{label}</span>
         {tooltip ? (
           <SharedTooltipTrigger
             render={
