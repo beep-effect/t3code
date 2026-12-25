@@ -290,6 +290,13 @@ export declare class T3UIKit extends HybridObject {
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;
 
+  /**
+   * Plays a short tone sequence (`frequencies` in Hz, `durations` in ms, paired by index) and a
+   * vibration (ms, alternating on and off, starting with on). Either may be empty. Both work while
+   * the microphone records.
+   */
+  playCue(frequencies: number[], durations: number[], vibration: number[]): void;
+
   /** Whether frame hitch recording is on; it persists across launches. */
   isHitchRecording(): boolean;
   /** Turns frame hitch recording on or off. On keeps the display at its top rate. */
@@ -332,7 +339,9 @@ export declare class T3UIKit extends HybridObject {
   /**
    * Configures global hardware keyboard shortcuts (`commandPalette`, `newTask`, `focusSearch`,
    * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`,
-   * `paletteNext`, `palettePrevious`, `paletteDismiss`, `thread.jump.1`..`thread.jump.9`).
+   * `paletteNext`, `palettePrevious`, `paletteDismiss`, `thread.jump.1`..`thread.jump.9`,
+   * `composer.dictateAndSend`, `thread.settle`, `thread.previous`, `thread.next`,
+   * `project.previous`, `project.next`).
    */
   setHardwareKeyboardCommands(
     enabledCommands: string[],

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
@@ -10,6 +11,7 @@ import {
   canToggleActiveInspector,
   canToggleActiveSidebar,
   goBackInActiveStack,
+  openAppLink,
   openNewChatWithDraft,
   openTabDetail,
   toggleActiveInspector,
@@ -17,8 +19,16 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, threadWorksRemotelyAtom } from "../../state/threads.ts";
 import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
+import { settleThread, unsettleThread } from "../home/threadListActions.ts";
+import {
+  adjacentProjectThread,
+  adjacentThread,
+  readDisplayedThreadOrder,
+} from "../home/threadTraversal.ts";
+import { dictateAndSend } from "../voice/dictateAndSend.ts";
 import {
   commandPaletteOpenAtom,
   handleCommandPaletteKey,
@@ -37,6 +47,17 @@ import {
 
 const NO_THREAD = Atom.make(null);
 const NOT_REMOTE = Atom.make(false);
+
+const TRAVERSAL_COMMANDS = {
+  "thread.previous": { direction: "previous", resolve: adjacentThread },
+  "thread.next": { direction: "next", resolve: adjacentThread },
+  "project.previous": { direction: "previous", resolve: adjacentProjectThread },
+  "project.next": { direction: "next", resolve: adjacentProjectThread },
+} as const;
+
+const isTraversalCommand = (
+  command: HardwareKeyboardCommand,
+): command is keyof typeof TRAVERSAL_COMMANDS => command in TRAVERSAL_COMMANDS;
 
 /**
  * Mirrors apps/mobile's HardwareKeyboardCommandProvider:
@@ -87,6 +108,10 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
+    commands.add("thread.previous");
+    commands.add("thread.next");
+    commands.add("project.previous");
+    commands.add("project.next");
     if (
       activeRoute.name !== "Chats" &&
       activeRoute.name !== "OverflowChats" &&
@@ -101,6 +126,7 @@ export function HardwareKeyboardCommandProvider() {
     if (canToggleActiveInspector()) commands.add("toggleInspector");
     if (activeThreadRef !== null) {
       commands.add("agents");
+      commands.add("thread.settle");
       if (!worksRemotely) {
         commands.add("files");
         commands.add("terminal");
@@ -131,6 +157,34 @@ export function HardwareKeyboardCommandProvider() {
         return;
       }
       if (dispatchHardwareKeyboardCommand(command)) return;
+
+      if (isTraversalCommand(command)) {
+        const { direction, resolve } = TRAVERSAL_COMMANDS[command];
+        const thread = resolve({
+          order: readDisplayedThreadOrder(),
+          live: appAtomRegistry.get(environmentThreadShells.liveNavigationThreadShellsAtom),
+          currentKey:
+            activeThreadRef && `${activeThreadRef.environmentId}:${activeThreadRef.threadId}`,
+          direction,
+          now: DateTime.formatIso(DateTime.nowUnsafe()),
+        });
+        if (thread !== null) {
+          openAppLink({
+            kind: "thread",
+            environmentId: thread.environmentId,
+            threadId: thread.id,
+          });
+        }
+        return;
+      }
+
+      if (command === "thread.settle") {
+        if (dictateAndSend.panic() || activeThread === null) return;
+        void (activeThread.settledOverride === "settled"
+          ? unsettleThread(activeThread)
+          : settleThread(activeThread));
+        return;
+      }
 
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
@@ -179,7 +233,7 @@ export function HardwareKeyboardCommandProvider() {
         openTabDetail("Chats", "ThreadReview", activeThreadRef);
       }
     },
-    [activeRoute.name, activeThreadRef, copyTarget, worksRemotely],
+    [activeRoute.name, activeThread, activeThreadRef, copyTarget, worksRemotely],
   );
 
   useEffect(() => {
