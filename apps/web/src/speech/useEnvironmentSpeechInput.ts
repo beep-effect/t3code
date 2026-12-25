@@ -807,6 +807,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));
     }),
     submitAfterDictation,
+    /** Stops this draft's recording, then calls `onReady` once the draft holds it. False when nothing records. */
+    finishDictation: useStableCallback(
+      (onReady: () => void) =>
+        session?.queueSubmission(latestRef.current.input.ownerKey, onReady) ?? false,
+    ),
     stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),
     /** Controls this draft's recording later, even once the editor shows another draft. */
     bindRecording: useStableCallback(() => {

@@ -328,6 +328,7 @@ it("tests the selected model after download and preserves its transcript across 
             input.commitDraft(transcript, { start: transcript.length, end: transcript.length });
           },
           submitAfterDictation: () => {},
+          finishDictation: () => false,
           stop: async () => {},
           prewarm: () => {},
           bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
@@ -490,6 +491,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             freezesEditor: false,
             start: async () => setState(silent),
             submitAfterDictation: () => {},
+            finishDictation: () => false,
             stop: async () => {},
             prewarm: () => {},
             bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),

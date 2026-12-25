@@ -1,4 +1,7 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import {
+  DICTATE_AND_SEND_DELAY_MS,
+  type VoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { mSource, msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
@@ -302,6 +305,20 @@ export function ComposerDictationLevelPill(props: { ownerKey: string; live: bool
     >
       <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
     </div>
+  );
+}
+
+/** What the next press of the dictate-and-send shortcut does. */
+export function DictateAndSendHint(props: { phase: "listening" | "countdown" }) {
+  const gt = useGT();
+  return (
+    <VoiceInputPill>
+      <span role="status" className="px-3 text-sm text-muted-foreground">
+        {props.phase === "countdown"
+          ? gt`Sending in ${{ seconds: DICTATE_AND_SEND_DELAY_MS / 1_000 }} s. Press again to cancel.`
+          : gt`Listening. Press again to finish.`}
+      </span>
+    </VoiceInputPill>
   );
 }
 
