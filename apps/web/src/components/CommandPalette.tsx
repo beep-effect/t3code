@@ -79,6 +79,7 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
+  MicIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -115,6 +116,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
+import { canStepProject, stepProject } from "../lib/projectTraversal";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
 import {
   queueWorkspaceFocusFromPalette,
@@ -586,6 +588,10 @@ function OpenCommandPaletteDialog(props: {
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
+  const composerHandleRef = useComposerHandleContext();
+  const toggleDictateAndSend = useStableCallback(async () => {
+    composerHandleRef?.current?.toggleDictateAndSend();
+  });
   const projects = useProjects();
   const issuesPanelEnvironmentId =
     environments.find((environment) => environment.serverConfig?.environment.capabilities.issues)
@@ -2154,6 +2160,34 @@ function OpenCommandPaletteDialog(props: {
         queueWorkspaceFocusFromPalette(direction);
       },
     });
+  }
+
+  if (paletteRouteTarget !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:dictate-and-send",
+      title: gt`Dictate and send`,
+      searchTerms: ["dictate and send", "dictation", "voice", "speech", "microphone", "talk"],
+      icon: <MicIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "composer.dictateAndSend",
+      run: toggleDictateAndSend,
+    });
+  }
+
+  if (canStepProject()) {
+    for (const direction of ["previous", "next"] as const) {
+      actionItems.push({
+        kind: "action",
+        value: `action:project-${direction}`,
+        title: direction === "previous" ? gt`Go to previous project` : gt`Go to next project`,
+        searchTerms: [direction, "project", "navigation", "switch", "cycle"],
+        icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: `project.${direction}`,
+        run: async () => {
+          stepProject(direction);
+        },
+      });
+    }
   }
 
   actionItems.push({

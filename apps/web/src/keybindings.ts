@@ -458,6 +458,14 @@ export function threadTraversalDirectionFromCommand(
   return null;
 }
 
+export function projectTraversalDirectionFromCommand(
+  command: string | null,
+): "previous" | "next" | null {
+  if (command === "project.previous") return "previous";
+  if (command === "project.next") return "next";
+  return null;
+}
+
 export function isThreadNavigationShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
@@ -466,6 +474,7 @@ export function isThreadNavigationShortcut(
   const command = resolveShortcutCommand(event, keybindings, options);
   return (
     threadTraversalDirectionFromCommand(command) !== null ||
+    projectTraversalDirectionFromCommand(command) !== null ||
     threadJumpIndexFromCommand(command ?? "") !== null
   );
 }

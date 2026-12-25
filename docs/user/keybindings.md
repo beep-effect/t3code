@@ -11,6 +11,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Action                      | Default         | Notes                                                                                                                                    |
 | --------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Start / finish dictation    | `mod+shift+d`   | `Esc` discards. See [Voice input](./voice-input.md).                                                                                     |
+| Dictate and send            | `mod+alt+s`     | Press to talk, press again to finish. See [Voice input](./voice-input.md#dictate-and-send).                                              |
 | Opposite queue/steer action | `mod+Enter`     | Uses the non-default follow-up behavior while a turn runs.                                                                               |
 | Start thread in background  | `mod+Alt+Enter` | Also `mod+Enter` in a new thread; opens a fresh draft immediately.                                                                       |
 | Send and go to next thread  | `mod+Enter`     | In an idle thread; stays for a draft begun during a turn, queued messages, or background work. Add `Shift` if sending needs `mod+Enter`. |
@@ -88,6 +89,8 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
 - `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
 - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
+- `thread.settle` (`mod+shift+s`): Settles the open thread, or reopens it if it is already settled. While [dictate and send](./voice-input.md#dictate-and-send) is running, it stops that instead and removes the dictated text.
+- `project.previous` (`mod+alt+up`) / `project.next` (`mod+alt+down`): Opens the most recently active thread of the previous or next project in the sidebar. Projects without an open thread are skipped.
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
 - On desktop, `Ctrl+Tab` (`thread.next`) and `Ctrl+Shift+Tab` (`thread.previous`) cycle through the sidebar in the same order as `mod+1` through `mod+9`. Browsers reserve these shortcuts for tabs.

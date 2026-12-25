@@ -715,6 +715,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("speech voice keyboard hotkey hold toggle auto")],
   },
   {
+    id: "dictate-and-send-sounds",
+    title: msg("Dictate and send sounds"),
+    to: "/settings/voice",
+    searchTerms: [msg("speech voice tone beep audio feedback mute")],
+  },
+  {
     id: "speech-language",
     title: msg("Transcription language"),
     to: "/settings/voice",

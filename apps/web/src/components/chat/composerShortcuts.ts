@@ -15,6 +15,8 @@ const COMPOSER_SHORTCUT_KEYS = [
   "composer.workspace",
   "composer.branch",
   "composer.previousWorktree",
+  "composer.dictateAndSend",
+  "thread.settle",
 ] as const satisfies readonly KeybindingCommand[];
 
 export const COMPOSER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set(
@@ -38,6 +40,11 @@ export function composerShortcutCommands(
       if (!composerRef.current.isModelPickerOpen()) closeOpenPopups();
       composerRef.current.toggleModelPicker();
     },
+    "composer.dictateAndSend": ({ event }) => {
+      if (!event.repeat) composerRef.current?.toggleDictateAndSend();
+    },
+    // The main chat's own command settles its thread; a side chat only stops its dictation.
+    "thread.settle": () => composerRef.current?.panicDictateAndSend() === true,
     "composer.increaseEffort": ({ event }) => {
       if (!event.repeat) composerRef.current?.stepReasoningEffort(1);
     },
