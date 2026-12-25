@@ -2,12 +2,19 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
 import {
+  WORKLOAD_WINDOWS_MS,
   workloadAccess,
   workloadCauseLabel,
+  workloadCost,
+  workloadEndings,
   workloadKilledAgentLabel,
   workloadKillReason,
   workloadPeriodLabel,
   workloadReport,
+  workloadTokens,
+  workloadTokenTotal,
+  workloadTurnStatusLabel,
+  workloadWindowLabel,
 } from "@t3tools/client-runtime/workload-summary";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
@@ -23,7 +30,7 @@ import {
 } from "@t3tools/contracts/resourceTelemetry";
 import type { UsageTokenTotals } from "@t3tools/contracts/usage";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatCount, formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
@@ -31,6 +38,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { type ReactNode, useState } from "react";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
@@ -39,6 +47,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { hostPressureAgentUsage } from "../home/hostPressureAgentUsage.ts";
 import { ActionRow, TextBlock } from "./controls.tsx";
@@ -51,7 +60,7 @@ const NO_THREAD = Atom.make(null).pipe(Atom.withLabel("nitro:environment-machine
 const FIRST_ROWS = 5;
 const STALLS: ReadonlyArray<WorkloadCause> = ["memory", "agentsMemory", "cpu", "io"];
 
-/** When the machine ran short in the last 24 hours, and what T3 Code was running at the time. */
+/** When the machine ran short, and what T3 Code was running at the time. */
 export function EnvironmentMachineLoadSection({
   environmentId,
   supported,
@@ -76,16 +85,21 @@ export function EnvironmentMachineLoadSection({
     ),
     m,
   );
+  const [windowMs, setWindowMs] = useState(WORKLOAD_WINDOW_MAX_MS);
   const summaryAtom = access.canRead
     ? serverEnvironment.workloadSummary({
         environmentId,
-        input: { windowMs: WORKLOAD_WINDOW_MAX_MS },
+        input: { windowMs },
       })
     : NO_SUMMARY;
   const result = useAtomValue(summaryAtom);
   const refresh = useAtomRefresh(summaryAtom);
   // A failed refresh keeps the last good answer.
-  const summary = AsyncResult.getOrElse(result, () => null);
+  const data = AsyncResult.getOrElse(result, () => null);
+  // Each window is its own query, so keep the last answer until the next one arrives.
+  const [latest, setLatest] = useState(data);
+  if (data !== null && data !== latest) setLatest(data);
+  const summary = access.canRead ? latest : null;
   const error = result._tag === "Failure" ? formatQueryError(result.cause, m) : null;
   const time = (epochMs: number) => periodTime(epochMs, summary?.generatedAt ?? epochMs, locale);
 
@@ -97,7 +111,21 @@ export function EnvironmentMachineLoadSection({
           msg`Covers turns run by ${{ product: "T3 Code" }}. The Usage page also counts work outside it, so the totals differ.`,
         )}
       >
-        {access.message !== null ? <TextBlock lines={[access.message]} /> : null}
+        {access.message !== null ? (
+          <TextBlock lines={[access.message]} />
+        ) : (
+          <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 12 }}>
+            <SegmentedControl
+              compact
+              options={WORKLOAD_WINDOWS_MS.map((value) => ({
+                value,
+                label: workloadWindowLabel(value, m),
+              }))}
+              selected={windowMs}
+              onSelect={setWindowMs}
+            />
+          </View>
+        )}
         {error !== null ? (
           <ProblemRow
             title={m(msg("Could not read the machine load"))}
@@ -150,7 +178,14 @@ function Overview({
 }) {
   const m = useMessages();
   const locale = useFormattingLocale();
-  const { oomKills, starvedMinutes, usage } = summary;
+  const {
+    averageCpuUtilization,
+    lowestAvailableMemoryBytes,
+    oomKills,
+    starvedMinutes,
+    totalMemoryBytes,
+    usage,
+  } = summary;
   const report = workloadReport(summary, { bytes: formatBytes, time }, m);
   const measured = (value: number | null) =>
     value === null ? m(msg("Not measured")) : formatCount(value, locale);
@@ -165,6 +200,25 @@ function Overview({
             detail={measured(starvedMinutes)}
           />
           <Row
+            title={m(msg("Lowest free memory"))}
+            {...(lowestAvailableMemoryBytes === null || totalMemoryBytes === null
+              ? {}
+              : { line: m(msg`Of ${{ total: formatBytes(totalMemoryBytes) }} in this machine.`) })}
+            detail={
+              lowestAvailableMemoryBytes === null
+                ? m(msg("Not measured"))
+                : formatBytes(lowestAvailableMemoryBytes)
+            }
+          />
+          <Row
+            title={m(msg("Average CPU"))}
+            detail={
+              averageCpuUtilization === null
+                ? m(msg("Not measured"))
+                : formatPercent(averageCpuUtilization, 0, locale)
+            }
+          />
+          <Row
             title={m(msg("Out-of-memory kills"))}
             {...(oomKills.agents === null
               ? {}
@@ -176,8 +230,23 @@ function Overview({
       {usage.turns > 0 ? (
         <>
           <Row
+            title={m(msg("Agent turns"))}
+            line={m(msg("Turns that ended in this window."))}
+            detail={formatCount(usage.turns, locale)}
+          />
+          <Row
+            title={m(msg("Not completed"))}
+            detail={formatCount(usage.turns - usage.outcomes.completed, locale)}
+          />
+          <Row
+            title={m(msg("How turns ended"))}
+            line={workloadEndings(usage, m)
+              .map(({ label, count }) => `${label} ${formatCount(count, locale)}`)
+              .join(" · ")}
+          />
+          <Row
             title={m(msg({ context: "usage view tab" })`Tokens`)}
-            detail={formatTokens(tokenTotal(usage.tokens), locale)}
+            detail={workloadTokens(usage.tokens, locale, m)}
           />
           <Row
             title={m(msg("Estimated API cost"))}
@@ -210,11 +279,7 @@ function Overview({
                   ]
                 : []),
             ].join(" ")}
-            detail={
-              usage.unpricedTurns === usage.turns
-                ? m(msg({ context: "model with no known price" })`Unpriced`)
-                : formatUsd(usage.estimatedCostUsd, locale)
-            }
+            detail={workloadCost(usage, locale, m)}
           />
         </>
       ) : null}
@@ -324,11 +389,12 @@ function EpisodeRow({
               value={formatBytes(episode.highestSwapUsedBytes)}
             />
           ) : null}
-          {episode.heaviestAgents.length > 0 ? (
+          {episode.heaviestAgents.length > 0 || episode.otherAgentsMemoryBytes !== null ? (
             <Details title={m(msg("Largest agents"))}>
               {episode.heaviestAgents.map((agent, index) => (
                 <ThreadFact
-                  key={agent.threadId ?? `${agent.agent}:${index}`}
+                  // oxlint-disable-next-line react/no-array-index-key -- one thread can run two processes of one agent
+                  key={`${agent.threadId}:${agent.agent}:${index}`}
                   environmentId={environmentId}
                   threadId={agent.threadId}
                   agent={agent.agent}
@@ -373,7 +439,7 @@ function EpisodeRow({
             </Details>
           ) : episode.spansGap ? null : (
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-              {m(msg("No turn that was running at the time has ended yet."))}
+              {m(msg("No turns that have ended were running at the time."))}
             </Text>
           )}
         </View>
@@ -406,7 +472,8 @@ function KillRow({
         <View layout={{ gap: 12, paddingLeft: 18, paddingRight: 18, paddingBottom: 14 }}>
           {kill.agents.map((agent, index) => (
             <ThreadFact
-              key={agent.threadId ?? `${agent.agent}:${index}`}
+              // oxlint-disable-next-line react/no-array-index-key -- one thread can run two processes of one agent
+              key={`${agent.threadId}:${agent.agent}:${index}`}
               environmentId={environmentId}
               threadId={agent.threadId}
               agent={agent.agent}
@@ -429,16 +496,13 @@ function ModelRow({ usage }: { readonly usage: WorkloadModelUsage }) {
         m(
           msg`${plural({ count: usage.turns }, { one: part`${{ count: usage.turns }} turn`, other: part`${{ count: usage.turns }} turns` })}`,
         ),
-        tokenLabel(usage.tokens, locale, m),
-        ...(usage.unpricedTurns > 0 && usage.unpricedTurns < usage.turns
+        ...(usage.tokens === null ? [] : [tokenLabel(usage.tokens, locale, m)]),
+        // Without a cost, "Unpriced" stands in its place.
+        ...(usage.unpricedTurns > 0 && usage.estimatedCostUsd > 0
           ? [m(msg`${{ count: usage.unpricedTurns }} unpriced`)]
           : []),
       ].join(" · ")}
-      detail={
-        usage.unpricedTurns === usage.turns
-          ? m(msg({ context: "model with no known price" })`Unpriced`)
-          : formatUsd(usage.estimatedCostUsd, locale)
-      }
+      detail={workloadCost(usage, locale, m)}
     />
   );
 }
@@ -497,7 +561,7 @@ function Row({
   );
 }
 
-/** A thread this device no longer knows goes by its agent's name. */
+/** Opens the thread. One this device no longer knows goes by its agent's name. */
 function ThreadFact({
   environmentId,
   threadId,
@@ -515,15 +579,22 @@ function ThreadFact({
       ? NO_THREAD
       : environmentThreadShells.quietThreadShellAtom(scopeThreadRef(environmentId, threadId)),
   );
-  return <Fact label={thread?.title ?? agent} {...fact} />;
+  if (thread === null) return <Fact label={agent} {...fact} />;
+  return (
+    <Pressable onPress={() => openAppLink({ kind: "thread", environmentId, threadId: thread.id })}>
+      <Fact link label={thread.title} {...fact} />
+    </Pressable>
+  );
 }
 
 function Fact({
   label,
+  link = false,
   description,
   value,
 }: {
   readonly label: string;
+  readonly link?: boolean;
   readonly description?: string;
   readonly value?: string;
 }) {
@@ -531,7 +602,7 @@ function Fact({
   return (
     <View layout={{ flexDirection: "row", gap: 12 }}>
       <View layout={{ flex: 1 }}>
-        <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+        <Text fontSize={14} color={link ? theme.primaryText : theme.foreground} numberOfLines={0}>
           {label}
         </Text>
         {description === undefined ? null : (
@@ -571,40 +642,29 @@ function killCount(kills: WorkloadOomKills, resolve: MessageResolver): string | 
 }
 
 function turnDescription(turn: WorkloadTurn, locale: string, resolve: MessageResolver): string {
-  const outcomes = {
-    completed: msg("Completed"),
-    interrupted: msg("Interrupted"),
-    failed: msg("Failed"),
-    cancelled: msg("Cancelled"),
-  };
   return [
     ...(turn.model === null ? [] : [turn.model]),
-    resolve(turn.oomKilled ? msg("Stopped after an out-of-memory kill") : outcomes[turn.status]),
+    turn.oomKilled
+      ? resolve(msg("Stopped after an out-of-memory kill"))
+      : workloadTurnStatusLabel(turn.status, resolve),
     // Its end time is when it was found, which can be long after it stopped.
     ...(turn.recovered ? [resolve(msg("Found unfinished after a restart"))] : []),
     ...(turn.tokens === null
       ? []
       : [
           tokenLabel(turn.tokens, locale, resolve),
-          turn.costSource === "unpriced"
-            ? resolve(msg({ context: "model with no known price" })`Unpriced`)
-            : formatUsd(turn.estimatedCostUsd, locale),
+          workloadCost(
+            { ...turn, unpricedTurns: turn.costSource === "unpriced" ? 1 : 0 },
+            locale,
+            resolve,
+          ),
         ]),
     ...(turn.usageComplete ? [] : [resolve(msg("Incomplete token count"))]),
   ].join(" · ");
 }
 
-function tokenTotal(tokens: UsageTokenTotals): number {
-  return (
-    tokens.uncachedInputTokens +
-    tokens.cachedInputTokens +
-    tokens.cacheCreationTokens +
-    tokens.outputTokens
-  );
-}
-
 function tokenLabel(totals: UsageTokenTotals, locale: string, resolve: MessageResolver): string {
-  const count = tokenTotal(totals);
+  const count = workloadTokenTotal(totals);
   const tokens = formatTokens(count, locale);
   return resolve(
     msg`${plural({ count }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,

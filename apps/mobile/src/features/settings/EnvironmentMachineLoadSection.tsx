@@ -2,12 +2,19 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
 import {
+  WORKLOAD_WINDOWS_MS,
   workloadAccess,
   workloadCauseLabel,
+  workloadCost,
+  workloadEndings,
   workloadKilledAgentLabel,
   workloadKillReason,
   workloadPeriodLabel,
   workloadReport,
+  workloadTokens,
+  workloadTokenTotal,
+  workloadTurnStatusLabel,
+  workloadWindowLabel,
 } from "@t3tools/client-runtime/workload-summary";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
@@ -23,11 +30,11 @@ import {
 } from "@t3tools/contracts/resourceTelemetry";
 import type { UsageTokenTotals } from "@t3tools/contracts/usage";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatCount, formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -35,6 +42,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { useQuietThreadShell } from "../../state/entities";
@@ -43,13 +51,14 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { hostPressureAgentUsage } from "../home/hostPressureAgentUsage";
+import { useOpenWorkspaceDetail } from "../layout/useOpenWorkspaceDetail";
 import { ProblemRow } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
 
 const FIRST_ROWS = 5;
 const STALLS: ReadonlyArray<WorkloadCause> = ["memory", "agentsMemory", "cpu", "io"];
 
-/** When the machine ran short in the last 24 hours, and what T3 Code was running at the time. */
+/** When the machine ran short, and what T3 Code was running at the time. */
 export function EnvironmentMachineLoadSection({
   environmentId,
   supported,
@@ -75,15 +84,19 @@ export function EnvironmentMachineLoadSection({
     ),
     messages,
   );
+  const [windowMs, setWindowMs] = useState(WORKLOAD_WINDOW_MAX_MS);
   const query = useEnvironmentQuery(
     access.canRead
       ? serverEnvironment.workloadSummary({
           environmentId,
-          input: { windowMs: WORKLOAD_WINDOW_MAX_MS },
+          input: { windowMs },
         })
       : null,
   );
-  const summary = query.data;
+  // Each window is its own query, so keep the last answer until the next one arrives.
+  const [latest, setLatest] = useState(query.data);
+  if (query.data !== null && query.data !== latest) setLatest(query.data);
+  const summary = access.canRead ? latest : null;
   const time = (epochMs: number) => periodTime(epochMs, summary?.generatedAt ?? epochMs, locale);
 
   return (
@@ -96,7 +109,19 @@ export function EnvironmentMachineLoadSection({
           <Text textRole="footnote" className="p-4 text-foreground-muted">
             {access.message}
           </Text>
-        ) : null}
+        ) : (
+          <View className="px-4 py-3">
+            <SegmentedControl
+              variant="card"
+              options={WORKLOAD_WINDOWS_MS.map((value) => ({
+                value,
+                label: workloadWindowLabel(value, messages),
+              }))}
+              selected={windowMs}
+              onSelect={setWindowMs}
+            />
+          </View>
+        )}
         {query.error !== null ? (
           <ProblemRow
             title={gt`Could not read the machine load`}
@@ -150,7 +175,14 @@ function Overview({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const { oomKills, starvedMinutes, usage } = summary;
+  const {
+    averageCpuUtilization,
+    lowestAvailableMemoryBytes,
+    oomKills,
+    starvedMinutes,
+    totalMemoryBytes,
+    usage,
+  } = summary;
   const report = workloadReport(summary, { bytes: formatBytes, time }, messages);
   const measured = (value: number | null) =>
     value === null ? gt`Not measured` : formatCount(value, locale);
@@ -172,6 +204,27 @@ function Overview({
             detail={measured(starvedMinutes)}
           />
           <ListRowLayout
+            label={gt`Lowest free memory`}
+            {...(lowestAvailableMemoryBytes === null || totalMemoryBytes === null
+              ? {}
+              : {
+                  description: gt`Of ${{ total: formatBytes(totalMemoryBytes) }} in this machine.`,
+                })}
+            detail={
+              lowestAvailableMemoryBytes === null
+                ? gt`Not measured`
+                : formatBytes(lowestAvailableMemoryBytes)
+            }
+          />
+          <ListRowLayout
+            label={gt`Average CPU`}
+            detail={
+              averageCpuUtilization === null
+                ? gt`Not measured`
+                : formatPercent(averageCpuUtilization, 0, locale)
+            }
+          />
+          <ListRowLayout
             label={gt`Out-of-memory kills`}
             {...(oomKills.agents === null
               ? {}
@@ -185,8 +238,23 @@ function Overview({
       {usage.turns > 0 ? (
         <>
           <ListRowLayout
+            label={gt`Agent turns`}
+            description={gt`Turns that ended in this window.`}
+            detail={formatCount(usage.turns, locale)}
+          />
+          <ListRowLayout
+            label={gt`Not completed`}
+            detail={formatCount(usage.turns - usage.outcomes.completed, locale)}
+          />
+          <ListRowLayout
+            label={gt`How turns ended`}
+            description={workloadEndings(usage, messages)
+              .map(({ label, count }) => `${label} ${formatCount(count, locale)}`)
+              .join(" · ")}
+          />
+          <ListRowLayout
             label={gt({ context: "usage view tab" })`Tokens`}
-            detail={formatTokens(tokenTotal(usage.tokens), locale)}
+            detail={workloadTokens(usage.tokens, locale, messages)}
           />
           <ListRowLayout
             label={gt`Estimated API cost`}
@@ -215,11 +283,7 @@ function Overview({
                   ]
                 : []),
             ].join(" ")}
-            detail={
-              usage.unpricedTurns === usage.turns
-                ? gt({ context: "model with no known price" })`Unpriced`
-                : formatUsd(usage.estimatedCostUsd, locale)
-            }
+            detail={workloadCost(usage, locale, messages)}
           />
         </>
       ) : null}
@@ -329,11 +393,12 @@ function EpisodeRow({
           {episode.highestSwapUsedBytes !== null ? (
             <Fact label={gt`Highest swap use`} value={formatBytes(episode.highestSwapUsedBytes)} />
           ) : null}
-          {episode.heaviestAgents.length > 0 ? (
+          {episode.heaviestAgents.length > 0 || episode.otherAgentsMemoryBytes !== null ? (
             <Details title={gt`Largest agents`}>
               {episode.heaviestAgents.map((agent, index) => (
                 <ThreadFact
-                  key={agent.threadId ?? `${agent.agent}:${index}`}
+                  // oxlint-disable-next-line react/no-array-index-key -- one thread can run two processes of one agent
+                  key={`${agent.threadId}:${agent.agent}:${index}`}
                   environmentId={environmentId}
                   threadId={agent.threadId}
                   agent={agent.agent}
@@ -376,7 +441,7 @@ function EpisodeRow({
             </Details>
           ) : episode.spansGap ? null : (
             <Text textRole="footnote" className="text-foreground-muted">
-              {gt`No turn that was running at the time has ended yet.`}
+              {gt`No turns that have ended were running at the time.`}
             </Text>
           )}
         </View>
@@ -415,7 +480,8 @@ function KillRow({
       </View>
       {kill.agents.map((agent, index) => (
         <ThreadFact
-          key={agent.threadId ?? `${agent.agent}:${index}`}
+          // oxlint-disable-next-line react/no-array-index-key -- one thread can run two processes of one agent
+          key={`${agent.threadId}:${agent.agent}:${index}`}
           environmentId={environmentId}
           threadId={agent.threadId}
           agent={agent.agent}
@@ -435,16 +501,13 @@ function ModelRow({ usage }: { readonly usage: WorkloadModelUsage }) {
       label={usage.model ?? PROVIDER_DISPLAY_NAMES[usage.driver] ?? usage.driver}
       description={[
         gt`${plural({ count: usage.turns }, { one: part`${{ count: usage.turns }} turn`, other: part`${{ count: usage.turns }} turns` })}`,
-        tokenLabel(usage.tokens, locale, messages),
-        ...(usage.unpricedTurns > 0 && usage.unpricedTurns < usage.turns
+        ...(usage.tokens === null ? [] : [tokenLabel(usage.tokens, locale, messages)]),
+        // Without a cost, "Unpriced" stands in its place.
+        ...(usage.unpricedTurns > 0 && usage.estimatedCostUsd > 0
           ? [gt`${{ count: usage.unpricedTurns }} unpriced`]
           : []),
       ].join(" · ")}
-      detail={
-        usage.unpricedTurns === usage.turns
-          ? gt({ context: "model with no known price" })`Unpriced`
-          : formatUsd(usage.estimatedCostUsd, locale)
-      }
+      detail={workloadCost(usage, locale, messages)}
     />
   );
 }
@@ -475,7 +538,7 @@ function Details({
   );
 }
 
-/** A thread this device no longer knows goes by its agent's name. */
+/** Opens the thread. One this device no longer knows goes by its agent's name. */
 function ThreadFact({
   environmentId,
   threadId,
@@ -491,22 +554,42 @@ function ThreadFact({
   const thread = useQuietThreadShell(
     threadId === null ? null : scopeThreadRef(environmentId, threadId),
   );
-  return <Fact label={thread?.title ?? agent} {...fact} />;
+  const openDetail = useOpenWorkspaceDetail();
+  if (thread === null) return <Fact label={agent} {...fact} />;
+  return (
+    <Pressable
+      accessibilityRole="link"
+      hitSlop={6}
+      className="active:opacity-60"
+      onPress={() =>
+        openDetail({
+          name: "Thread",
+          params: { environmentId: String(environmentId), threadId: String(thread.id) },
+        })
+      }
+    >
+      <Fact link label={thread.title} {...fact} />
+    </Pressable>
+  );
 }
 
 function Fact({
   label,
+  link = false,
   description,
   value,
 }: {
   readonly label: string;
+  readonly link?: boolean;
   readonly description?: string;
   readonly value?: string;
 }) {
   return (
     <View className="flex-row gap-3">
       <View className="min-w-0 flex-1">
-        <Text textRole="footnote">{label}</Text>
+        <Text textRole="footnote" className={link ? "text-primary-text" : undefined}>
+          {label}
+        </Text>
         {description ? (
           <Text textRole="footnote" className="text-foreground-muted">
             {description}
@@ -538,40 +621,29 @@ function killCount(kills: WorkloadOomKills, resolve: MessageResolver): string | 
 }
 
 function turnDescription(turn: WorkloadTurn, locale: string, resolve: MessageResolver): string {
-  const outcomes = {
-    completed: msg("Completed"),
-    interrupted: msg("Interrupted"),
-    failed: msg("Failed"),
-    cancelled: msg("Cancelled"),
-  };
   return [
     ...(turn.model === null ? [] : [turn.model]),
-    resolve(turn.oomKilled ? msg("Stopped after an out-of-memory kill") : outcomes[turn.status]),
+    turn.oomKilled
+      ? resolve(msg("Stopped after an out-of-memory kill"))
+      : workloadTurnStatusLabel(turn.status, resolve),
     // Its end time is when it was found, which can be long after it stopped.
     ...(turn.recovered ? [resolve(msg("Found unfinished after a restart"))] : []),
     ...(turn.tokens === null
       ? []
       : [
           tokenLabel(turn.tokens, locale, resolve),
-          turn.costSource === "unpriced"
-            ? resolve(msg({ context: "model with no known price" })`Unpriced`)
-            : formatUsd(turn.estimatedCostUsd, locale),
+          workloadCost(
+            { ...turn, unpricedTurns: turn.costSource === "unpriced" ? 1 : 0 },
+            locale,
+            resolve,
+          ),
         ]),
     ...(turn.usageComplete ? [] : [resolve(msg("Incomplete token count"))]),
   ].join(" · ");
 }
 
-function tokenTotal(tokens: UsageTokenTotals): number {
-  return (
-    tokens.uncachedInputTokens +
-    tokens.cachedInputTokens +
-    tokens.cacheCreationTokens +
-    tokens.outputTokens
-  );
-}
-
 function tokenLabel(totals: UsageTokenTotals, locale: string, resolve: MessageResolver): string {
-  const count = tokenTotal(totals);
+  const count = workloadTokenTotal(totals);
   const tokens = formatTokens(count, locale);
   return resolve(
     msg`${plural({ count }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,

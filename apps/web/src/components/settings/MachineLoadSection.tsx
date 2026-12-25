@@ -1,10 +1,17 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  WORKLOAD_WINDOWS_MS,
   workloadCauseLabel,
+  workloadCost,
+  workloadEndings,
   workloadKilledAgentLabel,
   workloadKillReason,
   workloadPeriodLabel,
   workloadReport,
+  workloadTokens,
+  workloadTokenTotal,
+  workloadTurnStatusLabel,
+  workloadWindowLabel,
 } from "@t3tools/client-runtime/workload-summary";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
@@ -16,21 +23,18 @@ import {
   type WorkloadOomKills,
   type WorkloadSummary,
   type WorkloadTurn,
-  type WorkloadTurnStatus,
   type WorkloadUsage,
 } from "@t3tools/contracts/resourceTelemetry";
-import type { UsageTokenTotals } from "@t3tools/contracts/usage";
-import { formatCount, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatCount, formatTokens } from "@t3tools/shared/usageFormat";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import { msg, part, plural, T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { AlertTriangleIcon, ChevronRightIcon, GaugeIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import type { MessageResolver } from "../../i18n/messages";
 import { formatBytes } from "../../lib/formatBytes";
 import { formatProviderDriverKindLabel } from "../../providerModels";
 import { useQuietThreadShell } from "../../state/entities";
@@ -52,11 +56,7 @@ import {
   StatBlock,
   StatsGrid,
 } from "./DiagnosticsSettings";
-import { formatHistoryWindowLabel } from "./ResourceTelemetryDiagnostics.logic";
 import { SettingsSection } from "./settingsLayout";
-
-const HOUR_MS = 3_600_000;
-const WINDOWS_MS = [HOUR_MS, 6 * HOUR_MS, WORKLOAD_WINDOW_MAX_MS];
 
 export function useMachineLoad(environmentId: EnvironmentId | null, canRead: boolean) {
   const m = useMessages();
@@ -98,13 +98,13 @@ export function MachineLoadSection({
               variant="segmented"
               value={[String(windowMs)]}
               onValueChange={(next) => {
-                const selected = WINDOWS_MS.find((option) => String(option) === next[0]);
+                const selected = WORKLOAD_WINDOWS_MS.find((option) => String(option) === next[0]);
                 if (selected !== undefined) setWindowMs(selected);
               }}
             >
-              {WINDOWS_MS.map((option) => (
+              {WORKLOAD_WINDOWS_MS.map((option) => (
                 <Toggle key={option} value={String(option)}>
-                  {formatHistoryWindowLabel(option, m)}
+                  {workloadWindowLabel(option, m)}
                 </Toggle>
               ))}
             </ToggleGroup>
@@ -276,8 +276,8 @@ function MachineFigures({ summary }: { summary: WorkloadSummary }) {
 
 function TurnFigures({ usage }: { usage: WorkloadUsage }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useFormattingLocale();
-  const cost = useCost();
   return (
     <StatsGrid>
       <StatBlock
@@ -291,11 +291,11 @@ function TurnFigures({ usage }: { usage: WorkloadUsage }) {
       />
       <StatBlock
         label={gt({ context: "language model tokens" })`Tokens`}
-        value={formatTokens(totalTokens(usage.tokens), locale)}
+        value={workloadTokens(usage.tokens, locale, m)}
       />
       <StatBlock
         label={gt`Estimated API cost`}
-        value={cost(usage)}
+        value={workloadCost(usage, locale, m)}
         tooltip={gt`Approximately what these tokens cost at API prices. It is not a bill.`}
       />
     </StatsGrid>
@@ -404,7 +404,8 @@ function PeriodAgents({
       <ul className="mt-1 space-y-1">
         {heaviestAgents.map((agent, index) => (
           <li
-            key={agent.threadId ?? `${agent.agent}:${index}`}
+            // oxlint-disable-next-line react/no-array-index-key -- one thread can run two processes of one agent
+            key={`${agent.threadId}:${agent.agent}:${index}`}
             className="flex min-w-0 items-baseline gap-3"
           >
             <span className="min-w-0 flex-1 truncate *:max-w-full">
@@ -487,7 +488,6 @@ function TurnRow({ environmentId, turn }: { environmentId: EnvironmentId; turn: 
   const locale = useFormattingLocale();
   const time = useDayTime();
   const periodLabel = usePeriodLabel();
-  const cost = useCost();
   const agent = driverLabel(turn.driver);
   const tokens =
     turn.tokens === null
@@ -495,8 +495,8 @@ function TurnRow({ environmentId, turn }: { environmentId: EnvironmentId; turn: 
         ? null
         : gt`tokens not reported`
       : turn.usageComplete
-        ? gt`${{ tokens: formatTokens(totalTokens(turn.tokens), locale) }} tokens`
-        : gt`${{ tokens: formatTokens(totalTokens(turn.tokens), locale) }} tokens reported, some missing`;
+        ? gt`${{ tokens: formatTokens(workloadTokenTotal(turn.tokens), locale) }} tokens`
+        : gt`${{ tokens: formatTokens(workloadTokenTotal(turn.tokens), locale) }} tokens reported, some missing`;
   return (
     <li className="min-w-0">
       <div className="flex min-w-0 items-center gap-2">
@@ -504,7 +504,7 @@ function TurnRow({ environmentId, turn }: { environmentId: EnvironmentId; turn: 
           <ThreadName environmentId={environmentId} threadId={turn.threadId} agent={agent} />
         </span>
         <Badge variant={turn.status === "completed" ? "secondary" : "error"} size="sm">
-          {statusLabel(turn.status, m)}
+          {workloadTurnStatusLabel(turn.status, m)}
         </Badge>
         {turn.oomKilled ? (
           <Badge variant="error" size="sm">
@@ -526,10 +526,11 @@ function TurnRow({ environmentId, turn }: { environmentId: EnvironmentId; turn: 
           ...(turn.tokens === null
             ? []
             : [
-                cost({
-                  estimatedCostUsd: turn.estimatedCostUsd,
-                  unpricedTurns: turn.costSource === "unpriced" ? 1 : 0,
-                }),
+                workloadCost(
+                  { ...turn, unpricedTurns: turn.costSource === "unpriced" ? 1 : 0 },
+                  locale,
+                  m,
+                ),
               ]),
         ].join(" · ")}
       </p>
@@ -552,7 +553,8 @@ function KillRow({ environmentId, kill }: { environmentId: EnvironmentId; kill: 
       </p>
       {kill.agents.map((agent, index) => (
         <p
-          key={agent.threadId ?? `${agent.agent}:${index}`}
+          // oxlint-disable-next-line react/no-array-index-key -- one thread can run two processes of one agent
+          key={`${agent.threadId}:${agent.agent}:${index}`}
           className="flex min-w-0 flex-wrap gap-x-2 text-muted-foreground"
         >
           <span className="max-w-full min-w-0 truncate *:max-w-full">
@@ -580,20 +582,11 @@ function TurnUsage({ usage }: { usage: WorkloadUsage }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const cost = useCost();
-  const { outcomes } = usage;
-  const endings = [
-    ...(["completed", "interrupted", "failed", "cancelled"] as const).map((status) => ({
-      label: statusLabel(status, m),
-      count: outcomes[status],
-    })),
-    { label: gt`Out of memory`, count: outcomes.oomKilled },
-  ].filter(({ count }) => count > 0);
   return (
     <div className="py-3">
       <ListHeading>{gt`How turns ended`}</ListHeading>
       <ul className="flex flex-wrap gap-x-4 gap-y-1 px-4 text-xs text-muted-foreground sm:px-5">
-        {endings.map(({ label, count }) => (
+        {workloadEndings(usage, m).map(({ label, count }) => (
           <li key={label}>
             {label}{" "}
             <span className="font-medium text-foreground tabular-nums">
@@ -625,10 +618,10 @@ function TurnUsage({ usage }: { usage: WorkloadUsage }) {
                   {formatCount(entry.turns, locale)}
                 </td>
                 <td className="px-4 py-2 font-mono tabular-nums">
-                  {formatTokens(totalTokens(entry.tokens), locale)}
+                  {workloadTokens(entry.tokens, locale, m)}
                 </td>
                 <td className="px-4 py-2 font-mono tabular-nums whitespace-nowrap sm:pr-5">
-                  {cost(entry)}
+                  {workloadCost(entry, locale, m)}
                 </td>
               </tr>
             ))}
@@ -733,15 +726,6 @@ function usePeriodLabel() {
     );
 }
 
-function useCost() {
-  const gt = useGT();
-  const locale = useFormattingLocale();
-  return (usage: Pick<WorkloadUsage, "estimatedCostUsd" | "unpricedTurns">) =>
-    usage.estimatedCostUsd === 0 && usage.unpricedTurns > 0
-      ? gt({ context: "no price is known for a language model" })`unpriced`
-      : formatUsd(usage.estimatedCostUsd, locale);
-}
-
 /** The whole machine, or only the agents where that is all there is; null when not measured. */
 function killCount({ machine, agents }: WorkloadOomKills): number | null {
   return machine ?? agents;
@@ -752,28 +736,6 @@ function worstStall({ causes, worstStall: stalls }: WorkloadEpisode): number | n
   return measured.length === 0 ? null : Math.round(Math.max(...measured) * 100);
 }
 
-function totalTokens(tokens: UsageTokenTotals): number {
-  return (
-    tokens.uncachedInputTokens +
-    tokens.cachedInputTokens +
-    tokens.cacheCreationTokens +
-    tokens.outputTokens
-  );
-}
-
 function driverLabel(driver: ProviderDriverKind): string {
   return PROVIDER_DISPLAY_NAMES[driver] ?? formatProviderDriverKindLabel(driver);
-}
-
-function statusLabel(status: WorkloadTurnStatus, resolve: MessageResolver): string {
-  switch (status) {
-    case "completed":
-      return resolve(msg({ context: "how an agent turn ended" })`Completed`);
-    case "interrupted":
-      return resolve(msg({ context: "how an agent turn ended" })`Interrupted`);
-    case "failed":
-      return resolve(msg({ context: "how an agent turn ended" })`Failed`);
-    case "cancelled":
-      return resolve(msg({ context: "how an agent turn ended" })`Cancelled`);
-  }
 }

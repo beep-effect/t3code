@@ -1,7 +1,7 @@
 import type { WorkloadEpisode, WorkloadSummary } from "@t3tools/contracts/resourceTelemetry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workloadAccess, workloadReport } from "./workloadSummary.ts";
+import { workloadAccess, workloadCost, workloadReport, workloadTokens } from "./workloadSummary.ts";
 
 const HOUR = 3_600_000;
 const NO_TOKENS = {
@@ -70,8 +70,12 @@ describe("workloadReport", () => {
       notes: [],
     });
     expect(
-      report({ starvedMinutes: 1, generatedAt: HOUR, episodes: [episode(["memory", "cpu"])] })
-        .headline,
+      report({
+        starvedMinutes: 1,
+        generatedAt: HOUR,
+        recordedMinutes: 60,
+        episodes: [episode(["memory", "cpu"])],
+      }).headline,
     ).toBe("Short of resources for 1 minute in the last hour.");
   });
 
@@ -97,6 +101,38 @@ describe("workloadReport", () => {
     });
   });
 
+  it("limits calm to the recorded time", () => {
+    expect(report({ recordedMinutes: 65 })).toEqual({
+      state: "calm",
+      headline: "The machine was not starved in the recorded time.",
+      notes: ["Recorded 1h 5m of the last 24 hours."],
+    });
+    expect(report({ recordedSince: 23 * HOUR, recordedMinutes: 60 })).toEqual({
+      state: "calm",
+      headline: "The machine was not starved in the recorded time.",
+      notes: ["Recorded since 23h."],
+    });
+  });
+
+  it("does not claim calm beside a starved gap or without a reading", () => {
+    const gap = { ...episode(["memory"]), spansGap: true };
+    expect(report({ recordedMinutes: 1380, episodes: [gap] })).toMatchObject({
+      state: "unmeasured",
+      headline: "CPU averaged 41% and free memory fell to 3 GB.",
+    });
+    expect(report({ recordedMinutes: 1380, episodes: [{ ...gap, causes: [] }] }).state).toBe(
+      "calm",
+    );
+    expect(
+      report({
+        recordedMinutes: 0,
+        averageCpuUtilization: null,
+        lowestAvailableMemoryBytes: null,
+        episodes: [gap],
+      }),
+    ).toMatchObject({ state: "unmeasured", headline: "Not enough readings in this window." });
+  });
+
   it("explains a recording that has just started", () => {
     expect(
       report({
@@ -107,11 +143,19 @@ describe("workloadReport", () => {
       }),
     ).toEqual({
       state: "empty",
-      headline: "Recording started at 23h. The first reading takes about a minute.",
+      headline: "Recording started at 23h. The first figures appear after a few minutes.",
       notes: ["No turns finished in this window."],
     });
-    expect(report({ recordedSince: 23 * HOUR }).notes).toEqual(["Recorded since 23h."]);
   });
+});
+
+it.each([
+  { tokens: null, estimatedCostUsd: 0, unpricedTurns: 0, shown: ["Not measured", "Not measured"] },
+  { tokens: NO_TOKENS, estimatedCostUsd: 0, unpricedTurns: 0, shown: ["0", "$0.00"] },
+  { tokens: NO_TOKENS, estimatedCostUsd: 0, unpricedTurns: 1, shown: ["0", "Unpriced"] },
+  { tokens: NO_TOKENS, estimatedCostUsd: 2, unpricedTurns: 1, shown: ["0", "$2.00"] },
+])("shows $shown only for what was reported", ({ shown, ...usage }) => {
+  expect([workloadTokens(usage.tokens, "en"), workloadCost(usage, "en")]).toEqual(shown);
 });
 
 it("asks only a server that records and grants access", () => {

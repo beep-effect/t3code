@@ -1,17 +1,33 @@
-import type {
-  WorkloadCause,
-  WorkloadEpisode,
-  WorkloadKill,
-  WorkloadSummary,
+import {
+  WORKLOAD_WINDOW_MAX_MS,
+  type WorkloadCause,
+  type WorkloadEpisode,
+  type WorkloadKill,
+  type WorkloadSummary,
+  type WorkloadTurnStatus,
+  type WorkloadUsage,
 } from "@t3tools/contracts/resourceTelemetry";
+import type { UsageTokenTotals } from "@t3tools/contracts/usage";
+import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { mSource, msg, part as gtPart, plural, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { resolveUsageAccess } from "./state/usageAccess.ts";
 
 const HOUR_MS = 3_600_000;
-/** A recording that starts this soon after the window does covers all of it. */
-const LATE_START_MS = 10 * 60_000;
+/** A recording that misses no more than this covers all of the window. */
+const MISSED_MS = 10 * 60_000;
+
+export const WORKLOAD_WINDOWS_MS = [HOUR_MS, 6 * HOUR_MS, WORKLOAD_WINDOW_MAX_MS];
+
+export function workloadWindowLabel(windowMs: number, resolve: M = mSource): string {
+  return resolve(
+    msg({
+      context: "diagnostics history period in hours",
+    })`${{ value: Math.round(windowMs / HOUR_MS) }}h`,
+  );
+}
 
 /** Whether to ask an environment for its machine load, and what to say when not. */
 export function workloadAccess(
@@ -58,9 +74,9 @@ export function workloadReport(
       state: "empty",
       headline:
         recordedSince === null
-          ? resolve(msg("The first reading takes about a minute."))
+          ? resolve(msg("The first figures appear after a few minutes."))
           : resolve(
-              msg`Recording started at ${{ time: format.time(recordedSince) }}. The first reading takes about a minute.`,
+              msg`Recording started at ${{ time: format.time(recordedSince) }}. The first figures appear after a few minutes.`,
             ),
       notes: noTurns,
     };
@@ -70,21 +86,24 @@ export function workloadReport(
   const state =
     starvedMinutes !== null && starvedMinutes > 0
       ? "starved"
-      : starvedMinutes === 0 && measures.memory
+      : starvedMinutes === 0 &&
+          summary.recordedMinutes > 0 &&
+          measures.memory &&
+          !summary.episodes.some((episode) => episode.spansGap && episode.causes.length > 0)
         ? "calm"
         : "unmeasured";
+  const startedLate = recordedSince !== null && recordedSince - windowStartedAt > MISSED_MS;
+  const missedMs =
+    summary.generatedAt -
+    Math.max(windowStartedAt, recordedSince ?? windowStartedAt) -
+    summary.recordedMinutes * 60_000;
+  const wholeWindow = !startedLate && missedMs <= MISSED_MS;
   const headline =
     state === "starved"
       ? starvedText(starvedMinutes!, mainCause(summary), hours, resolve)
       : state === "unmeasured"
         ? figuresText(summary, format, resolve)
-        : measures.cpu && measures.io
-          ? resolve(
-              msg`The machine was not starved in the last ${plural({ hours }, { "=1": "hour", other: gtPart`${{ hours }} hours` })}.`,
-            )
-          : resolve(
-              msg`The machine was not short of memory in the last ${plural({ hours }, { "=1": "hour", other: gtPart`${{ hours }} hours` })}.`,
-            );
+        : calmText(measures.cpu && measures.io, wholeWindow ? hours : null, resolve);
   const kills = killsText(summary, resolve);
   const missing = [
     ...(measures.memory ? [] : [resolve(msg("memory shortage"))]),
@@ -96,8 +115,15 @@ export function workloadReport(
     state,
     headline: kills === null ? headline : `${headline} ${kills}`,
     notes: [
-      ...(recordedSince !== null && recordedSince - windowStartedAt > LATE_START_MS
+      ...(startedLate
         ? [resolve(msg`Recorded since ${{ time: format.time(recordedSince) }}.`)]
+        : []),
+      ...(missedMs > MISSED_MS
+        ? [
+            resolve(
+              msg`Recorded ${{ duration: formatDuration(summary.recordedMinutes * 60_000, resolve) }} of the last ${plural({ hours }, { "=1": "hour", other: gtPart`${{ hours }} hours` })}.`,
+            ),
+          ]
         : []),
       ...(missing.length === 0
         ? []
@@ -105,6 +131,21 @@ export function workloadReport(
       ...noTurns,
     ],
   };
+}
+
+/** `hours` is null when only part of the window was recorded. */
+function calmText(everyResource: boolean, hours: number | null, resolve: M): string {
+  if (hours === null)
+    return everyResource
+      ? resolve(msg("The machine was not starved in the recorded time."))
+      : resolve(msg("The machine was not short of memory in the recorded time."));
+  return everyResource
+    ? resolve(
+        msg`The machine was not starved in the last ${plural({ hours }, { "=1": "hour", other: gtPart`${{ hours }} hours` })}.`,
+      )
+    : resolve(
+        msg`The machine was not short of memory in the last ${plural({ hours }, { "=1": "hour", other: gtPart`${{ hours }} hours` })}.`,
+      );
 }
 
 /** The one resource that ran short, or null when there were several or not every period is listed. */
@@ -237,4 +278,64 @@ export function workloadKillReason(kill: WorkloadKill, resolve: M = mSource): st
   return kill.ownLimit
     ? resolve(msg("The agent reached its own memory limit. The machine still had free memory."))
     : null;
+}
+
+export function workloadTokenTotal(tokens: UsageTokenTotals): number {
+  return (
+    tokens.uncachedInputTokens +
+    tokens.cachedInputTokens +
+    tokens.cacheCreationTokens +
+    tokens.outputTokens
+  );
+}
+
+export function workloadTokens(
+  tokens: UsageTokenTotals | null,
+  locale: string | undefined,
+  resolve: M = mSource,
+): string {
+  return tokens === null
+    ? resolve(msg("Not measured"))
+    : formatTokens(workloadTokenTotal(tokens), locale);
+}
+
+/** Zero only when nothing was spent, never when the tokens or their price are unknown. */
+export function workloadCost(
+  usage: Pick<WorkloadUsage, "tokens" | "estimatedCostUsd" | "unpricedTurns">,
+  locale: string | undefined,
+  resolve: M = mSource,
+): string {
+  if (usage.estimatedCostUsd === 0) {
+    if (usage.unpricedTurns > 0)
+      return resolve(msg({ context: "model with no known price" })`Unpriced`);
+    if (usage.tokens === null) return resolve(msg("Not measured"));
+  }
+  return formatUsd(usage.estimatedCostUsd, locale);
+}
+
+export function workloadTurnStatusLabel(status: WorkloadTurnStatus, resolve: M = mSource): string {
+  switch (status) {
+    case "completed":
+      return resolve(msg({ context: "how an agent turn ended" })`Completed`);
+    case "interrupted":
+      return resolve(msg({ context: "how an agent turn ended" })`Interrupted`);
+    case "failed":
+      return resolve(msg({ context: "how an agent turn ended" })`Failed`);
+    case "cancelled":
+      return resolve(msg({ context: "how an agent turn ended" })`Cancelled`);
+  }
+}
+
+/** How many turns ended each way, without the ways none did. */
+export function workloadEndings(
+  { outcomes }: Pick<WorkloadUsage, "outcomes">,
+  resolve: M = mSource,
+): ReadonlyArray<{ readonly label: string; readonly count: number }> {
+  return [
+    ...(["completed", "interrupted", "failed", "cancelled"] as const).map((status) => ({
+      label: workloadTurnStatusLabel(status, resolve),
+      count: outcomes[status],
+    })),
+    { label: resolve(msg("Out of memory")), count: outcomes.oomKilled },
+  ].filter(({ count }) => count > 0);
 }
