@@ -328,6 +328,18 @@ effectIt.layer(NodeServices.layer)("setup-token credits", (it) => {
     }),
   );
 
+  it.effect("reports no credit error for a setup token without a readable organization", () =>
+    Effect.gen(function* () {
+      const credits = yield* ClaudeResetCredits.readClaudeCredits(
+        ".",
+        "2.1.0",
+        "setup-test",
+        undefined,
+      ).pipe(Effect.provideService(HttpClient.HttpClient, respond(403, {})));
+      expect(credits).toEqual({ windows: [] });
+    }),
+  );
+
   it.effect("honors Retry-After on the next probe while still reading prepaid credits", () =>
     Effect.gen(function* () {
       const retryAt = yield* Ref.make(0);
