@@ -137,6 +137,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as WorkloadHistory from "./resourceTelemetry/WorkloadHistory.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
@@ -447,8 +448,10 @@ const makeLayerConfigSources = () => {
         }),
         pressure: Stream.never,
         readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+        readLoad: Effect.die("unused"),
       }),
     ),
+    WorkloadHistory.layerTest,
     Layer.succeed(
       UsageLimitSources.UsageLimitSources,
       UsageLimitSources.UsageLimitSources.of({

@@ -66,6 +66,9 @@ import {
   createOverrideRateTable,
   isUnlistedModel,
   parseRateTable,
+  type PricedRecord,
+  type PricedUsageWithSavings,
+  priceUsageWithCacheSavings,
   type RateTable,
   sameRateTable,
 } from "./usagePricing.ts";
@@ -341,6 +344,10 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /** Prices records with the rates at hand. It never waits for a download. */
+    readonly priceRecords: (
+      records: ReadonlyArray<PricedRecord>,
+    ) => Effect.Effect<ReadonlyArray<Pick<PricedUsageWithSavings, "costUsd" | "costSource">>>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -2685,7 +2692,24 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const priceRecords = Effect.fn("UsageService.priceRecords")(function* (
+    records: ReadonlyArray<PricedRecord>,
+  ) {
+    yield* loadSavedRates;
+    yield* ensureRates(false).pipe(Effect.forkIn(serviceScope));
+    const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const overrides = createOverrideRateTable(settings?.usagePriceOverrides ?? {});
+    const aliases = resolveModelAliases(settings?.usageModelAliases ?? {});
+    return records.map((record) =>
+      priceUsageWithCacheSavings(
+        rates,
+        { ...record, model: aliases.get(record.model) ?? record.model },
+        overrides,
+      ),
+    );
+  });
+
+  return { readSummary, refreshRates, priceRecords, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

@@ -22,6 +22,7 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as WorkloadHistory from "../../../resourceTelemetry/WorkloadHistory.ts";
 import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -104,6 +105,7 @@ const layerEnvironment = (
   overrides: {
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
+    readonly history?: Layer.Layer<WorkloadHistory.WorkloadHistory>;
   } = {},
 ) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -160,6 +162,7 @@ const layerEnvironment = (
           Layer.provide(NativeTelemetryClient.layerTest()),
           Layer.provide(layerSignIn),
         ),
+        overrides.history ?? WorkloadHistory.layerTest,
       ),
     ),
   );
@@ -334,6 +337,41 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
       eager: false,
     });
   }).pipe(Effect.provide(layerEnvironment())),
+);
+
+const readEnvironment = Effect.gen(function* () {
+  const toolkit = yield* EnvironmentToolkit;
+  const result = yield* toolkit
+    .handle("t3_environment_read", {})
+    .pipe(Stream.unwrap, Stream.runCollect);
+  return result.at(-1)?.result;
+});
+
+it.live("t3_environment_read reports the last hour only once a reading exists", () =>
+  Effect.gen(function* () {
+    expect(yield* readEnvironment.pipe(Effect.provide(layerEnvironment()))).not.toHaveProperty(
+      "machine.lastHour",
+    );
+    const history = Layer.effect(
+      WorkloadHistory.WorkloadHistory,
+      Effect.map(WorkloadHistory.WorkloadHistory, (empty) => ({
+        ...empty,
+        read: Effect.fn("WorkloadHistory.read")(function* (input) {
+          return {
+            ...(yield* empty.read(input)),
+            recordedMinutes: 60,
+            starvedMinutes: 7,
+            oomKills: { machine: 2, agents: null },
+          };
+        }),
+      })),
+    ).pipe(Layer.provide(WorkloadHistory.layerTest));
+    expect(
+      yield* readEnvironment.pipe(Effect.provide(layerEnvironment({ history }))),
+    ).toMatchObject({
+      machine: { lastHour: { starvedMinutes: 7, oomKills: 2, lowestAvailableMemoryBytes: null } },
+    });
+  }),
 );
 
 it("preferences cuts writing-style instructions at a whole grapheme", () => {

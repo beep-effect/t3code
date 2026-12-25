@@ -93,6 +93,7 @@ import * as PullRequestReadCache from "../src/pullRequest/PullRequestReadCache.t
 import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
 import * as DesktopTelemetryReceiver from "../src/resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as HostResources from "../src/resourceTelemetry/HostResources.ts";
+import * as WorkloadHistory from "../src/resourceTelemetry/WorkloadHistory.ts";
 import * as NativeTelemetryClient from "../src/resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
@@ -335,8 +336,10 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         }),
         pressure: Stream.never,
         readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+        readLoad: Effect.die("unused"),
       }),
     ),
+    WorkloadHistory.layerTest,
     Layer.succeed(
       ServerRuntimeStartup.ServerRuntimeStartup,
       ServerRuntimeStartup.ServerRuntimeStartup.of({
