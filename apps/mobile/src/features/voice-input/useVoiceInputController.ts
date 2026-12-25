@@ -68,7 +68,7 @@ export function useVoiceInputController(input: {
     )
       return;
     const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
-    void session.start({
+    return session.start({
       ...createVoiceInputTarget(
         ownerKey,
         captured.readDraftMessage,

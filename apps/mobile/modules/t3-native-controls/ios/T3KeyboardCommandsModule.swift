@@ -60,6 +60,7 @@ public final class T3KeyboardCommandsView: ExpoView {
       enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
       enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
     ].compactMap { $0 }
+    commands += penCommands
     if isPad {
       commands += (1...9).compactMap { index in
         if enabledCommands.contains("modelPicker.jump.\(index)") {
@@ -81,6 +82,26 @@ public final class T3KeyboardCommandsView: ExpoView {
       }
     }
     return commands
+  }
+
+  /// The Control-Option chords match the ones an S Pen sends on Android.
+  private var penCommands: [UIKeyCommand] {
+    let pen: UIKeyModifierFlags = [.control, .alternate]
+    return [
+      enabledCommand("composer.dictateAndSend", input: "s", modifiers: [.command, .alternate], action: #selector(dictateAndSend), title: "Dictate and Send"),
+      enabledCommand("composer.dictateAndSend", input: "s", modifiers: pen, action: #selector(dictateAndSend), title: "Dictate and Send"),
+      enabledCommand("thread.settle", input: "s", modifiers: [.command, .shift], action: #selector(settleThread), title: "Settle or Reopen Thread"),
+      enabledCommand("thread.settle", input: "d", modifiers: pen, action: #selector(settleThread), title: "Settle or Reopen Thread"),
+      enabledCommand("thread.previous", input: "[", modifiers: [.command, .shift], action: #selector(previousThread), title: "Previous Thread"),
+      enabledCommand("thread.previous", input: UIKeyCommand.inputLeftArrow, modifiers: pen, action: #selector(previousThread), title: "Previous Thread"),
+      enabledCommand("thread.next", input: "]", modifiers: [.command, .shift], action: #selector(nextThread), title: "Next Thread"),
+      enabledCommand("thread.next", input: UIKeyCommand.inputRightArrow, modifiers: pen, action: #selector(nextThread), title: "Next Thread"),
+      enabledCommand("project.previous", input: UIKeyCommand.inputUpArrow, modifiers: [.command, .alternate], action: #selector(previousProject), title: "Previous Project"),
+      enabledCommand("project.previous", input: UIKeyCommand.inputUpArrow, modifiers: pen, action: #selector(previousProject), title: "Previous Project"),
+      enabledCommand("project.next", input: UIKeyCommand.inputDownArrow, modifiers: [.command, .alternate], action: #selector(nextProject), title: "Next Project"),
+      enabledCommand("project.next", input: UIKeyCommand.inputDownArrow, modifiers: pen, action: #selector(nextProject), title: "Next Project"),
+      enabledCommand("newTask", input: "n", modifiers: pen, action: #selector(newTask), title: "New Task"),
+    ].compactMap { $0 }
   }
 
   func setEnabledCommands(_ commands: [String]) {
@@ -178,6 +199,12 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func copyThreadReference() { emit("copyThreadReference") }
   @objc private func handleToggleSidebar() { emit("toggleSidebar") }
   @objc private func cycleHost() { emit("cycleHost") }
+  @objc private func dictateAndSend() { emit("composer.dictateAndSend") }
+  @objc private func settleThread() { emit("thread.settle") }
+  @objc private func previousThread() { emit("thread.previous") }
+  @objc private func nextThread() { emit("thread.next") }
+  @objc private func previousProject() { emit("project.previous") }
+  @objc private func nextProject() { emit("project.next") }
 
   private func jumpModifierChanged(_ held: Bool) {
     if held, !enabledCommands.contains("thread.jump.1") { return }

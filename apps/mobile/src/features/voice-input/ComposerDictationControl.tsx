@@ -159,6 +159,30 @@ export function ComposerDictationLevelPill(props: {
   );
 }
 
+/** Shown during the pause between a dictated transcript and its automatic send. */
+export function ComposerDictationCountdownPill() {
+  const gt = useGT();
+  const label = gt`Sending in 3 s. Press again to cancel.`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- VoiceOver has no live regions, so it needs an explicit announcement
+  useEffect(() => {
+    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(label);
+  }, [label]);
+  return (
+    <View pointerEvents="none" className="items-center">
+      <ComposerSurface
+        animateLayout={false}
+        style={{ borderRadius: 18, borderCurve: "circular", paddingHorizontal: 12 }}
+      >
+        <View className="min-h-9 justify-center py-1">
+          <Text accessibilityLiveRegion="polite" className="text-center text-sm text-foreground">
+            {label}
+          </Text>
+        </View>
+      </ComposerSurface>
+    </View>
+  );
+}
+
 function VoiceActionButton(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;

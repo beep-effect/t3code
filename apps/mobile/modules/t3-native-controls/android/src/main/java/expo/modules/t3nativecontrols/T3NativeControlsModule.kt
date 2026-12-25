@@ -90,6 +90,8 @@ class T3NativeControlsModule : Module() {
       }
     }
 
+    AsyncFunction("playTones").Coroutine { tones: List<T3Tone> -> playTones(tones) }
+
     OnActivityResult { _, (requestCode) ->
       if (requestCode == 7343) {
         filePreviewPromise?.resolve(null)

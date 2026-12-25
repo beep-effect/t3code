@@ -46,6 +46,32 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 - **iPad**: `Cmd+1`–`Cmd+9` open the first nine visible threads. Hold `Cmd` to see each thread's number; the numbers stay put until you let go, even if new activity reorders the list. `Cmd+K` opens the command palette (prefix with `>` for actions only); `Cmd+Shift+H` cycles host on a new thread. `Return` sends (`Shift+Return` for newline; `Cmd+Return` for opposite follow-up). Change Return behavior in **Settings → Keyboard**.
 - **Android**: `Ctrl+1`–`Ctrl+9` open threads the same way, and holding `Ctrl` shows their numbers. Same composer Return behavior using `Ctrl` instead of `Cmd`. The on-screen keyboard's Return always inserts a newline.
 
+These shortcuts work on both:
+
+| Action                      | Android                         | iPad                                |
+| --------------------------- | ------------------------------- | ----------------------------------- |
+| Dictate and send            | `Ctrl+Alt+S`                    | `Cmd+Option+S`                      |
+| Settle or reopen the thread | `Ctrl+Shift+S`                  | `Cmd+Shift+S`                       |
+| Previous / next thread      | `Ctrl+Shift+[` / `Ctrl+Shift+]` | `Cmd+Shift+[` / `Cmd+Shift+]`       |
+| Previous / next project     | `Ctrl+Alt+Up` / `Ctrl+Alt+Down` | `Cmd+Option+Up` / `Cmd+Option+Down` |
+| New thread                  | `Ctrl+N`                        | `Cmd+N`                             |
+
+- [Dictate and send](./voice-input.md#dictate-and-shortcuts) records on the first press and sends after the second. While it is active, the settle shortcut stops it and removes the dictated text instead.
+- Moving to another project opens its most recently active open thread.
+- In an Android terminal, `Ctrl+N` goes to the shell.
+
+## Samsung S Pen
+
+On Galaxy phones and tablets whose S Pen supports Air actions, the pen can control the T3 Code Android app. Turn it on once in the device's **Settings → Advanced features → S Pen → Air actions → T3 Code**. It works only while T3 Code is in front.
+
+| Pen button gesture | Action                    |
+| ------------------ | ------------------------- |
+| Click              | Dictate and send          |
+| Double-click       | Settle or reopen, or stop |
+| Swipe left / right | Previous / next thread    |
+| Swipe up / down    | Previous / next project   |
+| Circle             | New thread                |
+
 ## Edit the configuration file
 
 Keybindings are stored on the environment's machine at `~/.t3/userdata/keybindings.json` as a JSON array:

@@ -124,6 +124,10 @@ public final class T3NativeControlsModule: Module {
       self.filePreviewActivity.withLock { self.finishedFilePreview == identifier }
     }
 
+    AsyncFunction("playTones") { (tones: [T3Tone]) in
+      try T3TonePlayer.shared.play(tones)
+    }.runOnQueue(.main)
+
     // A nil URL marks the item as one that could not be resolved.
     AsyncFunction("updateFile") { (identifier: String, index: Int, url: URL?) in
       if self.imageViewer?.identifier == identifier { self.imageViewer?.update(index: index, url: url) }
