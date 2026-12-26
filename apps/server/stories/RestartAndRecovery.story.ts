@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
@@ -389,4 +391,97 @@ describe("Regressions: Restart Continuation", () => {
       );
     },
   );
+});
+
+describe("Spec: Provider Error Retry", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const retryStory = Story.make({
+    name: "provider-error-retry",
+    settings: { providerErrorRetryInstances: [codex] },
+  });
+  const loseProvider = (threadId: ThreadId, raisedByT3?: boolean) => [
+    Story.emit(
+      Provider.streamFailed(threadId, {
+        cause: "connection lost",
+        ...(raisedByT3 === undefined ? {} : { raisedByT3 }),
+      }),
+    ),
+    Story.call(Provider.interruptTurn, { threadId }),
+    Story.fail(Provider.interruptTurn, Provider.interruptError("provider already exited")),
+  ];
+
+  it.effect("resumes the session once after a delay, without sending the prompt again", () => {
+    const t1 = Thread.ref("provider-error-retry");
+    return retryStory(
+      Story.runningTurn(t1, "refactor parser"),
+      ...loseProvider(t1),
+      Story.advance("59 seconds"),
+      Story.runs(t1, ["failed"]),
+
+      Story.advance("1 second"),
+      Story.turnStarts(t1, /^(?![\s\S]*refactor parser)[\s\S]*Continue where you left off\.$/),
+      Story.runs(t1, ["failed", "running"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.messages.filter((message) => message.text === "refactor parser").length, 1);
+        assert.isTrue(
+          p.turnItems.some(
+            (item) => item.type === "system_notice" && item.title === "Retried after an error",
+          ),
+        );
+      }),
+
+      ...loseProvider(t1),
+      Story.advance("10 minutes"),
+      Story.runs(t1, ["failed", "failed"]),
+    );
+  });
+
+  it.effect("leaves a run alone that the user continued during the delay", () => {
+    const t1 = Thread.ref("provider-error-retry-user-first");
+    return retryStory(
+      Story.runningTurn(t1, "refactor parser"),
+      ...loseProvider(t1),
+      Story.when(Thread.send(t1, "try another way")),
+      Story.turnStarts(t1, /try another way/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.advance("10 minutes"),
+      Story.runs(t1, ["failed", "completed"]),
+    );
+  });
+
+  it.effect("leaves other failures, and sessions T3 closed, for the user", () => {
+    const usageLimit = Thread.ref("provider-error-retry-limit");
+    const signedOut = Thread.ref("provider-error-retry-auth");
+    const released = Thread.ref("provider-error-retry-released");
+    return retryStory(
+      Story.runningTurn(usageLimit, "one"),
+      Story.emit(
+        Provider.turnFailed(usageLimit, { message: "Usage limit reached.", class: "usage_limit" }),
+      ),
+      Story.runningTurn(signedOut, "two"),
+      Story.emit(
+        Provider.turnFailed(signedOut, {
+          message: "The provider event stream closed unexpectedly: sign in again.",
+          class: "provider_error",
+          code: "unauthorized",
+        }),
+      ),
+      Story.runningTurn(released, "three"),
+      ...loseProvider(released, true),
+      Story.advance("10 minutes"),
+      Story.runs(usageLimit, ["failed"]),
+      Story.runs(signedOut, ["failed"]),
+      Story.runs(released, ["failed"]),
+    );
+  });
+
+  it.effect("does nothing for an instance that has not opted in", () => {
+    const t1 = Thread.ref("provider-error-retry-off");
+    return Story.make({ name: "provider-error-retry-off" })(
+      Story.runningTurn(t1, "refactor parser"),
+      ...loseProvider(t1),
+      Story.advance("10 minutes"),
+      Story.runs(t1, ["failed"]),
+    );
+  });
 });
