@@ -2185,6 +2185,7 @@ function clashesWithCodexMcpServer(
 /**
  * The user's MCP servers as `mcp_servers.<name>` keys, which leave other servers alone. One that
  * clashes with Codex's own entry gets its own key and replaces that entry for the thread.
+ * Codex merges the keys into its own entry, so `enabled` overrides a switch it has there.
  */
 function codexUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
@@ -2219,6 +2220,7 @@ function codexUserMcpServer(
 ): Record<string, Schema.Json> {
   return server.transport.type === "stdio"
     ? {
+        enabled: true,
         command: server.transport.command,
         args: [...server.transport.args],
         env: {
@@ -2237,6 +2239,7 @@ function codexUserMcpServer(
           : {}),
       }
     : {
+        enabled: true,
         url: server.transport.url,
         http_headers: mcpServerVariableRecord(server.transport.headers),
         ...(server.transport.oauth === undefined
