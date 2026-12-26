@@ -569,6 +569,37 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect.each([
+      { kind: "forgejo", remoteUrl: "git@git.acme.test:acme/app.git" },
+      { kind: "gitlab", remoteUrl: "https://git.acme.test:3000/acme/app.git" },
+    ])("$kind: a host that differs only by port needs a repository", ({ kind, remoteUrl }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          project: makeProject({
+            canonicalKey: "git.acme.test/acme/app",
+            locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+            provider: SourceControlProviderKind.make(kind),
+            displayName: "acme/app",
+            owner: "acme",
+            name: "app",
+            webUrl: "https://git.acme.test:3000/acme/app",
+          }),
+        });
+        for (const tool of ["link_pull_request", "pull_request_read"] as const) {
+          const error = yield* harness
+            .call(tool, { host: "git.acme.test:4000", number: 7 })
+            .pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
+        }
+        const own = yield* harness.call("link_pull_request", {
+          host: "git.acme.test:3000",
+          number: 7,
+        });
+        expect(own).toMatchObject({ repository: "acme/app", number: 7 });
+        expect(new URL(own.url).host).toBe("git.acme.test:3000");
+      }),
+    );
+
     it.effect("treats a duplicate link as alreadyLinked and refreshes its state", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
