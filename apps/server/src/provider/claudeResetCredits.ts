@@ -430,10 +430,14 @@ export const readClaudeCredits = Effect.fn("Claude.readCredits")(
         readResets(token, version, retryAt),
         organization
           ? readPrepaid(token, version, organization)
-          : Effect.succeed(
-              unavailable(
-                "Claude credits require organization access. Sign in with saved OAuth or set CLAUDE_CODE_ORGANIZATION_UUID for this instance.",
-              ),
+          : // Claude refuses credit reads to a setup token without the profile scope, whatever
+            // organization is set, so there is nothing for the user to fix.
+            Effect.succeed(
+              setupToken
+                ? {}
+                : unavailable(
+                    "Claude credits require organization access. Sign in to Claude again for this instance.",
+                  ),
             ),
       ],
       { concurrency: "unbounded" },
