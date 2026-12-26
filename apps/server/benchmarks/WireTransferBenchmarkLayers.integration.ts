@@ -42,6 +42,8 @@ import type * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import * as PushDevices from "../src/persistence/PushDevices.ts";
+import * as FcmSender from "../src/push/FcmSender.ts";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -439,6 +441,14 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       ),
     ).pipe(Layer.provide(SessionStore.layer)),
     PairingGrantStore.layer,
+    PushDevices.layer,
+    Layer.succeed(
+      FcmSender.FcmSender,
+      FcmSender.FcmSender.of({
+        isConfigured: Effect.succeed(false),
+        send: Effect.fn("FcmSender.send")(() => Effect.succeed("Failed")),
+      }),
+    ),
     Layer.effect(
       ResourceTelemetry.ResourceTelemetry,
       Effect.map(ResourceTelemetry.ResourceTelemetry, (service) =>
