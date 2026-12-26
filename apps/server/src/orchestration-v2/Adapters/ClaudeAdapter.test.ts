@@ -6118,6 +6118,11 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             });
             yield* turn;
             assert.deepEqual(yield* failed, ["missing", "denied"]);
+            // A turn that starts during the wait defers the second try to its own end.
+            yield* h.startTurn("Go on");
+            yield* TestClock.adjust("2 seconds");
+            assert.deepEqual(reconnected, []);
+            yield* h.finishTurn();
             yield* TestClock.adjust("2 seconds");
             assert.deepEqual(yield* failed, ["missing", "denied", "stuck"]);
             yield* turn;

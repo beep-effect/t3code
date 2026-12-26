@@ -163,7 +163,7 @@ const McpServerWarning = Schema.Struct({
 const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
   ...mcpShared,
   description:
-    "List the environment's MCP servers, or with `projectId` that project's own. A secret shows as `{ stored }`. `warnings`: servers that failed to start. `agentServersOff`: agents' own servers turned off.",
+    "List the environment's MCP servers, or `projectId`'s, with startup `warnings` and `agentServersOff`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -178,7 +178,7 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
 const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   ...mcpShared,
   description:
-    "Add, replace or remove (`server: null`) an environment MCP server. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered, as Google's need). `eager`: start `command` with every session, not on first use (watchers, ports). A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project's; `{ enabled }` alone switches the environment's there. `agentServer` instead of `server` turns an agent's own server, such as a plugin's, off or on everywhere, by its exact name.",
+    "Add, replace or remove (`server: null`) an MCP server. Live full-access or default caller only. `command` or `url` (`oauth`: user-registered client, as for Google). `eager`: start with each session, not on first use (watchers, ports). Secrets: `${ENV_VAR}`, `{ secretRef }` from `request_secret`, `{ stored: true }` keeps one. `projectId`: that project's; `{ enabled }` alone switches the environment's there. `agentServer` instead: an agent's own (a plugin's), everywhere, by exact name.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),

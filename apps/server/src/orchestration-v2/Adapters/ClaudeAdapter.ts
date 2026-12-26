@@ -11132,7 +11132,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           for (const name of names) {
             // Claude answers nothing else while it reconnects, not even Stop. The next result asks
             // for the retry again.
-            if (liveQuery.stopping || (yield* Ref.get(activeTurn)) !== null) return;
+            if (liveQuery.stopping || (yield* Ref.get(activeTurn)) !== null) {
+              liveQuery.checkMcpStartup = true;
+              return;
+            }
             liveQuery.retriedMcpServers.add(name);
             yield* liveQuery.query.reconnectMcpServer(name).pipe(Effect.ignore);
             const statuses = yield* liveQuery.query.mcpServerStatus;
