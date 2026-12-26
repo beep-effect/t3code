@@ -667,7 +667,7 @@ describe("readAntigravityProfileMcpNames", () => {
   );
 
   it.effect(
-    "leaves out of every session a server the profile's mcp_config.json already loads",
+    "leaves out of every session a server the profile's mcp_config.json already loads, except T3's own",
     () =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -691,7 +691,7 @@ describe("readAntigravityProfileMcpNames", () => {
             env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: requestLog },
           },
           mcpServers: [t3, echoes, other],
-          profileMcpNames: ["echoes"],
+          profileMcpNames: ["t3-code", "echoes"],
         });
         yield* runtime.start();
         yield* runtime.newSession({ mcpServers: [t3, echoes, other] });
