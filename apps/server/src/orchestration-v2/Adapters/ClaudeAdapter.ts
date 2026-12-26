@@ -7565,7 +7565,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           const cwd = turnInput.runtimePolicy.cwd;
           if (bypassCache === null || bypassCache.cwd !== cwd) {
-            const resolved = yield* resolveBypassAvailability(cwd).pipe(Effect.option);
+            // Another Claude process can be rewriting a settings file during one read.
+            const resolved = yield* resolveBypassAvailability(cwd).pipe(
+              Effect.retry({ times: 2 }),
+              Effect.option,
+            );
             if (Option.isNone(resolved)) {
               return claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy, {
                 bypassDisabled: true,
