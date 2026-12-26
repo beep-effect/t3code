@@ -1434,6 +1434,35 @@ const make = Effect.gen(function* () {
     return nested;
   });
 
+  /** Local tags that a remote has under the same name for the same object. */
+  const remoteTags = Effect.fn("StorageCleanup.remoteTags")(function* (
+    cwd: string,
+    repository: ReadonlyArray<string>,
+  ) {
+    const read = (args: ReadonlyArray<string>) =>
+      git
+        .execute({
+          operation: "StorageCleanup.remoteTags",
+          cwd,
+          args: [...repository, ...args],
+          // The caller holds the workspace lease, so a slow remote must not delay a thread for long.
+          timeoutMs: 10_000,
+          // A cut list only misses tags, which keeps the worktree.
+          maxOutputBytes: 4 * 1024 * 1024,
+          appendTruncationMarker: true,
+        })
+        .pipe(Effect.map((result) => result.stdout.split(/\r?\n/).filter(Boolean)));
+    const local = yield* read(["for-each-ref", "--format=%(objectname)%09%(refname)", "refs/tags"]);
+    const published = new Set<string>();
+    for (const remote of yield* read(["remote"])) {
+      const lines = yield* read(["ls-remote", "--refs", "--tags", "--", remote]).pipe(
+        Effect.orElseSucceed(() => []),
+      );
+      for (const line of lines) published.add(line);
+    }
+    return local.filter((line) => published.has(line)).map((line) => line.split("\t")[1]!);
+  });
+
   const submoduleRemoval = Effect.fn("StorageCleanup.submoduleRemoval")(
     function* (
       cwd: string,
@@ -1441,11 +1470,12 @@ const make = Effect.gen(function* () {
       gitlinks: Gitlink[],
       nestedCheckouts?: ReadonlySet<string>,
     ) {
-      const inspect = (args: string[]) =>
+      const inspect = (args: string[], stdin?: string) =>
         git.execute({
           operation: "StorageCleanup.submodules",
           cwd,
           args,
+          ...(stdin === undefined ? {} : { stdin }),
           maxOutputBytes: 64 * 1024,
           appendTruncationMarker: true,
         });
@@ -1488,21 +1518,34 @@ const make = Effect.gen(function* () {
         if ((yield* fs.stat(directory)).type !== "Directory")
           return { force: false, reason: "submodule repository could not be inspected" };
         if (yield* fs.exists(path.join(directory, "HEAD"))) {
-          const unpushed = yield* inspect([
-            "--git-dir",
-            directory,
-            "--work-tree",
-            cwd,
-            "rev-list",
-            "--max-count=1",
-            "HEAD",
-            // Checkpoint refs hold workspace snapshots, not commits a user could lose.
-            "--exclude=refs/t3/*",
-            "--all",
-            "--reflog",
-            "--not",
-            "--remotes",
-          ]);
+          const repository = ["--git-dir", directory, "--work-tree", cwd];
+          const firstUnpushed = (args: string[], stdin?: string) =>
+            inspect(
+              [
+                ...repository,
+                "rev-list",
+                "--max-count=1",
+                "HEAD",
+                // Checkpoint refs hold workspace snapshots, not commits a user could lose.
+                "--exclude=refs/t3/*",
+                "--all",
+                "--reflog",
+                "--not",
+                "--remotes",
+                ...args,
+              ],
+              stdin,
+            );
+          let unpushed = yield* firstUnpushed([]);
+          // A pinned release can be on no remote branch, only on a tag. Ask the remote only when
+          // the local tags would settle it.
+          if (
+            unpushed.stdout.trim() !== "" &&
+            (yield* firstUnpushed(["--tags"])).stdout.trim() === ""
+          ) {
+            const tags = yield* remoteTags(cwd, repository);
+            unpushed = yield* firstUnpushed(["--stdin"], tags.map((tag) => `^${tag}\n`).join(""));
+          }
           if (unpushed.stdoutTruncated || unpushed.stderrTruncated)
             return { force: false, reason: "submodule inspection exceeded the limit" };
           if (unpushed.stdout.trim() !== "")

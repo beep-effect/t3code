@@ -155,3 +155,21 @@ Add `usageLimitFailover` to `<t3-home>/userdata/settings.json` (changes reload a
 - **Missed failures**: The server re-checks failed threads every two minutes, so a limit that landed during a restart is still picked up.
 - **Queued messages**: After a switch, messages you queued behind the limit are sent, as when you press Resume.
 - **A mistake in the file**: A pool or member that does not parse is dropped; the rest of the settings file still loads.
+
+## Resume after a provider error
+
+A provider can drop out in the middle of a turn: its process exits, it stops answering, or its connection closes. The server can resume such a turn once by itself, so an unattended thread keeps going.
+
+List the provider instances that should do this in `<t3-home>/userdata/settings.json` (changes reload automatically):
+
+```json
+{
+  "providerErrorRetryInstances": ["codex", "claude-a"]
+}
+```
+
+The server waits one minute, then resumes the provider's session and adds a notice to the thread. It does not send your message again. If the resumed turn fails too, the thread stays failed for you to look at.
+
+- **What it does not retry**: Sign-in errors, usage limits, and requests the provider refused. It also skips a turn that failed before the provider received your message.
+- **What it leaves alone**: A thread you stopped or continued yourself, a snoozed, archived or settled thread, a thread with an open question or approval, and a subagent thread. A retry still waiting when the server restarts is dropped.
+- **Repeated steps**: The agent decides how to go on from its own session, so a command that was running when the provider dropped out can run again.

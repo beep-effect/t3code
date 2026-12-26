@@ -170,8 +170,15 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     Effect.provide(NodeCrypto.layer),
   );
   yield* secrets.set("environment-uptime", alwaysOnHistory);
+  let uptimeReads = 0;
   const selfUpdate = yield* ServerSelfUpdate.make().pipe(
-    Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+    Effect.provideService(ServerSecretStore.ServerSecretStore, {
+      ...secrets,
+      get: (name) => {
+        uptimeReads++;
+        return secrets.get(name);
+      },
+    }),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),
     Effect.provideService(
@@ -194,7 +201,14 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
       ),
     ),
   );
-  return { selfUpdate, order, urls, baseDir, preflightProtocols };
+  return {
+    selfUpdate,
+    order,
+    urls,
+    baseDir,
+    preflightProtocols,
+    uptimeReads: () => uptimeReads,
+  };
 });
 
 it.layer(NodeServices.layer)("server self update", (it) => {
@@ -416,6 +430,30 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         expect(transfers).toEqual(["download"]);
         expect(order).toEqual(["extract", "preflight", "preflight", "accept"]);
       }),
+  );
+
+  // An upstream stable release sorts above the fork build it would replace.
+  it.effect.each([
+    { version: "0.1.18", checks: 1 },
+    { version: "0.1.18-fork.20261226.445", checks: 0 },
+  ])("background staging in $version checks for updates $checks times", ({ version, checks }) =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const original = packageJson.version;
+          packageJson.version = version;
+          return original;
+        }),
+        (original) =>
+          Effect.sync(() => {
+            packageJson.version = original;
+          }),
+      );
+      // Staging reads the uptime history first, before any request.
+      const { uptimeReads } = yield* makeHarness();
+      yield* TestClock.adjust("1 minute");
+      expect(uptimeReads()).toBe(checks);
+    }),
   );
 
   it.effect("keeps preparing after the progress stream closes", () =>

@@ -167,6 +167,7 @@ interface HarnessOptions {
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
+  readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
 }
 
@@ -313,7 +314,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       }),
     ),
     NodeServices.layer,
-    ServerSettings.layerTest({}, options.managedPolicy),
+    ServerSettings.layerTest(options.settings, options.managedPolicy),
     Layer.succeed(
       ThreadManagement.ThreadManagementService,
       ThreadManagement.ThreadManagementService.of({
@@ -1463,6 +1464,26 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           .pipe(Effect.flip);
         expect(asked).toHaveLength(2);
       }),
+    );
+
+    it.effect.each([true, false])(
+      "a merge advises unsettle only where settle on merge is on: %s",
+      (settleOnMerge) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            thread: branchThread,
+            settings: {
+              sidebarAutoSettleOnMerge: !settleOnMerge,
+              projectSettingsOverrides: {
+                [PROJECT_ID]: { sidebarAutoSettleOnMerge: settleOnMerge },
+              },
+            },
+            pullRequests: { runAction: () => Effect.succeed(makeSummary({ state: "merged" })) },
+          });
+          const result = yield* harness.call("pull_request_merge", { expectedHeadSha: "abc123" });
+          expect(result).toMatchObject({ number: 42, state: "merged" });
+          expect("next" in result).toBe(settleOnMerge);
+        }),
     );
 
     it.effect("a stack merge pins every open layer up to the PR", () =>

@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
@@ -94,6 +95,7 @@ const layerTest = Layer.mergeAll(
 
 const layerWatchSource = (
   overrides: Partial<PullRequestWatchReactor.PullRequestWatchSource["Service"]> = {},
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
 ) =>
   Layer.succeed(PullRequestWatchReactor.PullRequestWatchSource, {
     detail: () => Effect.die("unused PullRequestWatchSource.detail"),
@@ -113,7 +115,7 @@ const layerWatchSource = (
     changes: () => Effect.succeed(Stream.never),
     withSharedProjectReads: (effect) => effect,
     ...overrides,
-  });
+  }).pipe(Layer.merge(ServerSettings.layerTest(settings).pipe(Layer.provide(NodeCrypto.layer))));
 
 const watchedPullRequestDetail = (input: {
   readonly projectId: ProjectId;
@@ -923,7 +925,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           providers: [provider],
         });
         const reactor = yield* PullRequestWatchReactor.makeWithSource(service).pipe(
-          Effect.provide(NodeCrypto.layer),
+          Effect.provide(ServerSettings.layerTest().pipe(Layer.provideMerge(NodeCrypto.layer))),
         );
         const summaries = Effect.map(
           orchestrator.getThreadRecords(threadId, ["messages"]),
@@ -1728,6 +1730,53 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         );
         yield* reactor.sweep;
         assert.lengthOf(yield* lintNotices, 1);
+      }),
+  );
+
+  it.effect.each([
+    { state: "merged", settleOnMerge: true, advises: true },
+    { state: "merged", settleOnMerge: false, advises: false },
+    // A PR closed without merging settles its thread whatever the merge setting says.
+    { state: "closed", settleOnMerge: false, advises: true },
+  ] as const)(
+    "offers unsettle only when the end can settle the thread: $state, settle on merge $settleOnMerge",
+    ({ state, settleOnMerge, advises }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { threadId } = yield* createWatchedThread(`ends-${state}-${settleOnMerge}`);
+        const projectId = ProjectId.make(`${threadId}-project`);
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerWatchSource(
+                {
+                  detail: () =>
+                    Effect.succeed({
+                      ...watchedPullRequestDetail({
+                        projectId,
+                        number: 7,
+                        at: "2026-10-02T12:00:00.000Z",
+                      }),
+                      state,
+                    }),
+                },
+                {
+                  sidebarAutoSettleOnMerge: !settleOnMerge,
+                  projectSettingsOverrides: {
+                    [projectId]: { sidebarAutoSettleOnMerge: settleOnMerge },
+                  },
+                },
+              ),
+            ),
+          ),
+        );
+        yield* reactor.sweep;
+        const wake = (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.find(
+          (message) => message.notification?.summary === `#7: ${state}, stopped watching`,
+        );
+        assert.equal(wake?.text.includes("t3_thread_organize"), advises);
       }),
   );
 

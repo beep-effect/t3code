@@ -2013,6 +2013,40 @@ it.live("keeps unpushed submodule history after checkout and deinitialization", 
   ),
 );
 
+it.live("removes a submodule commit held by a remote tag, but keeps a tag the remote lacks", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, worktree, child, command, recordSubmodules } =
+        yield* submoduleCleanupFixture();
+      const outcome = service.runNow.pipe(
+        Effect.map((report) => report.entries.find((entry) => entry.path === worktree)),
+      );
+      const kept = { outcome: "kept", reason: expect.stringContaining("remote-tracking") };
+      yield* command(child, ["checkout", "--detach"]);
+      yield* fs.writeFileString(`${child}/tracked.txt`, "release\n");
+      yield* command(child, ["commit", "-am", "release"]);
+      yield* command(child, ["tag", "-a", "v1", "-m", "v1"]);
+      yield* recordSubmodules();
+      expect(yield* outcome).toMatchObject(kept);
+
+      // The remote has a tag with this name, but it names another commit.
+      yield* command(child, ["push", "origin", "HEAD~1:refs/tags/v1"]);
+      expect(yield* outcome).toMatchObject(kept);
+
+      yield* command(child, ["push", "--force", "origin", "refs/tags/v1"]);
+      yield* fs.writeFileString(`${child}/tracked.txt`, "after release\n");
+      yield* command(child, ["commit", "-am", "local work"]);
+      yield* command(child, ["tag", "local-only"]);
+      yield* recordSubmodules();
+      expect(yield* outcome).toMatchObject(kept);
+
+      yield* command(child, ["push", "origin", "refs/tags/local-only"]);
+      expect(yield* outcome).toMatchObject({ outcome: "removed" });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
 describe("subagent worktree ownership", () => {
   it.effect.each([
     "child",

@@ -317,6 +317,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     launcher.protocol !== undefined &&
     serverConfig.devUrl === undefined &&
     channel !== "preview" &&
+    // A fork's host installs its own builds; upstream's stable would sort above and replace them.
+    !packageJson.version.includes("-fork.") &&
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
     let staged: string | undefined;
