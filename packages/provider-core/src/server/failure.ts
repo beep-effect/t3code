@@ -120,6 +120,19 @@ export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
   "process_exited",
 ]);
 
+const APP_SERVER_UNRESPONSIVE_CODE = "app_server_unresponsive";
+const EVENT_STREAM_FAILED_CODE = "event_stream_failed";
+
+/**
+ * Failure codes of a provider that was lost mid-turn and gave no reason of its own, so resuming
+ * its session can work. Never add a code for sign-in, usage-limit or refused requests.
+ */
+export const RESUMABLE_PROVIDER_FAILURE_CODES: ReadonlySet<string> = new Set([
+  APP_SERVER_UNRESPONSIVE_CODE,
+  EVENT_STREAM_FAILED_CODE,
+  "process_exited",
+]);
+
 /**
  * Walks a cause chain for curated text without reading arbitrary provider
  * defect text. `known` is the message of a domain error T3 raised itself;
@@ -133,6 +146,8 @@ function curatedCauseMessages(cause: unknown): {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
   let reason: string | undefined;
+  let streamFailed = false;
+  let answered = false;
   const categoryMessage = () => {
     if (category === undefined) return undefined;
     return reason
@@ -175,13 +190,22 @@ function curatedCauseMessages(cause: unknown): {
         case "CursorSandboxUnavailableError":
         case "CopilotSdkError":
         case "CodexGoalObjectiveTooLongError":
-        case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
         case "ProviderSetupError":
         case "ProviderAdapterThreadInUseError":
         case "ProviderCompactionUnsupportedError":
           return { known: stringField(cause, "message"), category: categoryMessage() };
+        case "CodexAppServerUnresponsiveError":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            code: APP_SERVER_UNRESPONSIVE_CODE,
+          };
+        case "ProviderAdapterEventStreamError":
+          streamFailed = (cause as Record<string, unknown>).raisedByT3 !== true;
+          break;
         case "CodexAppServerRequestError": {
+          answered = true;
           // Only Codex's fixed-shape goal validation and managed-requirements
           // text is actionable and safe to show; other request error text stays hidden.
           const rejection = stringField(cause, "message");
@@ -240,6 +264,7 @@ function curatedCauseMessages(cause: unknown): {
         }
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError": {
+          answered = true;
           const request = cause as Record<string, unknown>;
           if (
             request.code === -32603 &&
@@ -293,7 +318,11 @@ function curatedCauseMessages(cause: unknown): {
       break;
     }
   }
-  return { known: undefined, category: categoryMessage() };
+  return {
+    known: undefined,
+    category: categoryMessage(),
+    ...(streamFailed && !answered ? { code: EVENT_STREAM_FAILED_CODE } : {}),
+  };
 }
 
 // Only the structured status; stderr and the spawner cause can carry provider output.
@@ -463,9 +492,10 @@ export function makeProviderFailureTurnItem(input: {
 }
 
 /**
- * Longest a provider retry may run before the adapter fails the turn. Codex counts
- * the whole retry window; Claude counts silence since the latest attempt, since a
- * hung request can take minutes per attempt and its CLI bounds quick failures.
+ * Longest a provider retry may run before the adapter fails the turn. Codex and
+ * OpenCode 2 count the whole retry window; Claude counts silence since the latest
+ * attempt, since a hung request can take minutes per attempt and its CLI bounds
+ * quick failures.
  */
 export const PROVIDER_RETRY_BUDGET_MS = 10 * 60 * 1000;
 

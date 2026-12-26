@@ -391,6 +391,7 @@ const layerHistory = WorkloadHistory.layer.pipe(
           fetchedAt: null,
           knownModels: 1,
         }),
+        readRates: Effect.succeed(null),
         priceRecords: (records) =>
           Effect.succeed(records.map(() => ({ costUsd: 0.5, costSource: "modelPriced" }))),
       }),

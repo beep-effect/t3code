@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
@@ -94,6 +95,7 @@ const layerTest = Layer.mergeAll(
 
 const layerWatchSource = (
   overrides: Partial<PullRequestWatchReactor.PullRequestWatchSource["Service"]> = {},
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
 ) =>
   Layer.succeed(PullRequestWatchReactor.PullRequestWatchSource, {
     detail: () => Effect.die("unused PullRequestWatchSource.detail"),
@@ -113,7 +115,7 @@ const layerWatchSource = (
     changes: () => Effect.succeed(Stream.never),
     withSharedProjectReads: (effect) => effect,
     ...overrides,
-  });
+  }).pipe(Layer.merge(ServerSettings.layerTest(settings).pipe(Layer.provide(NodeCrypto.layer))));
 
 const watchedPullRequestDetail = (input: {
   readonly projectId: ProjectId;
@@ -923,7 +925,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           providers: [provider],
         });
         const reactor = yield* PullRequestWatchReactor.makeWithSource(service).pipe(
-          Effect.provide(NodeCrypto.layer),
+          Effect.provide(ServerSettings.layerTest().pipe(Layer.provideMerge(NodeCrypto.layer))),
         );
         const summaries = Effect.map(
           orchestrator.getThreadRecords(threadId, ["messages"]),
@@ -1626,6 +1628,156 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* read("bbbbbbbbbb");
       assert.equal((yield* runOf("wake"))?.status, "cancelled");
     }),
+  );
+
+  it.effect.each(["left on", "turned off and on"] as const)(
+    "tells a busy thread of a failed check after its turn with the watch %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const { threadId, key } = yield* createWatchedThread(`failed-${mode.replaceAll(" ", "-")}`);
+        let status: "pending" | "failure" = "pending";
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerWatchSource({
+                watchFingerprint: () => Effect.succeed({ status, remarks: "" }),
+                detail: () =>
+                  Effect.sync(() => ({
+                    ...watchedPullRequestDetail({
+                      projectId: ProjectId.make(`${threadId}-project`),
+                      number: key.number,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                    checks: [{ name: "lint", status, description: null, url: null }],
+                  })),
+              }),
+            ),
+          ),
+        );
+        const send = (name: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}-${name}`),
+            threadId,
+            messageId: MessageId.make(`${threadId}-${name}`),
+            text: name,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+          });
+        const lintNotices = Effect.map(
+          orchestrator.getThreadRecords(threadId, ["runs", "messages"]),
+          ({ runs, messages }) =>
+            runs
+              .filter((run) =>
+                messages.find((message) => message.id === run.userMessageId)?.text.includes("lint"),
+              )
+              .map((run) => run.status)
+              .filter((runStatus) => runStatus !== "cancelled"),
+        );
+
+        yield* send("work");
+        yield* reactor.sweep;
+        status = "failure";
+        yield* reactor.sweep;
+        assert.deepEqual(yield* lintNotices, ["queued"]);
+        yield* send("later");
+        if (mode === "turned off and on") {
+          for (const watching of [false, true]) {
+            yield* TestClock.adjust("1 millis");
+            yield* orchestrator.dispatch({
+              type: "thread.pull-request.watch",
+              commandId: CommandId.make(`${threadId}-watching-${watching}`),
+              threadId,
+              ...key,
+              watching,
+            });
+          }
+        }
+
+        const work = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const beforeEnd = yield* eventSink.latestSequence({ threadId });
+        const now = yield* DateTime.now;
+        yield* eventSink.commitCommand({
+          commandId: CommandId.make(`${threadId}-work-end`),
+          threadId,
+          commandType: "provider-runtime.reconcile",
+          acceptedAt: now,
+          events: [
+            {
+              id: EventId.make(`${threadId}-work-end`),
+              type: "run.updated",
+              threadId,
+              runId: work.id,
+              occurredAt: now,
+              payload: { ...work, status: "completed", completedAt: now },
+            },
+          ],
+          effects: [],
+        });
+        yield* eventSink.stream({ threadId, afterSequence: beforeEnd }).pipe(
+          Stream.filter(
+            ({ event }) => event.type === "run.updated" && event.payload.status === "starting",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* reactor.sweep;
+        assert.lengthOf(yield* lintNotices, 1);
+      }),
+  );
+
+  it.effect.each([
+    { state: "merged", settleOnMerge: true, advises: true },
+    { state: "merged", settleOnMerge: false, advises: false },
+    // A PR closed without merging settles its thread whatever the merge setting says.
+    { state: "closed", settleOnMerge: false, advises: true },
+  ] as const)(
+    "offers unsettle only when the end can settle the thread: $state, settle on merge $settleOnMerge",
+    ({ state, settleOnMerge, advises }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { threadId } = yield* createWatchedThread(`ends-${state}-${settleOnMerge}`);
+        const projectId = ProjectId.make(`${threadId}-project`);
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerWatchSource(
+                {
+                  detail: () =>
+                    Effect.succeed({
+                      ...watchedPullRequestDetail({
+                        projectId,
+                        number: 7,
+                        at: "2026-10-02T12:00:00.000Z",
+                      }),
+                      state,
+                    }),
+                },
+                {
+                  sidebarAutoSettleOnMerge: !settleOnMerge,
+                  projectSettingsOverrides: {
+                    [projectId]: { sidebarAutoSettleOnMerge: settleOnMerge },
+                  },
+                },
+              ),
+            ),
+          ),
+        );
+        yield* reactor.sweep;
+        const wake = (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.find(
+          (message) => message.notification?.summary === `#7: ${state}, stopped watching`,
+        );
+        assert.equal(wake?.text.includes("t3_thread_organize"), advises);
+      }),
   );
 
   it.effect.each(["open", "merged", "closed", "closed notice", "reopened"] as const)(

@@ -8,15 +8,14 @@ export const cursorCloudClient = defineProviderClient({
   label: "Cursor Cloud",
   needsProgram: false,
   settingsSchema: CursorCloudSettings,
-  environmentFields: [
-    {
-      name: "CURSOR_API_KEY",
-      label: "Cursor API key",
-      description: "Optional. Cursor Cloud uses the Grok Build sign-in without it.",
-      placeholder: "Paste API key",
-      sensitive: true,
-    },
-  ],
+  signInKey: {
+    name: "CURSOR_API_KEY",
+    label: "API key",
+    description: "Optional. Cursor Cloud uses the Grok Build sign-in without it.",
+    placeholder: "Paste API key",
+    action: "Use API key",
+    choice: "Sign in, or use an API key.",
+  },
   icon: {
     // The Grok Build cube, cut out of a cloud.
     viewBox: "0 0 640 448",

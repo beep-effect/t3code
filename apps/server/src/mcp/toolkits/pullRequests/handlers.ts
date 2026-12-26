@@ -43,13 +43,17 @@ import * as ServerConfig from "../../../config.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
-import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullRequestWatch.ts";
+import {
+  PULL_REQUEST_ENDED_CLOSING,
+  settlesOnMerge,
+} from "../../../orchestration-v2/pullRequestWatch.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
   namesPullRequest,
   resolveBranchTarget,
   resolveTarget,
+  type PullRequestTarget,
   type ResolvedTarget,
 } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -100,6 +104,8 @@ import {
   CHECKS_ALREADY_PASSED_WATCH_NEXT,
   snoozedUnwatchNext,
   CHILD_PULL_REQUEST_REPORT_NEXT,
+  OPENED_PULL_REQUEST_NEXT,
+  UNLINKED_PULL_REQUEST_NEXT,
 } from "./tools.ts";
 import { INLINE_PATCH_MAX_CHARS, patchFileName, patchFiles, savePatch } from "./patchFile.ts";
 import { shortenStatusComment } from "./shortenStatusComment.ts";
@@ -355,6 +361,23 @@ function projectForPullRequest(
   return projects.find(matches);
 }
 
+/**
+ * A pull request named by host and repository builds its URL through the project that holds it,
+ * which need not be the caller's.
+ */
+const urlProject = <P extends OrchestrationProjectShell | undefined>(
+  projects: ReadonlyArray<OrchestrationProjectShell>,
+  input: PullRequestTarget,
+  callerProject: P,
+) =>
+  input.url === undefined && input.host !== undefined && input.repository !== undefined
+    ? (projectForPullRequest(
+        projects,
+        { host: input.host, repository: input.repository },
+        callerProject,
+      ) ?? callerProject)
+    : callerProject;
+
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
@@ -514,9 +537,9 @@ const make = Effect.gen(function* () {
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   // The administrator's limit, fixed for the server's life as it is where turns start.
-  const maxRuntimeMode = (yield* ServerSettings.ServerSettingsService).managedPolicy?.limits
-    ?.maxRuntimeMode;
+  const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
 
   const commandId = (tag: string, threadId: ThreadId) =>
     random.uuidV4().pipe(
@@ -658,18 +681,8 @@ const make = Effect.gen(function* () {
         : yield* pullRequests
             .addressedProject(callerThread.projectId)
             .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    // A pull request named by host and repository builds its URL through the project that holds
-    // it, which need not be the caller's.
-    const urlProject = (input: PullRequestTargetInput) =>
-      input.url === undefined && input.host !== undefined && input.repository !== undefined
-        ? (projectForPullRequest(
-            known,
-            { host: input.host, repository: input.repository },
-            callerProject,
-          ) ?? callerProject)
-        : callerProject;
     return yield* Effect.forEach(targets, (input) =>
-      resolveTarget(input, urlProject(input)).pipe(
+      resolveTarget(input, urlProject(known, input, callerProject)).pipe(
         Effect.map((target) => ({
           input,
           target,
@@ -837,31 +850,51 @@ const make = Effect.gen(function* () {
       project.repositoryIdentity == null
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
-    const targetRepository = input.repository ?? branchRepository;
-    const projectHost =
+    const ownHost =
       project.repositoryIdentity == null
         ? null
         : sourceControlDefinitions
             .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
             ?.toLowerCase();
+    const host = input.host?.toLowerCase() ?? ownHost;
+    const targetRepository = input.repository ?? (host === ownHost ? branchRepository : undefined);
     // A number names a PR on the project's own host when it has one; links only fill a missing host.
     const matchedLinks = visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
       (link) =>
         link.number === input.number &&
-        (projectHost == null || link.host.toLowerCase() === projectHost) &&
+        (host == null || link.host.toLowerCase() === host) &&
         (targetRepository === undefined ||
           link.repository.toLowerCase() === targetRepository.toLowerCase()),
     );
     // A known PR's own URL names its host, which a project without a recognised remote cannot.
-    const known = matchedLinks.length === 1 ? matchedLinks[0] : undefined;
-    const named =
+    const known =
+      input.url === undefined && matchedLinks.length === 1 ? matchedLinks[0] : undefined;
+    const named: PullRequestTarget =
       known !== undefined
         ? { url: known.url, repository: known.repository, number: known.number }
-        : { number: input.number, repository: targetRepository };
-    const target =
-      input.number === undefined
-        ? yield* branchTarget(thread, project)
-        : yield* resolveTarget(named, project);
+        : {
+            url: input.url,
+            // A custom URL has no repository of its own to read, so the caller must name it.
+            repository: input.url === undefined ? targetRepository : input.repository,
+            number: input.number,
+            host: input.host,
+          };
+    const namesNone =
+      input.number === undefined && input.url === undefined && input.host === undefined;
+    const target = namesNone
+      ? yield* branchTarget(thread, project)
+      : yield* resolveTarget(
+          named,
+          named.host === undefined
+            ? project
+            : urlProject(
+                yield* projects
+                  .listShells()
+                  .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause }))),
+                named,
+                project,
+              ),
+        );
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
@@ -1235,6 +1268,7 @@ const make = Effect.gen(function* () {
             repository: target.repository,
             number: target.number,
             wasLinked: false,
+            next: UNLINKED_PULL_REQUEST_NEXT,
           };
         const wasLinked = yield* engine
           .dispatch({
@@ -1255,6 +1289,7 @@ const make = Effect.gen(function* () {
           repository: target.repository,
           number: target.number,
           wasLinked,
+          next: UNLINKED_PULL_REQUEST_NEXT,
         };
       }),
     ),
@@ -1654,9 +1689,10 @@ const make = Effect.gen(function* () {
                 },
               }),
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
-          ...(thread.lineage.relationshipToParent === "subagent"
-            ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {}),
+          next:
+            thread.lineage.relationshipToParent === "subagent"
+              ? CHILD_PULL_REQUEST_REPORT_NEXT
+              : OPENED_PULL_REQUEST_NEXT,
         };
       }),
     ),
@@ -1786,7 +1822,7 @@ const make = Effect.gen(function* () {
     ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
+        const { thread, target, ref } = yield* locate(input);
         // A host whose plain merge lands the layers below takes no stack scope.
         const stack =
           input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
@@ -1802,10 +1838,11 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
+        const settles = yield* settlesOnMerge(serverSettings, thread.projectId);
         const mergeResult = (state: PullRequestState) => ({
           ...identityOf(target),
           state,
-          ...(state === "merged" ? { next: PULL_REQUEST_ENDED_CLOSING } : {}),
+          ...(state === "merged" && settles ? { next: PULL_REQUEST_ENDED_CLOSING } : {}),
         });
         if (summary?.state === "merged") return mergeResult(summary.state);
         // The host has acted by now, so a failed read is not a failed merge: an error here

@@ -265,7 +265,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Exit.isSuccess(exit) && exit.value === null ? Duration.hours(6) : CAPABILITIES_PROBE_TTL,
       },
     );
-    const resetRetryAt = yield* Ref.make(0);
+    const resetReading = yield* ClaudeResetCredits.makeResetReading;
     const resolveCredits = Effect.fn("ClaudeDriver.resolveCredits")(
       function* (
         version: string,
@@ -289,7 +289,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           version,
           setupToken,
           organization,
-          resetRetryAt,
+          resetReading,
         );
         const missing = windows.filter(
           (window) => !limits.windows.some((existing) => existing.id === window.id),
@@ -566,6 +566,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             },
           )
           .pipe(
+            Effect.tap(() => ClaudeResetCredits.forgetResetReading(resetReading)),
             Effect.tap((outcome) =>
               ResetCreditCoordinator.refreshAfterRedemption({
                 outcome,

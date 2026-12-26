@@ -61,6 +61,10 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -1677,6 +1681,79 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a skill named only in quoted assistant text does not stop a steer", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { adapter, thread, controller } = yield* openCodexHarness({
+        scenario: "steer-cited-skill-mention",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "skills/list"
+              ? Effect.succeed({
+                  data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
+                    (cwd) => ({
+                      cwd,
+                      errors: [],
+                      skills: [
+                        {
+                          name: "zebra-probe",
+                          description: "Prints the probe code.",
+                          enabled: true,
+                          path: `${cwd}/.agents/skills/zebra-probe/SKILL.md`,
+                          scope: "repo",
+                        },
+                      ],
+                    }),
+                  ),
+                })
+              : fallback(),
+        },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      // The provider receives a citation expanded, with the quote inside the message text.
+      const cite = (comment: string) =>
+        serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("environment-1"),
+          threadId: ThreadId.make("thread-1"),
+          messageId: MessageId.make("message-1"),
+          text: "My attempt to invoke $zebra-probe was blocked.",
+          start: 0,
+          end: 46,
+          prefix: "Use $zebra-probe now. ",
+          suffix: " Then $zebra-probe again.",
+          comment,
+        });
+      const quoted = expandAssistantCitationsForProvider(cite("Why was it blocked?"));
+      const steered = yield* turn.steer(quoted).pipe(Effect.result);
+      const commented = yield* turn
+        .steer(expandAssistantCitationsForProvider(cite("$zebra-probe again")))
+        .pipe(Effect.result);
+      // Send now asks about the stored text, where the citation is still a link.
+      const needsOwnTurn = (text: string) =>
+        adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
+      assert.isFalse(yield* needsOwnTurn(cite("Why was it blocked?")));
+      assert.isTrue(yield* needsOwnTurn(cite("$zebra-probe again")));
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+
+      assert.equal(steered._tag, "Success");
+      assert.equal(
+        commented._tag === "Failure" ? commented.failure._tag : commented._tag,
+        "ProviderAdapterSteerDeclinedError",
+      );
+      assert.lengthOf(
+        controller.requests().filter((request) => request.method === "turn/steer"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
@@ -1962,8 +2039,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                         args: ["./gateway.mjs", "--package", "@playwright/mcp@latest"],
                       },
                       wrapped: { command: "npx", args: ["-p", "@playwright/mcp", "gateway"] },
-                      shared: { command: "node" },
-                      switched: { command: "node" },
+                      shared: { command: "node", enabled: false },
+                      switched: { command: "node", enabled: false },
                       remote: { url: "https://example.com/mcp" },
                       "dotted.name": { command: "node" },
                     },
@@ -2007,11 +2084,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         });
       assert.equal(new Set(limits).size, 3);
       assert.deepEqual(config["mcp_servers.shared"], {
+        enabled: true,
         command: "node",
         args: ["shared.js"],
         env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
       assert.deepEqual(config["mcp_servers.managed"], {
+        enabled: true,
         command: "node",
         args: [],
         env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
@@ -2020,11 +2099,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.notProperty(config, "mcp_servers.switched");
       assert.equal(config["mcp_servers.switched.enabled"], false);
       assert.deepEqual(config["mcp_servers.T3-switched"], {
+        enabled: true,
         url: "https://example.com/mcp",
         http_headers: {},
       });
       assert.notProperty(config, "mcp_servers.remote");
       assert.deepEqual(config["mcp_servers.T3-remote"], {
+        enabled: true,
         command: "node",
         args: [],
         env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
@@ -2033,10 +2114,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.deepEqual(relayed, ["shared", "managed", "devtools", "remote"]);
       assert.equal(config["mcp_servers.remote.enabled"], false);
       assert.deepEqual(config["mcp_servers.linear"], {
+        enabled: true,
         url: "https://mcp.linear.app/mcp",
         http_headers: { Authorization: "Bearer lin" },
       });
       assert.deepEqual(config["mcp_servers.gmail"], {
+        enabled: true,
         url: "https://gmailmcp.googleapis.com/mcp/v1",
         http_headers: {},
         oauth: { client_id: "client-id", client_secret: "client-secret" },
@@ -2581,7 +2664,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           tools: { read: { approval_mode: "approve" } },
         };
         const definitions = {
-          grafana: { ...command, ...policy },
+          grafana: { ...command, ...policy, enabled: false },
           runpod: { ...command, enabled_tools: null, tool_timeout_sec: 90 },
           tracker: { url: "https://tracker.example/mcp", bearer_token_env_var: "TRACKER_TOKEN" },
           plain: { url: "https://plain.example/mcp" },
@@ -2619,20 +2702,34 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             Object.entries(config).filter(([key]) => /^mcp_servers\.(?!t3-code)/.test(key)),
           ),
           {
-            "mcp_servers.T3_2-grafana": { ...policy, url: `${endpoint}/up/~grafana`, http_headers },
+            "mcp_servers.T3_2-grafana": {
+              enabled: true,
+              ...policy,
+              url: `${endpoint}/up/~grafana`,
+              http_headers,
+            },
             "mcp_servers.grafana.enabled": false,
-            "mcp_servers.T3-grafana-2": { url: `${endpoint}/up/~grafana-2`, http_headers },
+            "mcp_servers.T3-grafana-2": {
+              enabled: true,
+              url: `${endpoint}/up/~grafana-2`,
+              http_headers,
+            },
             "mcp_servers.grafana-2.enabled": false,
             "mcp_servers.T3-runpod": {
+              enabled: true,
               tool_timeout_sec: 90,
               url: `${endpoint}/up/~runpod`,
               http_headers,
             },
             "mcp_servers.runpod.enabled": false,
-            "mcp_servers.T3-tracker": { url: `${endpoint}/up/~tracker`, http_headers },
+            "mcp_servers.T3-tracker": {
+              enabled: true,
+              url: `${endpoint}/up/~tracker`,
+              http_headers,
+            },
             "mcp_servers.tracker.enabled": false,
-            "mcp_servers.plain": { url: `${endpoint}/up/~plain`, http_headers },
-            "mcp_servers.T3-hosted": { command: "node", args: ["hosted.js"], env },
+            "mcp_servers.plain": { enabled: true, url: `${endpoint}/up/~plain`, http_headers },
+            "mcp_servers.T3-hosted": { enabled: true, command: "node", args: ["hosted.js"], env },
             "mcp_servers.hosted.enabled": false,
             "mcp_servers.other.env.T3CODE_THREAD_ID": threadId,
             "mcp_servers.other.env.T3CODE_MCP_SERVER": "1",

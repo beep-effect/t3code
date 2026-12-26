@@ -1,3 +1,4 @@
+import { T3_MCP_SERVER_NAME } from "@t3tools/contracts/agentTools";
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -147,7 +148,10 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   EffectAcpErrors.AcpError,
   Scope.Scope
 > {
-  const profileMcpNames = new Set(input.profileMcpNames);
+  // Without T3's own server the thread has no T3 tools, or uses the login of the file's entry.
+  const profileMcpNames = new Set(
+    input.profileMcpNames?.filter((name) => name !== T3_MCP_SERVER_NAME),
+  );
   const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
     options: Options,
   ): Options => {

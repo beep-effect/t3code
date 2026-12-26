@@ -102,6 +102,8 @@ export const ServerProviderModel = Schema.Struct({
   isCustom: Schema.Boolean,
   isDefault: Schema.optional(Schema.Boolean),
   isLegacy: Schema.optional(Schema.Boolean),
+  /** What the provider wants users to know before they pick this model, in plain text. */
+  notice: Schema.optional(TrimmedNonEmptyString),
   // False when the provider can run this model in sessions but not for
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),
@@ -284,6 +286,9 @@ export const McpStartupFailure = Schema.Struct({
   signIn: Schema.optionalKey(
     Schema.Struct({ threadId: ThreadId, providerThreadId: ProviderThreadId }),
   ),
+  /** What went wrong, in T3's own words. Absent from older servers, like `failedAt`. */
+  message: Schema.optionalKey(Schema.String),
+  failedAt: Schema.optionalKey(IsoDateTime),
 });
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 

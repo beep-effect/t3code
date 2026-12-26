@@ -1,4 +1,6 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import type {
   OrchestrationV2Notification,
   OrchestrationV2ThreadProjection,
@@ -12,6 +14,7 @@ import type {
   ThreadPullRequestLink,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts/threadPullRequest";
+import type { ServerSettingsService } from "../serverSettings.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -19,6 +22,7 @@ import {
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps evaluatePullRequestWatch pure.
 import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -90,12 +94,14 @@ const botLogin = (remark: PullRequestComment) =>
 
 /** Identifies the failed pre-merge checks in a CodeRabbit summary; null when it lists none. */
 function preMergeFailuresDigest(body: string): string | null {
-  const start = body.indexOf("Failed checks");
+  const start = body.indexOf("<!-- pre_merge_checks_walkthrough_start -->");
   if (start === -1) return null;
   const end = body.indexOf("<!-- pre_merge_checks_walkthrough_end -->", start);
-  return NodeCrypto.createHash("sha256")
-    .update(body.slice(start, end === -1 ? undefined : end))
-    .digest("base64url");
+  const section = body.slice(start, end === -1 ? undefined : end);
+  // The heading carries a count; a passed check's explanation can quote the bare words.
+  const failures = section.search(/Failed checks(?:: | \()\d/);
+  if (failures === -1) return null;
+  return NodeCrypto.createHash("sha256").update(section.slice(failures)).digest("base64url");
 }
 
 function isReviewAcknowledgement(
@@ -645,6 +651,22 @@ const WATCHING_CLOSING_PLURAL =
 export const PULL_REQUEST_ENDED_CLOSING =
   "A merged or closed PR can settle this thread when your turn ends. If you leave work unfinished or need the user's answer, first call t3_thread_organize with action unsettle to keep it open. A later wake clears that, so call it again if that turn also leaves something open.";
 
+/**
+ * Whether the project's settings settle a thread once its pull request merges. A close settles it
+ * under any settings. An unreadable setting counts as on: the unsettle advice then does no harm.
+ */
+export const settlesOnMerge = Effect.fn("pullRequestWatch.settlesOnMerge")(function* (
+  serverSettings: ServerSettingsService["Service"],
+  projectId: ProjectId,
+) {
+  return yield* serverSettings.getSettings.pipe(
+    Effect.map(
+      (settings) => resolveProjectSettings(settings, projectId).settings.sidebarAutoSettleOnMerge,
+    ),
+    Effect.orElseSucceed(() => true),
+  );
+});
+
 export interface PullRequestWatchWake {
   readonly text: string;
   readonly notification: OrchestrationV2Notification;
@@ -686,6 +708,7 @@ export function pullRequestWatchEndMessage(input: {
   readonly number: number;
   readonly url: string;
   readonly detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">;
+  readonly settlesOnMerge: boolean;
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
   const { detail } = input;
   const merged = detail.state === "merged";
@@ -700,7 +723,7 @@ export function pullRequestWatchEndMessage(input: {
     text: `${[
       `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
       ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
-    ].join(" ")}\n\n${PULL_REQUEST_ENDED_CLOSING}`,
+    ].join(" ")}${merged && !input.settlesOnMerge ? "" : `\n\n${PULL_REQUEST_ENDED_CLOSING}`}`,
     notification: {
       source: { kind: "monitor" },
       outcome: merged ? "completed" : "updated",

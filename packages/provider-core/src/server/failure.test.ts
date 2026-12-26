@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import {
   knownProviderFailureMessage,
   makeProviderFailure,
+  RESUMABLE_PROVIDER_FAILURE_CODES,
   makeProviderFailureTurnItem,
   MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
   ContextHandoffBudgetError,
@@ -133,6 +134,32 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
     }).message,
     unanswered.message,
   );
+});
+
+it("marks only a provider lost without an answer as resumable", () => {
+  const streamFailure = (cause: unknown, raisedByT3?: boolean) =>
+    makeProviderFailure({
+      message: "Shown text does not matter.",
+      cause: Cause.fail(
+        new ProviderAdapter.ProviderAdapterEventStreamError({
+          driver: ProviderDriverKind.make("codex"),
+          providerSessionId: ProviderSessionId.make("provider-session:lost"),
+          cause,
+          ...(raisedByT3 === undefined ? {} : { raisedByT3 }),
+        }),
+      ),
+    }).code;
+  const resumable = (code: string | null) =>
+    code !== null && RESUMABLE_PROVIDER_FAILURE_CODES.has(code);
+
+  assert.isTrue(resumable(streamFailure(new Error("socket closed"))));
+  assert.isTrue(resumable(streamFailure({ _tag: "CodexAppServerUnresponsiveError" })));
+  assert.isTrue(resumable(streamFailure({ _tag: "CodexAppServerProcessExitedError" })));
+
+  assert.isFalse(resumable(streamFailure(new Error("socket closed"), true)));
+  assert.isFalse(resumable(streamFailure({ _tag: "AcpRequestError", code: -32000 })));
+  assert.isFalse(resumable(streamFailure({ _tag: "CodexAppServerRequestError" })));
+  assert.isFalse(resumable(streamFailure({ _tag: "ProviderSetupError", message: "No." })));
 });
 
 it("explains ACP sign-in and MCP startup failures without exposing agent details", () => {

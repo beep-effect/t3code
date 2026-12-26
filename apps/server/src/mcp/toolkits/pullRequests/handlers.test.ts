@@ -167,6 +167,7 @@ interface HarnessOptions {
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
+  readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
 }
 
@@ -313,7 +314,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       }),
     ),
     NodeServices.layer,
-    ServerSettings.layerTest({}, options.managedPolicy),
+    ServerSettings.layerTest(options.settings, options.managedPolicy),
     Layer.succeed(
       ThreadManagement.ThreadManagementService,
       ThreadManagement.ThreadManagementService.of({
@@ -602,6 +603,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
+          next: expect.stringContaining("t3_thread_organize unsettle"),
         });
         const missing = yield* harness.call("unlink_pull_request", {
           url: "https://github.com/t3tools/t3code/pull/9",
@@ -621,6 +623,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
+          next: expect.stringContaining("t3_thread_organize unsettle"),
         });
         expect(
           yield* harness
@@ -1400,6 +1403,89 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("a thread in a GitLab project reads and merges a GitHub PR by host or URL", () =>
+      Effect.gen(function* () {
+        const asked: Array<PullRequestRef> = [];
+        const actions: Array<PullRequestActionInput> = [];
+        const gitHubPullRequest = {
+          host: "github.com",
+          repository: "t3tools/t3code",
+          number: 42,
+          url: "https://github.com/t3tools/t3code/pull/42",
+        };
+        const harness = yield* makeHarness({
+          project: makeProject({
+            canonicalKey: "gitlab.com/acme/app",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "git@gitlab.com:acme/app.git",
+            },
+            provider: SourceControlProviderKind.make("gitlab"),
+            displayName: "acme/app",
+            owner: "acme",
+            name: "app",
+          }),
+          // A branch PR of its own must not answer for a call that names another host.
+          thread: {
+            ...makeThread([]),
+            branchPullRequest: {
+              projectId: PROJECT_ID,
+              repository: "acme/app",
+              number: 7,
+              url: "https://gitlab.com/acme/app/-/merge_requests/7",
+            },
+          },
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+            runAction: (input) => Effect.sync(() => void actions.push(input)),
+            summary: () => Effect.succeed(makeSummary({ state: "merged" })),
+          },
+        });
+        const byHost = { host: "github.com", repository: "t3tools/t3code", number: 42 };
+        const byUrl = { url: gitHubPullRequest.url };
+
+        for (const named of [byHost, byUrl]) {
+          expect(yield* harness.call("pull_request_read", named)).toMatchObject(gitHubPullRequest);
+          expect(
+            yield* harness.call("pull_request_merge", { ...named, expectedHeadSha: "abc123" }),
+          ).toMatchObject({ ...gitHubPullRequest, state: "merged" });
+        }
+        expect(asked).toMatchObject([byHost, byHost]);
+        expect(actions).toMatchObject([
+          { ...byHost, action: "merge", expectedHeadSha: "abc123" },
+          { ...byHost, action: "merge", expectedHeadSha: "abc123" },
+        ]);
+
+        yield* harness.call("pull_request_read", { host: "github.com" }).pipe(Effect.flip);
+        yield* harness
+          .call("pull_request_read", { host: "github.com", number: 42 })
+          .pipe(Effect.flip);
+        expect(asked).toHaveLength(2);
+      }),
+    );
+
+    it.effect.each([true, false])(
+      "a merge advises unsettle only where settle on merge is on: %s",
+      (settleOnMerge) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            thread: branchThread,
+            settings: {
+              sidebarAutoSettleOnMerge: !settleOnMerge,
+              projectSettingsOverrides: {
+                [PROJECT_ID]: { sidebarAutoSettleOnMerge: settleOnMerge },
+              },
+            },
+            pullRequests: { runAction: () => Effect.succeed(makeSummary({ state: "merged" })) },
+          });
+          const result = yield* harness.call("pull_request_merge", { expectedHeadSha: "abc123" });
+          expect(result).toMatchObject({ number: 42, state: "merged" });
+          expect("next" in result).toBe(settleOnMerge);
+        }),
+    );
+
     it.effect("a stack merge pins every open layer up to the PR", () =>
       Effect.gen(function* () {
         const actions: Array<PullRequestActionInput> = [];
@@ -1543,7 +1629,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           draft: true,
           private: true,
         });
-        expect(result).toMatchObject({ number: 43, created: true });
+        expect(result).toMatchObject({
+          number: 43,
+          created: true,
+          next: expect.stringContaining("unlink_pull_request"),
+        });
         expect(opened).toEqual([{ cwd: "/workspace/worktree", draft: true, private: true }]);
         expect(yield* Ref.get(harness.commands)).toMatchObject([
           { type: "thread.pull-request.link", number: 43, source: "created" },

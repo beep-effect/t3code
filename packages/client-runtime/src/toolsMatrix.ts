@@ -17,7 +17,11 @@ import { type ManagedPolicySummary, isManagedSettingPath } from "@t3tools/contra
 import type { McpGatewayServer, McpGatewayServers } from "@t3tools/contracts/provider";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
-import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
+import {
+  isAgentMcpServerOff,
+  isT3McpServer,
+  type McpServerFailure,
+} from "@t3tools/shared/agentTools";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -56,7 +60,6 @@ import {
   gatewayOffImpact,
   isAgentMcpServerInT3,
   type McpServerCommands,
-  type McpServerFailure,
   mcpServerNote,
   mcpServerNoteCopy,
   canSetMcpStartup,
@@ -1024,6 +1027,20 @@ async function writeCell(
   }
 }
 
+/** Whether `buildToolRows` has nothing left to make the row from once these are removed. */
+export const toolRemovalClearsRow = (row: ToolRow, removed: ReadonlyArray<ToolCell>) =>
+  row.cells.every((cell) => {
+    const { environment, config, project, failures } = cell;
+    if (cell.copies.length > 0 || cell.agentNamesOff.length > 0) return false;
+    if (!removed.includes(cell)) return config === undefined && failures.length === 0;
+    // The server drops the failures of a config that's removed, but not an agent's own.
+    if (failures.some(({ definedBy }) => definedBy === "agent")) return false;
+    if (project !== undefined || environment.settings === null) return true;
+    // `agentNamesOff` leaves out a name for as long as T3 has a server by it.
+    const { [row.name]: _removed, ...mcpServers } = environment.settings.mcpServers;
+    return !isAgentMcpServerOff({ ...environment.settings, mcpServers }, row.name);
+  });
+
 /** The cells "Remove server" clears, and the environments that keep it because they're locked. */
 export function toolRemoval(row: ToolRow, projectSelected: boolean) {
   const added = row.cells.filter((cell) => cell.config !== undefined);
@@ -1031,10 +1048,6 @@ export function toolRemoval(row: ToolRow, projectSelected: boolean) {
   return {
     cells,
     kept: added.filter((cell) => !cells.includes(cell)).map((cell) => cell.environment),
-    /** Nothing is left to show once it's done: no agent has a copy, and none is turned off. */
-    clearsRow:
-      cells.length === added.length &&
-      row.cells.every((cell) => cell.copies.length === 0 && cell.agentNamesOff.length === 0),
   };
 }
 
