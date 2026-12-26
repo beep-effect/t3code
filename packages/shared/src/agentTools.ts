@@ -1,6 +1,7 @@
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { McpStartupFailure } from "@t3tools/contracts/server";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
@@ -55,6 +56,47 @@ export function isMcpStartupFailureObsolete(
   return (
     projectId !== null &&
     settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport === undefined
+  );
+}
+
+/** Each provider with the servers its sessions couldn't start. */
+export function withMcpStartupFailures(
+  providers: ReadonlyArray<ServerProvider>,
+  failures: ReadonlyArray<McpStartupFailure & { readonly instanceId: ProviderInstanceId }>,
+): ReadonlyArray<ServerProvider> {
+  if (failures.length === 0) return providers;
+  return providers.map((provider) => {
+    const mcpStartupFailures = failures.flatMap(({ instanceId, ...failure }) =>
+      instanceId === provider.instanceId ? [failure] : [],
+    );
+    return mcpStartupFailures.length === 0 ? provider : { ...provider, mcpStartupFailures };
+  });
+}
+
+/** An MCP server an agent couldn't start in a thread, and the provider that reported it. */
+export interface McpServerFailure extends McpStartupFailure {
+  readonly instanceId: ProviderInstanceId;
+  readonly provider: string;
+}
+
+/** What the environment's enabled agents couldn't start, without the servers turned off since. */
+export function mcpServerFailures(
+  settings: Pick<
+    ServerSettings,
+    "disabledAgentMcpServers" | "mcpServers" | "projectSettingsOverrides"
+  >,
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<McpServerFailure> {
+  return providers.flatMap((provider) =>
+    !provider.enabled
+      ? []
+      : (provider.mcpStartupFailures ?? [])
+          .filter(({ name }) => !isAgentMcpServerOff(settings, name))
+          .map((failure) => ({
+            ...failure,
+            instanceId: provider.instanceId,
+            provider: provider.displayName ?? provider.driver,
+          })),
   );
 }
 

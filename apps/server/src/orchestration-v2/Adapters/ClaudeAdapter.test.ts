@@ -6077,6 +6077,62 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
+        // A temporary failure is reported only once a second try fails too
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const errors = new Map<string, string>([
+              ["busy", "Error POSTing to endpoint: <h1>503 Service Unavailable</h1>"],
+              ["stuck", 'MCP server "stuck" connection timed out after 30000ms'],
+              ["missing", "ENOENT: no such file or directory, posix_spawn 'missing'"],
+              ["denied", "Error POSTing to endpoint: 403 Forbidden"],
+            ]);
+            const mcp_servers = Array.from(errors.keys(), (name) => ({ name, status: "failed" }));
+            const reconnected: Array<string> = [];
+            const h = yield* makeClaudeHarness({
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.sync(() =>
+                    mcp_servers.map(({ name }) => {
+                      const error = errors.get(name);
+                      return error === undefined
+                        ? { name, status: "connected" }
+                        : { name, status: "failed", error };
+                    }),
+                  ),
+                  reconnectMcpServer: (name) =>
+                    Effect.sync(() => {
+                      reconnected.push(name);
+                      errors.delete("busy");
+                    }),
+                },
+              },
+            });
+            const failed = sessions.startupFailures.pipe(
+              Effect.map((failures) => failures.map(({ name }) => name)),
+            );
+            const turn = Effect.gen(function* () {
+              yield* h.startTurn("Plan the sprint");
+              yield* h.claude.emitAndWait(F.init({ mcp_servers }));
+              yield* h.finishTurn();
+            });
+            yield* turn;
+            assert.deepEqual(yield* failed, ["missing", "denied"]);
+            // A turn that starts during the wait defers the second try to its own end.
+            yield* h.startTurn("Go on");
+            yield* TestClock.adjust("2 seconds");
+            assert.deepEqual(reconnected, []);
+            yield* h.finishTurn();
+            // Two results within the wait still make one second try.
+            yield* turn;
+            yield* TestClock.adjust("2 seconds");
+            assert.deepEqual(yield* failed, ["missing", "denied", "stuck"]);
+            yield* turn;
+            yield* TestClock.adjust("2 seconds");
+            assert.deepEqual(reconnected, ["busy", "stuck"]);
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
+
         // Idle release & reopen keeps only current startup failures
         yield* Effect.scoped(
           Effect.gen(function* () {
@@ -6124,6 +6180,25 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               counts.push((yield* sessions.startupFailures).length);
             }
             assert.deepEqual(counts, [1, 1, 0, 1]);
+
+            // Healthy sessions skip the status check, so init alone says the server was removed.
+            for (const [ordinal, servers] of [
+              [5, [{ name: "linear", status: "disabled" }]],
+              [6, [{ name: "docs", status: "connected" }]],
+            ] as const) {
+              yield* reopened.session.startTurn(
+                yield* h.buildTurnInput("Plan", {
+                  providerThread: resumed,
+                  providerTurnOrdinal: ordinal,
+                  nativeThreadHasTurns: true,
+                }),
+              );
+              yield* h.claude.emitAndWait(F.init({ mcp_servers: servers }));
+              yield* h.claude.emitAndWait(F.result({ result: "Planned" }));
+              yield* reopened.awaitMatchingEvent(() => reopened.terminals().length >= ordinal - 1);
+              counts.push((yield* sessions.startupFailures).length);
+            }
+            assert.deepEqual(counts.slice(4), [1, 0]);
           }),
         ).pipe(Effect.provide(layerAdapterTest));
       }),

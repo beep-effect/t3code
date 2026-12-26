@@ -1144,6 +1144,11 @@ const codexMcpStartupNeedsSignIn = (payload: {
   payload.failureReason === "reauthenticationRequired" ||
   (payload.error ?? "").includes("mcp login");
 
+interface CodexMcpStartupFailure {
+  readonly needsAuth: boolean;
+  readonly error?: string | null | undefined;
+}
+
 /** A sign-in Codex started, waiting for its callback page on this machine to be opened. */
 interface CodexMcpSignIn {
   readonly nativeThreadId: string;
@@ -2185,6 +2190,7 @@ function clashesWithCodexMcpServer(
 /**
  * The user's MCP servers as `mcp_servers.<name>` keys, which leave other servers alone. One that
  * clashes with Codex's own entry gets its own key and replaces that entry for the thread.
+ * Codex merges the keys into its own entry, so `enabled` overrides a switch it has there.
  */
 function codexUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
@@ -2219,6 +2225,7 @@ function codexUserMcpServer(
 ): Record<string, Schema.Json> {
   return server.transport.type === "stdio"
     ? {
+        enabled: true,
         command: server.transport.command,
         args: [...server.transport.args],
         env: {
@@ -2237,6 +2244,7 @@ function codexUserMcpServer(
           : {}),
       }
     : {
+        enabled: true,
         url: server.transport.url,
         http_headers: mcpServerVariableRecord(server.transport.headers),
         ...(server.transport.oauth === undefined
@@ -3085,7 +3093,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         // Codex reports MCP startup on thread start, usually before the turn context exists.
-        const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
+        const pendingMcpStartup = new Map<string, Map<string, CodexMcpStartupFailure | null>>();
         // By server name: the shared app-server signs a server in for every thread at once.
         /** By native thread and T3's name for the server, as a sign-in is started and completed. */
         const mcpSignIns = new Map<string, CodexMcpSignIn>();
@@ -3613,10 +3621,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
           if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
-          for (const [codexName, needsAuth] of failures) {
+          for (const [codexName, failure] of failures) {
             const name = mcpAliases.get(nativeThreadId)?.get(codexName) ?? codexName;
             const options = { userLevel: userLevelMcpServers.get(nativeThreadId)?.has(codexName) };
-            if (needsAuth === null) {
+            if (failure === null) {
               yield* mcpSessions.reportStartup(
                 threadId,
                 adapterOptions.instanceId,
@@ -3626,7 +3634,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               continue;
             }
-            const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
+            const signIn = failure.needsAuth || (yield* gatewaySignInRequired(threadId, name));
             const providerThreadId =
               root?.id ??
               idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
@@ -3637,6 +3645,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               {
                 // Codex splits config override keys on every dot.
                 canDisable: !name.includes("."),
+                error: failure.error,
                 ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
               },
               options,
@@ -6730,7 +6739,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             yield* reportStartupPhase();
             if (CODEX_T3_MCP_SERVERS.has(payload.name)) return;
             const pending =
-              pendingMcpStartup.get(payload.threadId) ?? new Map<string, boolean | null>();
+              pendingMcpStartup.get(payload.threadId) ??
+              new Map<string, CodexMcpStartupFailure | null>();
             if (payload.status !== "failed" && payload.status !== "ready") {
               pending.delete(payload.name);
               if (!pending.size) pendingMcpStartup.delete(payload.threadId);
@@ -6738,7 +6748,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             pending.set(
               payload.name,
-              payload.status === "failed" ? codexMcpStartupNeedsSignIn(payload) : null,
+              payload.status === "failed"
+                ? { needsAuth: codexMcpStartupNeedsSignIn(payload), error: payload.error }
+                : null,
             );
             pendingMcpStartup.set(payload.threadId, pending);
             yield* reportMcpStartup(payload.threadId);

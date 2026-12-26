@@ -67,6 +67,22 @@ it.effect(
         [["repo", ProjectId.make("project-a")]],
       );
 
+      // A server gone from the agent's list is gone from the page, but only where that list applies.
+      const rows = sessions.startupFailures.pipe(
+        Effect.map((failures) => failures.map(({ name, definedBy }) => `${definedBy}:${name}`)),
+      );
+      yield* sessions.reportStartup(a, instance, "own", { canDisable: true }, shared);
+      yield* sessions.reportStartup(a, instance, name, { canDisable: true });
+      yield* sessions.reportServerList(a, instance, []);
+      yield* sessions.reportServerList(b, instance, ["own"]);
+      yield* sessions.reportServerList(a, ProviderInstanceId.make("other"), ["else"]);
+      assert.deepEqual(yield* rows, ["agent:repo", "agent:own", "project:docs"]);
+      yield* sessions.reportServerList(b, instance, ["else"]);
+      assert.deepEqual(yield* rows, ["agent:repo", "project:docs"]);
+      yield* sessions.reportServerList(a, instance, ["else"]);
+      assert.deepEqual(yield* rows, ["project:docs"]);
+      yield* sessions.reportStartup(a, instance, name, null);
+
       // Another project's plain failure leaves the sign-in a session still waits on.
       const signIn = { threadId: a, providerThreadId: ProviderThreadId.make("provider-a") };
       yield* sessions.reportStartup(a, instance, "own", { canDisable: true, signIn }, shared);

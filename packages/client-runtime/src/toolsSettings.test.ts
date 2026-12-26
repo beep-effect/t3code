@@ -37,30 +37,27 @@ describe("isAgentMcpServerInT3", () => {
     }
   });
 
-  it("pairs each variable once, ignoring case only in HTTP header names", () => {
-    type Variable = { name: string; value: string; sensitive: boolean };
-    const http = (headers: ReadonlyArray<Variable>) => ({
+  it("goes by the address or the command line, whatever the headers and variables", () => {
+    const key = [{ name: "KEY", value: "", sensitive: true }];
+    const http = (url: string, headers: typeof key = []) => ({
       type: "http" as const,
-      url: transport.url,
+      url,
       headers,
     });
-    const stdio = (env: ReadonlyArray<Variable>) => ({
+    const stdio = (args: ReadonlyArray<string>, env: typeof key = []) => ({
       type: "stdio" as const,
-      command: "node",
-      args: [],
+      command: "npx",
+      args,
       env,
     });
-    const v = (name: string, value: string, sensitive = false) => ({ name, value, sensitive });
     const cases = [
-      [
-        http([v("Authorization", "", true), v("X-Key", "${KEY}")]),
-        http([v("authorization", "", true), v("x-key", "${KEY}")]),
-        true,
-      ],
-      [http([v("X-Key", "${KEY}")]), http([v("x-key", "${OTHER}")]), false],
-      [http([v("X", "one"), v("x", "one")]), http([v("x", "one"), v("X", "two")]), false],
-      [http([v("X", "", true), v("x", "two")]), http([v("X", "one"), v("x", "two")]), true],
-      [stdio([v("API_KEY", "${API_KEY}")]), stdio([v("api_key", "${API_KEY}")]), false],
+      [http("https://Tracker.example:443/mcp/", key), http("https://tracker.example/mcp"), true],
+      [http("https://tracker.example/MCP"), http("https://tracker.example/mcp"), false],
+      [http("https://tracker.example/mcp?team=a"), http("https://tracker.example/mcp"), false],
+      [http("https://x.example:${PORT}/mcp"), http("https://x.example:${PORT}/mcp"), true],
+      [stdio(["-y", "docs"], key), stdio(["-y", "docs"]), true],
+      [stdio(["-y docs"]), stdio(["-y", "docs"]), false],
+      [stdio(["-y", "docs"]), http("https://tracker.example/mcp"), false],
     ] as const;
     for (const [found, own, expected] of cases) {
       expect(

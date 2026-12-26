@@ -4,6 +4,7 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -537,6 +538,43 @@ describe("CopilotAdapter", () => {
           yield* turn.respond({ requestId: pending.id, decision: "decline" });
           yield* turn.awaitTerminal();
           assert.equal(action, "decline");
+        }),
+      ),
+    );
+
+    it.effect("restarts an MCP server once after a temporary failure before it warns", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const mcp = yield* McpProviderSessions;
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("Hello");
+          const { session } = copilot;
+          const update = Effect.fn(function* (data: Record<string, unknown>) {
+            const changed = "serverName" in data;
+            session.emit(
+              changed ? "session.mcp_server_status_changed" : "session.mcp_servers_loaded",
+              data,
+              { ephemeral: true },
+            );
+            // Events are handled in order, so this turn ends after the one above was read.
+            yield* thread.turn("Next");
+            return (yield* mcp.startupFailures).map(({ name }) => name);
+          });
+          const failed = (serverName: string, error: string) =>
+            update({ serverName, status: "failed", error });
+
+          assert.deepEqual(yield* failed("gone", "spawn gone ENOENT"), ["gone"]);
+          assert.deepEqual(yield* failed("slow", "Request timed out"), ["gone"]);
+          yield* TestClock.adjust("2 seconds");
+          assert.deepEqual(yield* failed("slow", "Request timed out"), ["gone", "slow"]);
+          yield* TestClock.adjust("2 seconds");
+          assert.deepEqual(
+            session.calls.filter((call) => call.startsWith("restartMcp")),
+            ["restartMcp:slow"],
+          );
+          assert.deepEqual(yield* update({ servers: [{ name: "slow", status: "failed" }] }), [
+            "slow",
+          ]);
         }),
       ),
     );

@@ -208,6 +208,11 @@ export interface CopilotAgent {
   readonly userInvocable?: boolean;
 }
 
+export type CopilotMcpServerStatus = Extract<
+  CopilotEvent,
+  { type: "session.mcp_server_status_changed" }
+>["data"]["status"];
+
 /** The part of a native session the adapter drives, kept small so tests can stand in for it. */
 export interface CopilotSessionHandle {
   readonly sessionId: string;
@@ -227,6 +232,8 @@ export interface CopilotSessionHandle {
   ) => Promise<void>;
   readonly rename: (name: string) => Promise<void>;
   readonly mcpConnected: (server: string) => Promise<boolean>;
+  /** Its status after the restart; undefined when the session no longer has it. */
+  readonly restartMcpServer: (server: string) => Promise<CopilotMcpServerStatus | undefined>;
   /** The page to approve on, or undefined when the server took a sign-in Copilot already had. */
   readonly signInToMcp: (server: string) => Promise<string | undefined>;
   readonly events: () => Promise<ReadonlyArray<CopilotEvent>>;
@@ -573,6 +580,11 @@ function sessionHandle(
       (await session.rpc.mcp.list()).servers.some(
         ({ name, status }) => name === server && status === "connected",
       ),
+    restartMcpServer: async (server) => {
+      // The status says why it failed, such as a sign-in it now needs.
+      await session.rpc.mcp.restartServer({ serverName: server }).catch(() => {});
+      return (await session.rpc.mcp.list()).servers.find(({ name }) => name === server)?.status;
+    },
     signInToMcp: async (server) =>
       (await session.rpc.mcp.oauth.login({ serverName: server, clientName: "T3 Code" }))
         .authorizationUrl,

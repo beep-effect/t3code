@@ -17,7 +17,11 @@ import { type ManagedPolicySummary, isManagedSettingPath } from "@t3tools/contra
 import type { McpGatewayServer, McpGatewayServers } from "@t3tools/contracts/provider";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
-import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
+import {
+  isAgentMcpServerOff,
+  isT3McpServer,
+  type McpServerFailure,
+} from "@t3tools/shared/agentTools";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -56,7 +60,6 @@ import {
   gatewayOffImpact,
   isAgentMcpServerInT3,
   type McpServerCommands,
-  type McpServerFailure,
   mcpServerNote,
   mcpServerNoteCopy,
   canSetMcpStartup,

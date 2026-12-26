@@ -8,6 +8,7 @@ import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
@@ -75,8 +76,51 @@ export const hashToolInput = (input: unknown): string => {
   return hashText(stableStringify(normalized));
 };
 
+const REFUSED = /\b40[0134]\b|unauthorized|forbidden/i;
+const TEMPORARY =
+  /timed? ?out|connection reset|ECONNRESET|socket hang up|\b(429|50[234])\b|too many requests|bad gateway|service (temporarily )?unavailable|Error POSTing to endpoint/i;
+
+/**
+ * Whether trying a failed MCP server once more may help. The MCP client agents share can name only
+ * the body of an HTTP error ("Error POSTing to endpoint: …"), so one without a status counts too.
+ */
+export const isTemporaryMcpFailure = (error: string | undefined) =>
+  error !== undefined && TEMPORARY.test(error) && !REFUSED.test(error);
+
+export const MCP_RETRY_DELAY = "2 seconds";
+
+// An agent's own text can hold keys, headers or a server's answer, so none of it is passed on.
+const FAILURE_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/ENOENT|command not found|no such file/i, "The command was not found."],
+  [/EACCES|permission denied/i, "The command may not be run."],
+  [/ECONNREFUSED|connection refused/i, "The connection was refused."],
+  [/ENOTFOUND|EAI_AGAIN/i, "The host was not found."],
+  [/timed? ?out/i, "It timed out."],
+  [/connection reset|ECONNRESET|socket hang up/i, "The connection was reset."],
+  [/\b401\b|unauthorized/i, "The server answered 401 Unauthorized."],
+  [/\b403\b|forbidden/i, "The server answered 403 Forbidden."],
+  [/\b404\b/, "The server answered 404 Not Found."],
+  [/\b429\b|too many requests/i, "The server answered 429 Too Many Requests."],
+  [
+    /\b50[0234]\b|bad gateway|service (temporarily )?unavailable/i,
+    "The server answered with a server error.",
+  ],
+  [/Error POSTing to endpoint/i, "The server answered with an HTTP error."],
+  [/connection closed|exited/i, "The server closed the connection as it started."],
+];
+
+const failureMessage = ({ signIn, error }: StartupReport) =>
+  signIn !== undefined
+    ? "It needs a sign-in."
+    : (FAILURE_MESSAGES.find(([pattern]) => pattern.test(error ?? ""))?.[1] ??
+      "It failed to start.");
+
 type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
-type StartupStatus = Pick<McpStartupFailure, "canDisable" | "signIn">;
+type StartupReport = Pick<McpStartupFailure, "canDisable" | "signIn"> & {
+  /** The agent's own words, only to tell what went wrong. */
+  readonly error?: string | null | undefined;
+};
+type StartupStatus = Pick<McpStartupFailure, "canDisable" | "signIn" | "message" | "failedAt">;
 type StartupFailureScope = Omit<StartupFailure, keyof StartupStatus>;
 
 interface WaitingThreads {
@@ -88,6 +132,7 @@ interface WaitingThreads {
 const sameStatus = (left: StartupStatus | undefined, right: StartupStatus) =>
   left !== undefined &&
   left.canDisable === right.canDisable &&
+  left.message === right.message &&
   left.signIn?.threadId === right.signIn?.threadId &&
   left.signIn?.providerThreadId === right.signIn?.providerThreadId;
 
@@ -100,7 +145,7 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       instanceId: ProviderInstanceId,
       name: string,
-      failure: StartupStatus | null,
+      failure: StartupReport | null,
       options?: {
         /** The agent's own server comes from its user config, so every project shares it. */
         readonly userLevel?: boolean | undefined;
@@ -108,6 +153,15 @@ export class McpProviderSessions extends Context.Service<
     ) => Effect.Effect<void>;
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
+    ) => Effect.Effect<void>;
+    /**
+     * Drops the agent's own failed servers its complete list no longer has. T3's servers stay:
+     * a thread can go without one that others still use, and settings changes clear those.
+     */
+    readonly reportServerList: (
+      threadId: ThreadId,
+      instanceId: ProviderInstanceId,
+      names: ReadonlyArray<string>,
     ) => Effect.Effect<void>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
@@ -363,12 +417,18 @@ const make = Effect.gen(function* () {
     startupFailures: SubscriptionRef.get(failures),
     startupFailureChanges: SubscriptionRef.changes(failures),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
-      function* (threadId, instanceId, name, status, options) {
-        if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
+      function* (threadId, instanceId, name, report, options) {
+        if (report === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const { sessions } = yield* Ref.get(store);
         const session = sessions.get(threadId);
         // A subagent has no session to sign in from, but its healthy server proves recovery.
-        if (session?.subagent && status !== null) return;
+        if (session?.subagent && report !== null) return;
+        const status: StartupStatus | null = report && {
+          canDisable: report.canDisable,
+          ...(report.signIn === undefined ? {} : { signIn: report.signIn }),
+          message: failureMessage(report),
+          failedAt: DateTime.formatIso(yield* DateTime.now),
+        };
         const supplied = session?.tools?.servers.some((server) => server.name === name);
         const definedBy = !supplied
           ? "agent"
@@ -443,6 +503,23 @@ const make = Effect.gen(function* () {
             next.every((row, index) => row === current[index])
             ? Option.none()
             : Option.some(next);
+        });
+      },
+    ),
+    reportServerList: Effect.fn("McpProviderSessions.reportServerList")(
+      function* (threadId, instanceId, names) {
+        if (names.length === 0 || (yield* SubscriptionRef.get(failures)).length === 0) return;
+        const { sessions } = yield* Ref.get(store);
+        const project = sessions.get(threadId)?.mcpProject?.id ?? null;
+        yield* SubscriptionRef.updateSome(failures, (current) => {
+          const next = current.filter(
+            (row) =>
+              row.instanceId !== instanceId ||
+              row.definedBy !== "agent" ||
+              (row.projectId !== null && row.projectId !== project) ||
+              names.includes(row.name),
+          );
+          return next.length === current.length ? Option.none() : Option.some(next);
         });
       },
     ),
