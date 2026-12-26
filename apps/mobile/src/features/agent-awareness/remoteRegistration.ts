@@ -1,6 +1,7 @@
 import { type LiveActivity } from "expo-widgets";
 import {
   configureAndroidAgentNotifications,
+  usesOwnFirebase,
   clearAndroidAgentNotifications,
 } from "./androidNotifications";
 import Constants from "expo-constants";
@@ -213,6 +214,11 @@ function canRegisterPushNotifications(): boolean {
   return Platform.OS === "ios" || Platform.OS === "android";
 }
 
+// With its own Firebase project the alerts on this phone come from servers, not from this account.
+function clearRelayAndroidNotifications(): void {
+  if (!usesOwnFirebase()) clearAndroidAgentNotifications();
+}
+
 function shouldRegisterAgentAwarenessDeviceForProvider(
   previousIdentity: string | null,
   identity: string | undefined,
@@ -230,7 +236,7 @@ export function setAgentAwarenessRelayTokenProvider(
   if (!isExistingIdentity) {
     // An unset JS identity may mean remount; native configure checks the persisted account on cold start.
     if (relayTokenProviderIdentity && identity !== relayTokenProviderIdentity) {
-      clearAndroidAgentNotifications();
+      clearRelayAndroidNotifications();
     }
     if (provider) {
       publishWidget({ kind: "loading" });
@@ -244,7 +250,7 @@ export function setAgentAwarenessRelayTokenProvider(
   relayTokenProvider = provider;
   relayTokenProviderIdentity = provider ? (identity ?? null) : null;
   if (!provider) {
-    clearAndroidAgentNotifications();
+    clearRelayAndroidNotifications();
     pushTokenSubscription?.remove();
     pushTokenSubscription = null;
     appStateSubscription?.remove();
@@ -778,7 +784,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
         input.preferencesOverride,
       );
       if (expectedGeneration !== deviceRegistrationGeneration) return;
-      if (relayTokenProvider && relayTokenProviderIdentity) {
+      if (relayTokenProvider && relayTokenProviderIdentity && !usesOwnFirebase()) {
         configureAndroidAgentNotifications(
           deviceId,
           relayTokenProviderIdentity,

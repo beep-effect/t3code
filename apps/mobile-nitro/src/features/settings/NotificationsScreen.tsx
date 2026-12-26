@@ -7,6 +7,7 @@ import { Platform } from "nitro-ui-core";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
+import { ANDROID_OWN_FIREBASE } from "../../cloud/config.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import {
@@ -73,7 +74,8 @@ export function NotificationsScreen() {
   const supportsAndroidLiveUpdateSettings = isAndroidLiveUpdateSettingsSupported();
   const isSignedIn = account !== null;
   // A connected server can alert this phone itself once it has a Google key.
-  const alertsDirectly = isAndroid && !isSignedIn && directTargets.length > 0;
+  const connectAlerts = isSignedIn && !ANDROID_OWN_FIREBASE;
+  const alertsDirectly = isAndroid && !connectAlerts && directTargets.length > 0;
   const environmentCount = catalog.entries.size;
 
   useEffect(() => {
@@ -104,7 +106,7 @@ export function NotificationsScreen() {
   };
 
   const enableNotifications = async () => {
-    if (!isSignedIn && !alertsDirectly) {
+    if (!connectAlerts && !alertsDirectly) {
       const choice = await showAlert(
         mNow(msg`Sign in to ${{ product: "T3 Connect" }}`),
         mNow(
@@ -141,7 +143,7 @@ export function NotificationsScreen() {
       );
       return;
     }
-    if (!isSignedIn) {
+    if (!connectAlerts) {
       if (next === "granted" && !appAtomRegistry.get(directPush.readyAtom)) {
         void showAlert(
           mNow(msg("Couldn't finish enabling notifications")),
@@ -179,7 +181,7 @@ export function NotificationsScreen() {
     try {
       // The switch reads memory, so the relay follows it even if the file write fails.
       await savePreferences({ notificationsOnlyWhenNeeded }).catch(() => undefined);
-      if (!isSignedIn) {
+      if (!connectAlerts) {
         if (!(await directPush.refresh())) {
           void showAlert(
             mNow(msg("Couldn't update notifications")),
@@ -300,7 +302,7 @@ export function NotificationsScreen() {
     }
   };
 
-  const notificationsReady = isSignedIn
+  const notificationsReady = connectAlerts
     ? registration.status === "registered" && registration.withPushToken
     : directReady;
   const deviceRegistered = registration.status === "registered";
@@ -325,7 +327,7 @@ export function NotificationsScreen() {
         <ToggleRow
           title={m(msg("Device Notifications"))}
           description={m(
-            isSignedIn || !isAndroid
+            connectAlerts || !isAndroid
               ? msg(
                   "Approvals, questions and finished work, from every environment on your account",
                 )
@@ -378,7 +380,7 @@ export function NotificationsScreen() {
           />
         ) : null}
       </GroupedSection>
-      {!isSignedIn && accountLoaded && !alertsDirectly ? (
+      {!connectAlerts && accountLoaded && !alertsDirectly ? (
         <Note>
           {m(msg`Sign in to ${{ product: "T3 Connect" }} to receive notifications on this device.`)}
         </Note>

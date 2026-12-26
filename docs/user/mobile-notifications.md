@@ -24,6 +24,8 @@ You need a T3 Code Android app that you built with your own Firebase project. Th
 2. On each server, run `t3 push < service-account.json`, then delete the file. All servers must use the same Firebase project.
 3. On the phone, stay signed out of T3 Connect, connect to the server, and turn on **Device Notifications** in **Settings → Notifications**. Reopen the app if you add a key later.
 
+To keep using T3 Connect for your connections in such a build, build it with `T3CODE_ANDROID_OWN_FIREBASE=1`. Your servers then alert the phone whether or not you are signed in, and T3 Connect sends it no alerts or live updates.
+
 `t3 push --status` shows the Firebase project and how many phones are registered. `t3 push --clear` removes the key and stops the alerts.
 
 Google receives the thread title, the project title, and the status (such as "Done" or "Approval") of each alert, along with the ids that open the right thread.

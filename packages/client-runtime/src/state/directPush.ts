@@ -24,6 +24,14 @@ const RELEASE_WAIT = "3 seconds";
  */
 export type RelayAccountState = "unknown" | "signed-in" | "signed-out";
 
+/** The account as alerts see it: T3 Connect cannot alert a build made with another Firebase project. */
+export function alertsAccountState(
+  account: RelayAccountState,
+  ownFirebase: boolean,
+): RelayAccountState {
+  return ownFirebase && account === "signed-in" ? "signed-out" : account;
+}
+
 export interface DirectPushTarget {
   readonly environmentId: EnvironmentId;
   readonly generation: number;

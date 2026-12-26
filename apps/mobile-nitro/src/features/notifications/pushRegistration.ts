@@ -12,6 +12,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
+import { ANDROID_OWN_FIREBASE } from "../../cloud/config.ts";
 import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
@@ -147,7 +148,8 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   const isAndroid = build.apsEnvironment === "";
   const deviceId = loadOrCreateDeviceId();
 
-  if (isAndroid) {
+  // With its own Firebase project the alerts on this phone come from servers, not from this account.
+  if (isAndroid && !ANDROID_OWN_FIREBASE) {
     try {
       t3Platform().configureAndroidAgentNotifications(
         deviceId,
@@ -525,7 +527,7 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
     stopForegroundListener = null;
     if (Platform.OS === "android") {
       try {
-        t3Platform().clearAndroidAgentNotifications();
+        if (!ANDROID_OWN_FIREBASE) t3Platform().clearAndroidAgentNotifications();
       } catch {}
     } else if (Platform.OS === "ios") {
       void t3Platform()
