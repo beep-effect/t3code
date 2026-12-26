@@ -146,9 +146,20 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     projectHost.host === null ||
     URL.parse(`https://${input.host}`)?.hostname ===
       URL.parse(`https://${projectHost.host}`)?.hostname;
+  // `onProjectHost` compares names only, and another port is another server. Some forges drop the
+  // port from the project's host, so its own addresses count too.
+  const ownIdentity = project?.repositoryIdentity;
+  const requestedHost = URL.parse(`https://${input.host}`);
+  const namesOtherPort =
+    onProjectHost &&
+    requestedHost !== null &&
+    requestedHost.port !== "" &&
+    ![`https://${projectHost.host}`, ownIdentity?.locator.remoteUrl, ownIdentity?.webUrl].some(
+      (address) => address !== undefined && URL.parse(address)?.host === requestedHost.host,
+    );
   const inputRepository =
     input.repository ??
-    (project?.repositoryIdentity != null && onProjectHost
+    (project?.repositoryIdentity != null && onProjectHost && !namesOtherPort
       ? (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined)
       : undefined);
   if (inputRepository === undefined || input.number === undefined) {
@@ -180,14 +191,6 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     sourceControlDefinitions.findByPublicHost(host)?.kind ??
     (recognizedKind === "gitcafe" ? recognizedKind : projectHost.kind);
   const definition = kind === null ? null : sourceControlDefinitions.get(kind);
-  const ownIdentity = project?.repositoryIdentity;
-  // `onProjectHost` compares names only, and another port is another server.
-  const requestedHost = URL.parse(`https://${input.host}`);
-  const namesOtherPort =
-    onProjectHost &&
-    requestedHost !== null &&
-    requestedHost.port !== "" &&
-    requestedHost.host !== URL.parse(`https://${projectHost.host}`)?.host;
   const namesOwnRepository =
     ownIdentity != null &&
     onProjectHost &&
