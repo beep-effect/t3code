@@ -149,7 +149,9 @@ export function NotificationsScreen() {
         void showAlert(
           mNow(msg("Couldn't finish enabling notifications")),
           mNow(
-            msg`Notification access was granted, but no connected environment can send alerts to this app yet. Run ${{ command: "t3 push" }} on its server to add a Google key, or sign in to ${{ product: "T3 Connect" }}.`,
+            ownFirebase
+              ? msg`Notification access was granted, but no connected environment can send alerts to this app yet. Run ${{ command: "t3 push" }} on its server to add a Google key.`
+              : msg`Notification access was granted, but no connected environment can send alerts to this app yet. Run ${{ command: "t3 push" }} on its server to add a Google key, or sign in to ${{ product: "T3 Connect" }}.`,
           ),
         );
       }
