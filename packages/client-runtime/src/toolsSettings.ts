@@ -373,13 +373,23 @@ export function gatewayOffImpact(
   return null;
 }
 
-const variablesOf = (transport: McpServerTransport) =>
-  transport.type === "stdio" ? transport.env : transport.headers;
+/** One spelling per URL. One that doesn't parse, such as with `${PORT}`, compares as written. */
+function normalizedUrl(url: string): string {
+  try {
+    return new URL(url).href.replace(/^([^?#]*?)\/+(?=[?#]|$)/u, "$1");
+  } catch {
+    return url;
+  }
+}
 
 // Arguments compare one by one: `["a b"]` and `["a", "b"]` show the same command line.
 function sameAddress(found: McpServerTransport, saved: McpServerTransport): boolean {
   if (found.type === "http" || saved.type === "http") {
-    return found.type === "http" && saved.type === "http" && found.url === saved.url;
+    return (
+      found.type === "http" &&
+      saved.type === "http" &&
+      normalizedUrl(found.url) === normalizedUrl(saved.url)
+    );
   }
   return (
     found.command === saved.command &&
@@ -388,34 +398,11 @@ function sameAddress(found: McpServerTransport, saved: McpServerTransport): bool
   );
 }
 
-// Variables or headers pair up one to one by name (HTTP header names ignore case), and `${NAME}`
-// references by value too; a written value is re-entered on import, so it can't be compared.
-function sameVariables(found: McpServerTransport, saved: McpServerTransport): boolean {
-  const theirs = variablesOf(found);
-  const remaining = [...variablesOf(saved)];
-  if (remaining.length !== theirs.length) return false;
-  const key = (name: string) => (found.type === "http" ? name.toLowerCase() : name);
-  // Pair exact values first so a sensitive entry, which matches any value, can't take their partner.
-  const ordered = [
-    ...theirs.filter((variable) => !variable.sensitive),
-    ...theirs.filter((variable) => variable.sensitive),
-  ];
-  return ordered.every((variable) => {
-    const match = remaining.findIndex(
-      (own) =>
-        key(own.name) === key(variable.name) &&
-        (variable.sensitive || own.value === variable.value),
-    );
-    if (match === -1) return false;
-    remaining.splice(match, 1);
-    return true;
-  });
-}
-
 /**
- * Added when T3 has the server at the same address and variables under the agent's name, or the
- * `-<n>` name an import picks when that one is taken; a different server sharing the name is still
- * offered.
+ * Added when T3 has the server at the same address or command under the agent's name, or the
+ * `-<n>` name an import picks when that one is taken. Headers and variables don't count: T3 often
+ * signs in where the agent's copy sends a key. Another name can be a second account, so it is
+ * still offered.
  */
 export function isAgentMcpServerInT3(
   server: AgentMcpServer,
@@ -425,9 +412,7 @@ export function isAgentMcpServerInT3(
   if (transport === undefined) return false;
   return Object.entries(configs).some(
     ([name, config]) =>
-      isSuggestedMcpServerName(server.name, name) &&
-      sameAddress(transport, config.transport) &&
-      sameVariables(transport, config.transport),
+      isSuggestedMcpServerName(server.name, name) && sameAddress(transport, config.transport),
   );
 }
 
