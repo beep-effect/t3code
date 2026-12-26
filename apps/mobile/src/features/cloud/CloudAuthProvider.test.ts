@@ -50,6 +50,8 @@ vi.mock("./publicConfig", () => ({
   resolveRelayClerkTokenOptions: vi.fn(),
 }));
 
+vi.mock("../agent-awareness/androidNotifications", () => ({ usesOwnFirebase: () => false }));
+vi.mock("../agent-awareness/directPush", () => ({ directPush: {} }));
 vi.mock("../agent-awareness/remoteRegistration", () => ({
   releaseAgentAwarenessRelayTokenProvider: vi.fn(),
   setAgentAwarenessRelayTokenProvider: vi.fn(),
