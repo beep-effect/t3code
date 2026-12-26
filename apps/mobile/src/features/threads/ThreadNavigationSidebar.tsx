@@ -74,6 +74,7 @@ import {
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
+import { useThreadStepShortcuts } from "../keyboard/threadStepShortcuts";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
 import { useHomeListOptions } from "../home/home-list-options";
@@ -533,6 +534,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     listActive,
     handleSelectThread,
     props.onOpenPendingTask,
+  );
+  useThreadStepShortcuts(
+    {
+      items: threadListItems,
+      projectScopes,
+      threads: launchingThreads,
+      filterScope: selectedProjectScope,
+    },
+    handleSelectThread,
   );
   // Recycle equality needs project/search data for titles and favicons; keep reorder support on items and the snooze minute in rows to limit updates.
   const listExtraData = {

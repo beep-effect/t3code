@@ -1,4 +1,10 @@
 import {
+  PushDevice,
+  PushDeviceStoreError,
+  RegisterPushDeviceResult,
+  UnregisterPushDeviceInput,
+} from "./pushDevice.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -663,6 +669,8 @@ export const WS_METHODS = {
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
   serverUpsertKeybinding: "server.upsertKeybinding",
   serverRemoveKeybinding: "server.removeKeybinding",
+  serverRegisterPushDevice: "server.registerPushDevice",
+  serverUnregisterPushDevice: "server.unregisterPushDevice",
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
@@ -841,6 +849,17 @@ const WsServerRemoveKeybindingRpc = Rpc.make(WS_METHODS.serverRemoveKeybinding, 
   payload: ServerRemoveKeybindingInput,
   success: ServerRemoveKeybindingResult,
   error: Schema.Union([KeybindingsConfigError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRegisterPushDeviceRpc = Rpc.make(WS_METHODS.serverRegisterPushDevice, {
+  payload: PushDevice,
+  success: RegisterPushDeviceResult,
+  error: Schema.Union([PushDeviceStoreError, EnvironmentAuthorizationError]),
+});
+
+const WsServerUnregisterPushDeviceRpc = Rpc.make(WS_METHODS.serverUnregisterPushDevice, {
+  payload: UnregisterPushDeviceInput,
+  error: Schema.Union([PushDeviceStoreError, EnvironmentAuthorizationError]),
 });
 
 const WsServerProbeRpc = Rpc.make(WS_METHODS.serverProbe, {
@@ -2881,6 +2900,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCommitDesktopUpdateRpc,
   WsServerUpsertKeybindingRpc,
   WsServerRemoveKeybindingRpc,
+  WsServerRegisterPushDeviceRpc,
+  WsServerUnregisterPushDeviceRpc,
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,

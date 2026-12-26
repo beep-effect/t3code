@@ -140,6 +140,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 serve",
   "t3 app",
   "t3 pair",
+  "t3 push",
   "t3 auth",
   "t3 auth connect-device",
   "t3 auth connect-device approve",

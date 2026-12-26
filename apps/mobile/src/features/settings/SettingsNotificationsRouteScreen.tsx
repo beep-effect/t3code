@@ -38,6 +38,7 @@ import {
   LiveActivityEnvironmentUpdateError,
   setLiveActivityUpdatesEnabled,
 } from "../agent-awareness/liveActivityPreferences";
+import { directPush, directPushTargetsAtom } from "../agent-awareness/directPush";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import {
   agentAwarenessNotificationsReady,
@@ -187,9 +188,17 @@ function useNotificationsReady(): boolean {
   );
 }
 
+type ConnectAuth = Pick<ReturnType<typeof useAuth>, "getToken" | "isLoaded" | "isSignedIn">;
+
+/** This build has no T3 Connect, so only connected servers can alert the phone. */
+const NO_ACCOUNT: ConnectAuth = { getToken: async () => null, isLoaded: true, isSignedIn: false };
+
 export function SettingsNotificationsRouteScreen() {
   const gt = useGT();
   if (!hasCloudPublicConfig()) {
+    if (Platform.OS === "android") {
+      return <ConfiguredSettingsNotificationsRouteScreen auth={NO_ACCOUNT} />;
+    }
     return (
       <SettingsScreen title={gt`Notifications`}>
         <ScrollView
@@ -204,10 +213,15 @@ export function SettingsNotificationsRouteScreen() {
     );
   }
 
-  return <ConfiguredSettingsNotificationsRouteScreen />;
+  return <AccountSettingsNotificationsRouteScreen />;
 }
 
-function ConfiguredSettingsNotificationsRouteScreen() {
+function AccountSettingsNotificationsRouteScreen() {
+  const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  return <ConfiguredSettingsNotificationsRouteScreen auth={{ getToken, isLoaded, isSignedIn }} />;
+}
+
+function ConfiguredSettingsNotificationsRouteScreen({ auth }: { readonly auth: ConnectAuth }) {
   const gt = useGT();
   const m = useMessages();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -218,7 +232,13 @@ function ConfiguredSettingsNotificationsRouteScreen() {
       ? gt`Install a newer app build to enable notifications`
       : agentAwarenessPlatform.subtitle;
   const insets = useSafeAreaInsets();
-  const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { getToken, isLoaded, isSignedIn } = auth;
+  const cloudConfigured = hasCloudPublicConfig();
+  const directReady = useAtomValue(directPush.readyAtom);
+  const directTargets = useAtomValue(directPushTargetsAtom);
+  // A connected server can alert this phone itself once it has a Google key.
+  const alertsDirectly =
+    Platform.OS === "android" && !isSignedIn && (!cloudConfigured || directTargets.length > 0);
   const { savedConnectionsById } = useSavedRemoteConnections();
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
@@ -240,7 +260,8 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     setLiveActivityOverride({ status, basis: liveActivityBasis });
   const liveActivityWriteInFlight = useRef(false);
   const deviceRegistered = useDeviceRegistered();
-  const notificationsReady = useNotificationsReady();
+  const relayReady = useNotificationsReady();
+  const notificationsReady = isSignedIn ? relayReady : directReady;
   const liveActivitiesPreferenceEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.liveActivitiesEnabled !== false
     : true;
@@ -281,6 +302,18 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     }
     if (result.value.type === "granted") {
       setNotificationStatus("enabled");
+      if (!isSignedIn) {
+        await directPush.refresh();
+        if (!appAtomRegistry.get(directPush.readyAtom)) {
+          Dialog.alert(
+            gt`Couldn't finish enabling notifications`,
+            cloudConfigured
+              ? gt`Notification access was granted, but no connected environment can send alerts to this app yet. Run ${{ command: "t3 push" }} on its server to add a Google key, or sign in to ${{ product: "T3 Connect" }}.`
+              : gt`Notification access was granted, but no connected environment can send alerts to this app yet. Run ${{ command: "t3 push" }} on its server to add a Google key.`,
+          );
+        }
+        return;
+      }
       if (!agentAwarenessNotificationsReady()) {
         Dialog.alert(
           gt`Couldn't finish enabling notifications`,
@@ -315,7 +348,14 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const handleOnlyWhenNeededChange = async (value: boolean) => {
     setSavingOnlyWhenNeeded(true);
     const saved = await savePreferences({ notificationsOnlyWhenNeeded: value });
-    if (saved._tag === "Success") {
+    if (saved._tag === "Success" && !isSignedIn) {
+      if (!(await directPush.refresh())) {
+        Dialog.alert(
+          gt`Couldn't update notifications`,
+          gt`Your choice is saved, but an environment could not be told. It will apply the next time you open the app.`,
+        );
+      }
+    } else if (saved._tag === "Success") {
       const registered = await runtime.runPromiseExit(
         updateAgentAwarenessRegistrationPreferences({ notificationsOnlyWhenNeeded: value }),
       );
@@ -458,7 +498,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
 
   const handleDeviceNotificationsChange = (enabled: boolean) => {
     if (enabled) {
-      if (!isSignedIn) {
+      if (!isSignedIn && !alertsDirectly) {
         promptSignIn();
         return;
       }
@@ -604,53 +644,57 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             value={notificationsOnlyWhenNeeded}
             onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
           />
-          <SettingsSwitchRow
-            disabled={
-              !agentAwarenessPlatform.supported ||
-              !agentAwarenessPushAvailable ||
-              !isLoaded ||
-              liveActivityStatus === "checking" ||
-              liveActivityStatus === "linking"
-            }
-            icon="bolt.circle"
-            label={
-              Platform.OS === "android"
-                ? supportsAndroidLiveUpdateSettings()
-                  ? gt`Agent Live Updates`
-                  : gt`Ongoing Agent Activity`
-                : gt`Live Activity Updates`
-            }
-            subtitle={agentAwarenessSubtitle}
-            value={
-              agentAwarenessPushAvailable &&
-              (liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
-              deviceRegistered
-            }
-            onValueChange={(enabled) => void handleLiveActivitiesChange(enabled)}
-          />
-          {/* The switch reads off until this device registers, so it cannot turn a saved preference off. */}
-          {canClearLiveActivitiesPreference &&
-          (liveActivityStatus === "signed-out" ||
-            (liveActivityStatus === "enabled" && !deviceRegistered)) ? (
-            <SettingsRow
-              icon="bolt.circle"
-              label={gt`Turn off Live Activity preference`}
-              onPress={() => void handleLiveActivitiesChange(false)}
-            />
-          ) : null}
-          {supportsAndroidLiveUpdateSettings() ? (
-            <SettingsRow
-              icon="bolt.circle"
-              label={gt`Live Update Settings`}
-              onPress={() => {
-                void openAndroidLiveUpdateSettings().catch(() => {
-                  Dialog.alert(
-                    gt`Couldn't open Settings`,
-                    gt`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
-                  );
-                });
-              }}
-            />
+          {cloudConfigured ? (
+            <>
+              <SettingsSwitchRow
+                disabled={
+                  !agentAwarenessPlatform.supported ||
+                  !agentAwarenessPushAvailable ||
+                  !isLoaded ||
+                  liveActivityStatus === "checking" ||
+                  liveActivityStatus === "linking"
+                }
+                icon="bolt.circle"
+                label={
+                  Platform.OS === "android"
+                    ? supportsAndroidLiveUpdateSettings()
+                      ? gt`Agent Live Updates`
+                      : gt`Ongoing Agent Activity`
+                    : gt`Live Activity Updates`
+                }
+                subtitle={agentAwarenessSubtitle}
+                value={
+                  agentAwarenessPushAvailable &&
+                  (liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
+                  deviceRegistered
+                }
+                onValueChange={(enabled) => void handleLiveActivitiesChange(enabled)}
+              />
+              {/* The switch reads off until this device registers, so it cannot turn a saved preference off. */}
+              {canClearLiveActivitiesPreference &&
+              (liveActivityStatus === "signed-out" ||
+                (liveActivityStatus === "enabled" && !deviceRegistered)) ? (
+                <SettingsRow
+                  icon="bolt.circle"
+                  label={gt`Turn off Live Activity preference`}
+                  onPress={() => void handleLiveActivitiesChange(false)}
+                />
+              ) : null}
+              {supportsAndroidLiveUpdateSettings() ? (
+                <SettingsRow
+                  icon="bolt.circle"
+                  label={gt`Live Update Settings`}
+                  onPress={() => {
+                    void openAndroidLiveUpdateSettings().catch(() => {
+                      Dialog.alert(
+                        gt`Couldn't open Settings`,
+                        gt`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
+                      );
+                    });
+                  }}
+                />
+              ) : null}
+            </>
           ) : null}
         </SettingsSection>
       </ScrollView>

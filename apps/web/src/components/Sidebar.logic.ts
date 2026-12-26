@@ -809,8 +809,6 @@ type ScopedSidebarThread = ThreadSortInput & {
   archivedAt: string | null;
 };
 
-type ThreadTraversalDirection = "previous" | "next";
-
 /** Exclude only successful deletions from shared-worktree checks. */
 export async function deleteSelectedThreadEntries<
   TEntry extends { readonly threadKey: string },
@@ -1143,23 +1141,6 @@ export function orderItemsByPreferredIds<TItem, TId>(input: {
   return [...ordered, ...remaining];
 }
 
-export function resolveAdjacentThreadId<T>(input: {
-  threadIds: readonly T[];
-  currentThreadId: T | null;
-  direction: ThreadTraversalDirection;
-}): T | null {
-  const { currentThreadId, direction, threadIds } = input;
-
-  const currentIndex = currentThreadId === null ? -1 : threadIds.indexOf(currentThreadId);
-  if (currentIndex === -1) {
-    return direction === "previous" ? (threadIds.at(-1) ?? null) : (threadIds[0] ?? null);
-  }
-
-  if (threadIds.length === 1) return null;
-  const step = direction === "previous" ? -1 : 1;
-  return threadIds[(currentIndex + step + threadIds.length) % threadIds.length] ?? null;
-}
-
 /** What the window title says the open thread is doing, in the words its announcer uses. */
 export function resolveWindowTitleThreadStatus(
   thread: ThreadListStatusInput,
@@ -1182,7 +1163,10 @@ export function resolveWindowTitleThreadStatus(
   }
 }
 
-export { resolveProjectFolderDot as resolveSidebarFolderDot } from "@t3tools/client-runtime/state/thread-list";
+export {
+  resolveAdjacentThreadId,
+  resolveProjectFolderDot as resolveSidebarFolderDot,
+} from "@t3tools/client-runtime/state/thread-list";
 
 /**
  * Keys the old per-project sidebar saved folder open state under, most

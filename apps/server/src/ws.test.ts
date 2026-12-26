@@ -149,6 +149,8 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as WorkloadHistory from "./resourceTelemetry/WorkloadHistory.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import * as PushDevices from "./persistence/PushDevices.ts";
+import * as FcmSender from "./push/FcmSender.ts";
 import * as ServerSettings from "./serverSettings.ts";
 
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -443,6 +445,14 @@ const makeLayerConfigSources = () => {
     ExternalLauncher.layer,
     SessionStore.layer,
     PairingGrantStore.layer,
+    PushDevices.layer,
+    Layer.succeed(
+      FcmSender.FcmSender,
+      FcmSender.FcmSender.of({
+        isConfigured: Effect.succeed(false),
+        send: () => Effect.succeed("Failed"),
+      }),
+    ),
     Layer.succeed(
       HostResources.HostResources,
       HostResources.HostResources.of({

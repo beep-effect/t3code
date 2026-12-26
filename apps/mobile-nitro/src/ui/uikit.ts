@@ -294,6 +294,19 @@ export function impactHaptic(): void {
   native.impactHaptic();
 }
 
+/** See T3UIKit.playCue. */
+export function playCue(input: {
+  readonly tones: ReadonlyArray<{ readonly hz: number; readonly ms: number }>;
+  readonly vibration: ReadonlyArray<number>;
+}): void {
+  native ??= new T3UIKit();
+  native.playCue(
+    input.tones.map((tone) => tone.hz),
+    input.tones.map((tone) => tone.ms),
+    [...input.vibration],
+  );
+}
+
 /** See T3UIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
 export function setFocusedTextSelection(start: number, end: number = start): void {
   native ??= new T3UIKit();

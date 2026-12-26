@@ -40,6 +40,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.secretsStorePasted]: AuthOrchestrationOperateScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,
+  // A device that may read threads may be told about them.
+  [WS_METHODS.serverRegisterPushDevice]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverUnregisterPushDevice]: AuthOrchestrationReadScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,

@@ -575,4 +575,48 @@ export function resolveOlderSettledScopes(input: {
   });
 }
 
+export type ThreadTraversalDirection = "previous" | "next";
+
+export function resolveAdjacentThreadId<T>(input: {
+  threadIds: readonly T[];
+  currentThreadId: T | null;
+  direction: ThreadTraversalDirection;
+}): T | null {
+  const { currentThreadId, direction, threadIds } = input;
+
+  const currentIndex = currentThreadId === null ? -1 : threadIds.indexOf(currentThreadId);
+  if (currentIndex === -1) {
+    return direction === "previous" ? (threadIds.at(-1) ?? null) : (threadIds[0] ?? null);
+  }
+
+  if (threadIds.length === 1) return null;
+  const step = direction === "previous" ? -1 : 1;
+  return threadIds[(currentIndex + step + threadIds.length) % threadIds.length] ?? null;
+}
+
+/**
+ * The thread to open when stepping to the previous or next project in list order.
+ * Projects without a thread to open are skipped, and the list wraps around.
+ */
+export function resolveAdjacentProjectThread<P, T>(input: {
+  projectKeys: readonly P[];
+  currentProjectKey: P | null;
+  direction: ThreadTraversalDirection;
+  /** The most recently active thread of a project, or null when it has none. */
+  latestThread: (projectKey: P) => T | null;
+}): T | null {
+  const { currentProjectKey, direction, projectKeys } = input;
+  const count = projectKeys.length;
+  const step = direction === "previous" ? -1 : 1;
+  const currentIndex = currentProjectKey === null ? -1 : projectKeys.indexOf(currentProjectKey);
+  const start = currentIndex === -1 ? (direction === "previous" ? 0 : -1) : currentIndex;
+  for (let offset = 1; offset <= count; offset++) {
+    const index = (((start + step * offset) % count) + count) % count;
+    if (index === currentIndex) continue;
+    const thread = input.latestThread(projectKeys[index]!);
+    if (thread !== null) return thread;
+  }
+  return null;
+}
+
 export * from "./threadListLayout.ts";

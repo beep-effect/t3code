@@ -26,6 +26,7 @@ import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
+import { installDirectPush } from "./features/notifications/directPush.ts";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
@@ -186,7 +187,9 @@ export function App() {
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
     const stopStoreUpdateChecks = installStoreUpdateChecks();
+    const stopDirectPush = installDirectPush();
     return () => {
+      stopDirectPush();
       stopMovedThreadDrafts();
       stopIdleThreadPages();
       stopStoreUpdateChecks();

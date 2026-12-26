@@ -216,6 +216,7 @@ import {
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
+import { useConnectDictateAndSend, useDictateAndSend } from "../../speech/useDictateAndSend";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import {
   useEnvironmentSpeechInput,
@@ -225,6 +226,7 @@ import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
   ComposerSpeechNotice,
+  DictateAndSendHint,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
@@ -485,6 +487,9 @@ export interface ChatComposerHandle {
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
   isVoiceInputActive: () => boolean;
+  toggleDictateAndSend: () => void;
+  /** Stops dictate-and-send and removes its text; false when it is idle. */
+  panicDictateAndSend: () => boolean;
   /** Stops the running turn through the visible Stop button; false when none is mounted. */
   requestStop: () => boolean;
   isCaretAtStart: () => boolean;
@@ -1747,27 +1752,39 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const addComposerImage = (image: ComposerImageAttachment, addition?: AttachmentAddition) =>
     addComposerDraftImages(attachmentDraftTarget, [image], addition ? { addition } : undefined);
 
+  const { control: dictateAndSend, phase: dictateAndSendPhase } = useDictateAndSend();
   const addComposerImagesToDraft = (
     images: ComposerImageAttachment[],
     addition?: AttachmentAddition,
-  ) => addComposerDraftImages(attachmentDraftTarget, images, addition ? { addition } : undefined);
+  ) => {
+    dictateAndSend.draftEdited();
+    return addComposerDraftImages(
+      attachmentDraftTarget,
+      images,
+      addition ? { addition } : undefined,
+    );
+  };
 
   const addComposerFilesToDraft = (
     files: ComposerFileAttachment[],
     options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
-  ) =>
-    addComposerDraftFiles(attachmentDraftTarget, files, {
+  ) => {
+    dictateAndSend.draftEdited();
+    return addComposerDraftFiles(attachmentDraftTarget, files, {
       ...options,
       appendReference: questionAttachmentTarget === null,
     });
+  };
 
   const removeComposerImageFromDraft = (imageId: string) => {
+    dictateAndSend.draftEdited();
     if (questionAttachmentTarget && activePendingIsResponding) return;
     releaseAttachmentUpload(imageId);
     removeComposerDraftImage(attachmentDraftTarget, imageId);
   };
 
   const removeComposerFileFromDraft = (fileId: string) => {
+    dictateAndSend.draftEdited();
     if (questionAttachmentTarget && activePendingIsResponding) return;
     // Hydrated uploads use persisted attachment ids, not queue keys.
     const file = composerFilesRef.current.find((candidate) => candidate.id === fileId);
@@ -2132,6 +2149,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     fromHistory = false,
   ) => {
     refreshWorkspaceSnapshotOnTyping();
+    // The editor also reports text the composer wrote into it, such as the transcript.
+    if (textChanged && nextPrompt !== promptRef.current) dictateAndSend.draftEdited();
     const updateTrigger = () => {
       if (textChanged) {
         editComposerTrigger(nextPrompt, expandedCursor, cursorAdjacentToMention);
@@ -2324,6 +2343,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return false;
     }
+    // Ignored while the transcript is on its way, so its own commit does not count as an edit.
+    dictateAndSend.draftEdited();
     const next = replaceTextRange(promptRef.current, rangeStart, rangeEnd, replacement);
     const selection = options?.selectionAfterReplace;
     const nextCursor = collapseExpandedComposerCursor(
@@ -2578,30 +2599,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const dictationLevelFloats =
     speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing";
+  const dictationPillShown = dictationLevelFloats || dictateAndSendPhase === "countdown";
   // The stack holds this form and the cards a parent renders above it, so the meter clears them all.
   const [dictationPillHost, setDictationPillHost] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds the composer stack a parent renders, in the DOM
   useLayoutEffect(() => {
     setDictationPillHost(
-      dictationLevelFloats
+      dictationPillShown
         ? (composerFormRef.current?.closest<HTMLElement>('[data-chat-composer-stack="true"]') ??
             null)
         : null,
     );
-  }, [dictationLevelFloats]);
-  const dictationPill = dictationLevelFloats ? (
+  }, [dictationPillShown]);
+  const dictationPill = dictationPillShown ? (
     <div
       data-chat-composer-dictation-pill="true"
       className={cn(
-        "pointer-events-none absolute inset-x-0 bottom-full z-20 flex justify-center",
+        "pointer-events-none absolute inset-x-0 bottom-full z-20 flex flex-col items-center gap-1.5",
         // Both sit centered above the composer, so the pill moves above the button.
         props.scrollToEndShown && !composerSuggestionsVisible ? "mb-12" : "mb-2",
       )}
     >
-      <ComposerDictationLevelPill
-        ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
-        live={speechInput.state.phase === "recording"}
-      />
+      {dictateAndSendPhase === "listening" || dictateAndSendPhase === "countdown" ? (
+        <div className="rounded-full bg-popover shadow-lg">
+          <DictateAndSendHint phase={dictateAndSendPhase} />
+        </div>
+      ) : null}
+      {dictationLevelFloats ? (
+        <ComposerDictationLevelPill
+          ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
+          live={speechInput.state.phase === "recording"}
+        />
+      ) : null}
     </div>
   ) : null;
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
@@ -3053,6 +3082,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
+      dictateAndSend.sentElsewhere();
       const queuedOwnerKey = attachmentTargetKey;
       const cancelGeneration = composerAttachmentCancelGeneration(queuedOwnerKey);
       const capturedDraftTarget = composerDraftTarget;
@@ -3208,6 +3238,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    dictateAndSend.sentElsewhere();
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -3220,6 +3251,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+  useConnectDictateAndSend(dictateAndSend, {
+    ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+    speech: {
+      available: speechInput.available,
+      state: speechInput.state,
+      start: speechInput.start,
+      finish: speechInput.finishDictation,
+      cancel: speechInput.cancel,
+    },
+    disabled: dictationDisabled,
+    readDraft: () => readComposerSnapshot().value,
+    writeDraft: (text) => {
+      applyPromptReplacement(0, promptRef.current.length, text, { focusEditorAfterReplace: false });
+    },
+    send: () => submitComposerStable(undefined, undefined, undefined, { afterDictation: true }),
+  });
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     onKeyDown: (event) => {
@@ -4844,6 +4891,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       compactContext: compactThreadContextStable,
       isModelPickerOpen: () => isComposerModelPickerOpen,
       isVoiceInputActive: () => voiceInputActive,
+      toggleDictateAndSend: dictateAndSend.toggle,
+      panicDictateAndSend: dictateAndSend.panic,
       requestStop: () => {
         const stop = (isComposerCollapsedMobile ? collapsedStopRef : footerStopRef).current;
         stop?.requestStop();

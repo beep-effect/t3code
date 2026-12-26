@@ -3,7 +3,7 @@ import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -48,11 +48,17 @@ import {
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
   canLeadThreadList,
+  resolveAdjacentProjectThread,
   searchThreadList,
+  type ThreadTraversalDirection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
-import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  activeSortKeys,
+  sortSettledThreads,
+  sortThreads,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   pinnedThreadsByGroup,
   threadGroupDestinations,
@@ -107,6 +113,7 @@ import {
 import { isElectron } from "../env";
 import { groupIconColor } from "../projectIconColors";
 import {
+  projectTraversalDirectionFromCommand,
   resolveShortcutCommand,
   shortcutLabelForCommand,
   threadJumpCommandForIndex,
@@ -275,6 +282,7 @@ import {
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
+import { provideProjectTraversal } from "../lib/projectTraversal";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
@@ -3663,6 +3671,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       handleThreadContextMenu(threadRef, position, source, true),
   );
 
+  const stepProject = useStableCallback((direction: ThreadTraversalDirection) => {
+    const groups = scopedProjectGroups.length === 0 ? scopeGroups : scopedProjectGroups;
+    const inGroup = (
+      group: (typeof groups)[number],
+      member: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+    ) =>
+      group.memberProjectRefs.some(
+        (ref) => ref.environmentId === member.environmentId && ref.projectId === member.projectId,
+      );
+    const current =
+      listedThreads.find((thread) => threadShellKey(thread) === routeRowThreadKey) ??
+      routeDraftThread;
+    const openThreads = sortThreads(
+      [...pinnedThreads, ...activeThreads, ...workingThreads],
+      "updated_at",
+    );
+    const target = resolveAdjacentProjectThread({
+      projectKeys: groups,
+      currentProjectKey: (current && groups.find((group) => inGroup(group, current))) ?? null,
+      direction,
+      latestThread: (group) => openThreads.find((thread) => inGroup(group, thread)) ?? null,
+    });
+    if (target === null) return false;
+    void navigateToThread(scopeThreadRef(target.environmentId, target.id));
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lends the sidebar's project order to the command palette while mounted
+  useEffect(() => provideProjectTraversal(stepProject), [stepProject]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent, capture: boolean) => {
@@ -3674,7 +3711,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         platform: navigator.platform,
         matchCommand: (candidate) =>
           capture
-            ? threadTraversalDirectionFromCommand(candidate) !== null
+            ? threadTraversalDirectionFromCommand(candidate) !== null ||
+              projectTraversalDirectionFromCommand(candidate) !== null
             : threadJumpIndexFromCommand(candidate) !== null,
         readContext: () => threadShortcutContext(shortcutPanelRef),
       });
@@ -3693,9 +3731,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Traversal runs before a focused editor can consume the key. Jumps wait for the
       // bubble phase, because focused widgets (the SSH host suggestions) claim them.
       const traversalDirection = capture ? threadTraversalDirectionFromCommand(command) : null;
+      const projectDirection = capture ? projectTraversalDirectionFromCommand(command) : null;
       const jumpIndex = capture ? null : threadJumpIndexFromCommand(command ?? "");
-      if (traversalDirection === null && jumpIndex === null) return;
+      if (traversalDirection === null && projectDirection === null && jumpIndex === null) return;
       if (blockConfirmationShortcut(event)) return;
+      if (projectDirection !== null) {
+        if (stepProject(projectDirection)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
       if (traversalDirection !== null) {
         navigateToRowKey(
           resolveAdjacentThreadId({
@@ -3725,6 +3771,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedRowKeys,
     routeRowKey,
     shortcutPanelRef,
+    stepProject,
     threadByKey,
   ]);
 

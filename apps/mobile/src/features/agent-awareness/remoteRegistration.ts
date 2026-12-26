@@ -17,6 +17,7 @@ import {
   type RelayAgentActivitySnapshotResponse,
   type RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
+import type { RelayAccountState } from "@t3tools/client-runtime/state/direct-push";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
@@ -141,6 +142,27 @@ export function subscribeAgentAwarenessRegistrationStatus(listener: () => void):
     registrationStatusListeners.delete(listener);
   };
 }
+
+let relayAccountState: RelayAccountState = "unknown";
+const relayAccountStateListeners = new Set<() => void>();
+
+function setRelayAccountState(next: RelayAccountState): void {
+  if (relayAccountState === next) return;
+  relayAccountState = next;
+  for (const listener of relayAccountStateListeners) listener();
+}
+
+export function getRelayAccountState(): RelayAccountState {
+  return relayAccountState;
+}
+
+export function subscribeRelayAccountState(listener: () => void): () => void {
+  relayAccountStateListeners.add(listener);
+  return () => {
+    relayAccountStateListeners.delete(listener);
+  };
+}
+
 let activeLiveActivityRegistrationRetry: ReturnType<typeof setTimeout> | null = null;
 let relayTokenProvider: (() => Promise<string | null>) | null = null;
 let relayTokenProviderIdentity: string | null = null;
@@ -238,8 +260,10 @@ export function setAgentAwarenessRelayTokenProvider(
     void clearAgentAwarenessRegistrationRecord().catch((error: unknown) => {
       logRegistrationError("clear registration record on sign-out failed", error);
     });
+    setRelayAccountState("signed-out");
     return;
   }
+  setRelayAccountState("signed-in");
   ensurePushTokenListener();
   ensureAppStateListener();
   runRegistrationInBackground(
@@ -257,6 +281,7 @@ export function setAgentAwarenessRelayTokenProvider(
 
 // Provider remounts retain a valid relay registration; teardown must preserve it and lock-screen activities.
 export function releaseAgentAwarenessRelayTokenProvider(): void {
+  setRelayAccountState("unknown");
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
   deviceRegistrationGeneration++;
@@ -282,80 +307,80 @@ function iosMajorVersion(): number {
   return Number.isFinite(major) ? major : 18;
 }
 
-const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushTokenRegistration")(
-  function* (observedPushToken?: string) {
-    if (!canRegisterPushNotifications() || !supportsAgentAwarenessPush()) {
-      return { notificationsEnabled: false, pushToken: null, notificationPermissionGranted: false };
-    }
-    const permissions = yield* Effect.tryPromise({
-      try: () => Notifications.getPermissionsAsync(),
-      catch: (cause) =>
-        new AgentAwarenessOperationError({
-          operation: "read-notification-permissions",
-          cause,
-        }),
-    });
-    // Android FCM data delivery is independent of notification presentation permission.
-    if (!permissions.granted && Platform.OS !== "android") {
-      return { notificationsEnabled: false, pushToken: null, notificationPermissionGranted: false };
-    }
-    const alertsEnabled =
-      permissions.granted &&
-      (Platform.OS === "android" && Number(Platform.Version) >= 26
-        ? yield* Effect.tryPromise({
-            try: () => Notifications.getNotificationChannelAsync("agent-alerts"),
-            catch: (cause) =>
-              new AgentAwarenessOperationError({
-                operation: "read-notification-permissions",
-                cause,
-              }),
-          }).pipe(
-            Effect.map((channel) => channel?.importance !== Notifications.AndroidImportance.NONE),
-            Effect.orElseSucceed(() => false),
-          )
-        : true);
-    if (observedPushToken) {
-      lastNativePushToken = observedPushToken;
-      nativePushTokenRotations++;
-      return {
-        notificationsEnabled: alertsEnabled,
-        pushToken: observedPushToken,
-        notificationPermissionGranted: permissions.granted,
-      };
-    }
-    const rotationsBeforeLookup = nativePushTokenRotations;
-    const token = yield* Effect.tryPromise({
-      try: () => Notifications.getDevicePushTokenAsync(),
-      catch: (cause) =>
-        new AgentAwarenessOperationError({
-          operation: "read-native-push-token",
-          cause,
-        }),
-    }).pipe(
-      Effect.tapError((error) =>
-        Effect.sync(() => {
-          logRegistrationError("native push token lookup failed", error);
-        }),
-      ),
-      Effect.orElseSucceed(() => null),
-    );
-    const lookedUpPushToken =
-      token?.type === Platform.OS && typeof token.data === "string" && token.data.trim().length > 0
-        ? token.data.trim()
-        : null;
-    // A rotation observed while this lookup ran is newer than what the lookup returned.
-    if (lookedUpPushToken && rotationsBeforeLookup === nativePushTokenRotations) {
-      lastNativePushToken = lookedUpPushToken;
-    }
-    const pushToken = lastNativePushToken;
-    // A missing token must not disable notifications the relay accepted.
+export const nativePushTokenRegistration = Effect.fn(
+  "remoteRegistration.nativePushTokenRegistration",
+)(function* (observedPushToken?: string) {
+  if (!canRegisterPushNotifications() || !supportsAgentAwarenessPush()) {
+    return { notificationsEnabled: false, pushToken: null, notificationPermissionGranted: false };
+  }
+  const permissions = yield* Effect.tryPromise({
+    try: () => Notifications.getPermissionsAsync(),
+    catch: (cause) =>
+      new AgentAwarenessOperationError({
+        operation: "read-notification-permissions",
+        cause,
+      }),
+  });
+  // Android FCM data delivery is independent of notification presentation permission.
+  if (!permissions.granted && Platform.OS !== "android") {
+    return { notificationsEnabled: false, pushToken: null, notificationPermissionGranted: false };
+  }
+  const alertsEnabled =
+    permissions.granted &&
+    (Platform.OS === "android" && Number(Platform.Version) >= 26
+      ? yield* Effect.tryPromise({
+          try: () => Notifications.getNotificationChannelAsync("agent-alerts"),
+          catch: (cause) =>
+            new AgentAwarenessOperationError({
+              operation: "read-notification-permissions",
+              cause,
+            }),
+        }).pipe(
+          Effect.map((channel) => channel?.importance !== Notifications.AndroidImportance.NONE),
+          Effect.orElseSucceed(() => false),
+        )
+      : true);
+  if (observedPushToken) {
+    lastNativePushToken = observedPushToken;
+    nativePushTokenRotations++;
     return {
       notificationsEnabled: alertsEnabled,
-      pushToken,
+      pushToken: observedPushToken,
       notificationPermissionGranted: permissions.granted,
     };
-  },
-);
+  }
+  const rotationsBeforeLookup = nativePushTokenRotations;
+  const token = yield* Effect.tryPromise({
+    try: () => Notifications.getDevicePushTokenAsync(),
+    catch: (cause) =>
+      new AgentAwarenessOperationError({
+        operation: "read-native-push-token",
+        cause,
+      }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.sync(() => {
+        logRegistrationError("native push token lookup failed", error);
+      }),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
+  const lookedUpPushToken =
+    token?.type === Platform.OS && typeof token.data === "string" && token.data.trim().length > 0
+      ? token.data.trim()
+      : null;
+  // A rotation observed while this lookup ran is newer than what the lookup returned.
+  if (lookedUpPushToken && rotationsBeforeLookup === nativePushTokenRotations) {
+    lastNativePushToken = lookedUpPushToken;
+  }
+  const pushToken = lastNativePushToken;
+  // A missing token must not disable notifications the relay accepted.
+  return {
+    notificationsEnabled: alertsEnabled,
+    pushToken,
+    notificationPermissionGranted: permissions.granted,
+  };
+});
 
 const relayToken = Effect.fn("remoteRegistration.relayToken")(function* (
   operation: "read-device-registration-relay-token" | "read-live-activity-registration-relay-token",

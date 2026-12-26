@@ -50,6 +50,20 @@ public final class T3HardwareKeyboardManager {
       commands.append(command)
     }
 
+    // An untitled command works but stays out of the shortcut overlay, which lists the main chord.
+    let addAlias = { (id: String, input: String, modifiers: UIKeyModifierFlags) in
+      guard self.enabledCommands.contains(id) else { return }
+      let command = UIKeyCommand(
+        title: "",
+        image: nil,
+        action: Self.commandSelector,
+        input: input,
+        modifierFlags: modifiers,
+        propertyList: id)
+      command.wantsPriorityOverSystemBehavior = true
+      commands.append(command)
+    }
+
     add("commandPalette", "k", .command, "Command Palette")
     add("newTask", "n", .command, "New Thread")
     add("focusSearch", "f", .command, "Find")
@@ -65,6 +79,23 @@ public final class T3HardwareKeyboardManager {
     add("toggleSidebar", "\\", .command, "Toggle Sidebar")
     add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
+    add("composer.dictateAndSend", "s", [.command, .alternate], "Dictate and Send")
+    add("thread.settle", "s", [.command, .shift], "Settle Thread")
+    add("thread.previous", "[", [.command, .shift], "Previous Thread")
+    add("thread.next", "]", [.command, .shift], "Next Thread")
+    add("project.previous", UIKeyCommand.inputUpArrow, [.command, .alternate], "Previous Project")
+    add("project.next", UIKeyCommand.inputDownArrow, [.command, .alternate], "Next Project")
+    addAlias("composer.dictateAndSend", "s", [.control, .alternate])
+    addAlias("project.previous", UIKeyCommand.inputUpArrow, [.control, .alternate])
+    addAlias("project.next", UIKeyCommand.inputDownArrow, [.control, .alternate])
+    // The chords a stylus sends, with either modifier.
+    for modifier in [UIKeyModifierFlags.command, .control] {
+      let modifiers = modifier.union(.alternate)
+      addAlias("thread.settle", "d", modifiers)
+      addAlias("newTask", "n", modifiers)
+      addAlias("thread.previous", UIKeyCommand.inputLeftArrow, modifiers)
+      addAlias("thread.next", UIKeyCommand.inputRightArrow, modifiers)
+    }
     for index in 1...9 {
       if enabledCommands.contains("modelPicker.jump.\(index)") {
         add("modelPicker.jump.\(index)", String(index), .command, "Select Model \(index)")

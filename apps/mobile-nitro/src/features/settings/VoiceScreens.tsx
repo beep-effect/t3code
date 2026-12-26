@@ -719,6 +719,7 @@ function useGrantEnvironment() {
 export function VoiceScreen() {
   const m = useMessages();
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
+  const tonesEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationTonesEnabled);
   const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -729,14 +730,20 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
-  async function saveToggle(key: "dictationEnabled" | "rawAudioEnabled", value: boolean) {
+  const toggleTitles = {
+    dictationEnabled: m(msg("Enable dictation")),
+    dictationTonesEnabled: m(msg("Dictation tones")),
+    rawAudioEnabled: m(msg("Raw audio")),
+  };
+
+  async function saveToggle(key: keyof typeof toggleTitles, value: boolean) {
     try {
       await savePreferences({ [key]: value });
     } catch {
       if (readPreferences()[key] !== value) return;
       const retry = await confirmAlert({
         title: m(msg("Could not save settings")),
-        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
+        message: toggleTitles[key],
         confirmTitle: m(msg("Retry")),
       });
       if (retry && readPreferences()[key] === value) void saveToggle(key, value);
@@ -747,10 +754,19 @@ export function VoiceScreen() {
     <SettingsPage>
       <GroupedSection>
         <ToggleRow
-          title={m(msg("Enable dictation"))}
+          title={toggleTitles.dictationEnabled}
           value={dictationEnabled}
           disabled={!preferencesLoaded}
           onChange={(value) => void saveToggle("dictationEnabled", value)}
+        />
+        <ToggleRow
+          title={toggleTitles.dictationTonesEnabled}
+          description={m(
+            msg("Play short tones for keyboard and pen dictation. Vibration stays on."),
+          )}
+          value={tonesEnabled}
+          disabled={!preferencesLoaded}
+          onChange={(value) => void saveToggle("dictationTonesEnabled", value)}
         />
       </GroupedSection>
       <GroupedSection title={m(msg("Transcribe on"))}>

@@ -27,6 +27,7 @@ import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
+import type { pushCommand } from "./cli/push.ts";
 import type { projectCommand } from "./cli/project.ts";
 import type { serveCommand, startCommand } from "./cli/serverCommand.ts";
 import { sharedServerCommandFlags } from "./cli/serverFlags.ts";
@@ -150,6 +151,7 @@ type LoadedCliSubcommand =
   | typeof traceCommand
   | typeof doctorCommand
   | typeof policyCommand
+  | typeof pushCommand
   | typeof triageCommand
   | typeof connectCommand
   | typeof connectUnavailableCommand;
@@ -305,6 +307,12 @@ function makeSubcommandEntries(
       name: "__service-preflight",
       unlisted: true,
       load: () => import("./cli/servicePreflight.ts").then((m) => m.servicePreflightCommand),
+    },
+    {
+      name: "push",
+      description:
+        "Send Android alerts through your own Firebase project. Reads the service-account JSON from stdin: `t3 push < service-account.json`.",
+      load: () => import("./cli/push.ts").then((m) => m.pushCommand),
     },
     {
       name: "theme",

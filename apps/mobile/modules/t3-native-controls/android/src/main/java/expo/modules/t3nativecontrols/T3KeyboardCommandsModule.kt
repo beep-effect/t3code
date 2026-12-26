@@ -82,17 +82,35 @@ class T3KeyboardCommandsView(
       return null
     }
     return when {
-      event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
-        "copyThreadReference"
-      event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->
-        "cycleHost"
-      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 &&
-        !event.isShiftPressed && !event.isAltPressed ->
+      event.isShiftPressed && event.isAltPressed -> null
+      event.isShiftPressed -> CTRL_SHIFT_COMMANDS[event.keyCode]
+      event.isAltPressed -> CTRL_ALT_COMMANDS[event.keyCode]
+      event.keyCode == KeyEvent.KEYCODE_N -> "newTask"
+      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
         "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
       else -> null
     }
   }
 }
+
+private val CTRL_SHIFT_COMMANDS = mapOf(
+  KeyEvent.KEYCODE_C to "copyThreadReference",
+  KeyEvent.KEYCODE_H to "cycleHost",
+  KeyEvent.KEYCODE_S to "thread.settle",
+  KeyEvent.KEYCODE_LEFT_BRACKET to "thread.previous",
+  KeyEvent.KEYCODE_RIGHT_BRACKET to "thread.next"
+)
+
+// withAndroidSPenRemoteActions registers these chords as S Pen gestures, so change both together.
+private val CTRL_ALT_COMMANDS = mapOf(
+  KeyEvent.KEYCODE_S to "composer.dictateAndSend",
+  KeyEvent.KEYCODE_D to "thread.settle",
+  KeyEvent.KEYCODE_DPAD_LEFT to "thread.previous",
+  KeyEvent.KEYCODE_DPAD_RIGHT to "thread.next",
+  KeyEvent.KEYCODE_DPAD_UP to "project.previous",
+  KeyEvent.KEYCODE_DPAD_DOWN to "project.next",
+  KeyEvent.KEYCODE_N to "newTask"
+)
 
 /**
  * Tracks Ctrl held on its own, for the thread jump hints. [report] returns whether it reported a

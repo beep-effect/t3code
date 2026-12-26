@@ -6,6 +6,7 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.VIBRATE" />
 
   <!-- Google Play treats hardware implied by a permission as required unless it is marked optional,
        and then hides the app on devices without it. -->
@@ -52,6 +53,13 @@
         <category android:name="android.intent.category.DEFAULT" />
         <data android:mimeType="*/*" />
       </intent-filter>
+      <!-- S Pen Air actions: Samsung sends each gesture's trigger_key to this activity as a key press. -->
+      <intent-filter>
+        <action android:name="com.samsung.android.support.REMOTE_ACTION" />
+      </intent-filter>
+      <meta-data
+        android:name="com.samsung.android.support.REMOTE_ACTION"
+        android:resource="@xml/remote_actions" />
     </activity>
 
     <provider

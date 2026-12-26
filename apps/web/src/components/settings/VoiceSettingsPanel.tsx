@@ -1542,6 +1542,7 @@ export function VoiceSettingsPanel() {
     "voice-microphone",
     "microphone-test",
     "dictation-shortcut-mode",
+    "dictate-and-send-sounds",
     "speech-translate-to-english",
     "speech-silence-filtering",
     "remove-filler-words",
@@ -1934,6 +1935,21 @@ export function VoiceSettingsPanel() {
                     ))}
                   </SelectPopup>
                 </Select>
+              }
+            />
+            <SettingsRow
+              {...setting("dictate-and-send-sounds")}
+              title={gt`Dictate and send sounds`}
+              devicePreference
+              description={gt`Play a short tone when dictate and send starts, stops, sends or cancels.`}
+              control={
+                <Switch
+                  checked={settings.dictateAndSendSounds}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({ dictateAndSendSounds: checked })
+                  }
+                  aria-label={gt`Dictate and send sounds`}
+                />
               }
             />
           </AdvancedGroup>

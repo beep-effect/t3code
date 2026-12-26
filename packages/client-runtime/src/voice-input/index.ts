@@ -48,6 +48,16 @@ export {
   VOICE_AUDIO_GRANT_STORAGE_KEY,
   voiceAudioGrantSavedKey,
 } from "./destination.ts";
+export {
+  DICTATE_AND_SEND_CUE_TONES,
+  DICTATE_AND_SEND_CUE_VIBRATION,
+  DICTATE_AND_SEND_DELAY_MS,
+  DictateAndSend,
+  transitionDictateAndSend,
+  type DictateAndSendCue,
+  type DictateAndSendDependencies,
+  type DictateAndSendState,
+} from "./dictateAndSend.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,

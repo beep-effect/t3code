@@ -88,6 +88,7 @@ import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
+import { useThreadStepShortcuts } from "../keyboard/threadStepShortcuts";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -678,6 +679,15 @@ export function HomeScreen(props: HomeScreenProps) {
     props.visible && tabActive,
     selectThread,
     props.onSelectPendingTask,
+  );
+  useThreadStepShortcuts(
+    {
+      items: threadListItems,
+      projectScopes,
+      threads: props.threads,
+      filterScope: scopedProjectGroup,
+    },
+    selectThread,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {

@@ -43,6 +43,15 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
+- **Dictate and send** (iPad and Android, with a [hardware keyboard or S Pen](./keybindings.md#hardware-keyboards-on-ipad-and-android)): press once to talk and again to stop. The message sends after 3 seconds. Pressing again, editing the draft, or leaving the thread during that time keeps the text unsent. The device vibrates at each step where it can; turn the sounds off with **Settings → Voice → Dictate and send tones**.
+
+## Dictate and send
+
+Press `mod+alt+s` in a chat to start talking, and press it again when you are done. T3 Code adds the transcript to your draft, waits three seconds, then sends the message.
+
+- To keep the text without sending it, press the shortcut again, edit the draft, or open another thread during the pause.
+- To throw the dictated text away, press the settle shortcut (`thread.settle`) at any point. The thread is not settled.
+- Short tones tell you when it starts, stops, sends, or cancels. Turn them off in **Settings → Voice → Advanced → Dictate and send sounds**.
 
 ## Improve recognition and cleanup
 

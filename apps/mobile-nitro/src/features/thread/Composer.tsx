@@ -6,6 +6,7 @@ import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
+import { DICTATE_AND_SEND_DELAY_MS } from "@t3tools/client-runtime/voice-input";
 import {
   type ComposerTriggerSnapshot,
   continueComposerTrigger,
@@ -210,7 +211,17 @@ import {
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
+import {
+  attachDictateAndSendComposer,
+  dictateAndSend,
+  dictateAndSendDraftEdited,
+  holdDictatedSend,
+  releaseDictateAndSend,
+  useDictateAndSendPhase,
+} from "../voice/dictateAndSend.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -795,6 +806,7 @@ export const Composer = memo(function Composer(props: {
 
   const showDraft = (text: string, selectionStart = text.length, selectionEnd = selectionStart) => {
     draftRef.current = text;
+    dictateAndSendDraftEdited(draftKey);
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(draftKey, text);
@@ -1165,7 +1177,7 @@ export const Composer = memo(function Composer(props: {
         ],
       );
       if (choice === 1) openAppLink({ kind: "settings", screen: { name: "Voice" } });
-      if (choice === 2) dictation.start();
+      if (choice === 2) await dictation.start();
     } finally {
       showingAudioHint.current = false;
     }
@@ -1512,6 +1524,7 @@ export const Composer = memo(function Composer(props: {
   };
   const send = async (followUp?: ActiveTurnComposerAction) => {
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
+    releaseDictateAndSend(draftKey);
     const sending = attachments;
     const typed = draftRef.current;
     const text = trimMessageText(typed);
@@ -1550,6 +1563,7 @@ export const Composer = memo(function Composer(props: {
   } | null>(null);
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
     if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
+      releaseDictateAndSend(draftKey);
       queuedFollowUp.current = { draftKey, followUp };
     }
   };
@@ -1566,6 +1580,7 @@ export const Composer = memo(function Composer(props: {
     if (!dictation.takeQueuedSend()) return;
     queuedFollowUp.current = null;
     if (queued !== null && queued.draftKey !== draftKey) return;
+    if (holdDictatedSend()) return;
     void send(queued?.followUp);
   });
   // Wait until the render includes both the voice result and any late imports.
@@ -1579,6 +1594,31 @@ export const Composer = memo(function Composer(props: {
       sendAfterDictation();
     }
   }, [dictation.sendReady, sendOpen, importsPending, attachments, draftKey]);
+
+  const focused = useIsFocused();
+  const hasThread = props.run !== undefined;
+  const dictateAndSendPhase = useDictateAndSendPhase(draftKey);
+  const startDictateAndSend = useEffectEvent(() => dictation.start());
+  const writeDictatedDraft = useEffectEvent((text: string) => replaceDraft(text));
+  const sendDictatedDraft = useEffectEvent(() => void send());
+  useEffect(() => {
+    if (!hasThread || !focused) return;
+    return attachDictateAndSendComposer({
+      draftKey,
+      voiceOwnerKey: composerKey,
+      startVoice: () => startDictateAndSend(),
+      readDraft: () => draftRef.current,
+      writeDraft: (text) => writeDictatedDraft(text),
+      send: () => sendDictatedDraft(),
+    });
+  }, [hasThread, focused, draftKey, composerKey]);
+  // Something else came up during the pause, such as a blocked send or a new attachment.
+  useEffect(() => {
+    if (dictateAndSendPhase === "countdown" && !canSend) dictateAndSend.ownerChanged();
+  }, [dictateAndSendPhase, canSend]);
+  useHardwareKeyboardCommand(hasThread ? "composer.dictateAndSend" : [], () =>
+    dictateAndSend.toggle(),
+  );
 
   const resume = async () => {
     if (resuming || props.run === undefined) return;
@@ -1832,7 +1872,11 @@ export const Composer = memo(function Composer(props: {
                 ? m(msg("Stop voice input"))
                 : m(msg("Start dictation"))
           }
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
+          onPress={() => {
+            if (phase !== "recording") return void startVoiceInput();
+            releaseDictateAndSend(draftKey);
+            dictation.stop();
+          }}
           filled={false}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
@@ -1942,6 +1986,17 @@ export const Composer = memo(function Composer(props: {
         onAddSecret={canAddSecret ? addSecret : null}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
+      {dictateAndSendPhase === "listening" ? (
+        <ComposerNotice icon="mic" text={m(msg("Listening. Press again to stop and send."))} />
+      ) : dictateAndSendPhase === "countdown" ? (
+        <ComposerNotice
+          icon="mic"
+          text={m(
+            msg`Sending in ${{ seconds: DICTATE_AND_SEND_DELAY_MS / 1_000 }} s. Press again to cancel.`,
+          )}
+          onDismiss={() => dictateAndSend.toggle()}
+        />
+      ) : null}
       {props.accessory}
       {props.run?.userInput ? (
         <PendingUserInputCard
@@ -2132,6 +2187,7 @@ export const Composer = memo(function Composer(props: {
                   }
                   const previous = draftRef.current;
                   draftRef.current = state.text;
+                  if (state.text !== previous) dictateAndSendDraftEdited(draftKey);
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);
                   props.onEdit?.();

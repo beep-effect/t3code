@@ -154,11 +154,15 @@ import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/compo
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
   ComposerDictationButton,
+  ComposerDictationCountdownPill,
   ComposerDictationError,
   ComposerDictationLevelPill,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
+import { playDictateAndSendCue } from "../voice-input/dictateAndSendCue";
+import { useDictateAndSend } from "../voice-input/useDictateAndSend";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
@@ -173,6 +177,7 @@ import {
 export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
+const DICTATE_AND_SEND_COMMANDS = ["composer.dictateAndSend", "thread.settle"] as const;
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
 export interface ThreadComposerProps {
@@ -877,6 +882,32 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
+  const dictateAndSend = useDictateAndSend({
+    draftKey: composerDraftKey,
+    voiceInput,
+    hidden: props.hidden,
+    send: () => {
+      if (!canSend) return false;
+      void handleSend();
+      return true;
+    },
+  });
+  const canDictateAndSend = voiceInput.isAvailable && !composerLocked;
+  useHardwareKeyboardCommand(DICTATE_AND_SEND_COMMANDS, (command) => {
+    if (props.hidden || !navigation.isFocused()) return false;
+    if (command === "thread.settle") return dictateAndSend.panic();
+    if (dictateAndSend.state.phase === "idle" && !canDictateAndSend) {
+      void playDictateAndSendCue("cancelled");
+      return true;
+    }
+    dictateAndSend.toggle();
+    return true;
+  });
+  const submitManually = (followUp?: ActiveTurnComposerAction) => {
+    if (canTapSend) dictateAndSend.submitted();
+    return submitDraft(followUp);
+  };
+  const showSendCountdown = dictateAndSend.state.phase === "countdown";
 
   const currentModelOption =
     modelOptions.find(
@@ -1023,7 +1054,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
-        {showsCommandMenu || showDictationLevel ? (
+        {showsCommandMenu || showDictationLevel || showSendCountdown ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View
               className="gap-2"
@@ -1063,6 +1094,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               {showDictationLevel ? (
                 <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
               ) : null}
+              {showSendCountdown ? <ComposerDictationCountdownPill /> : null}
             </Animated.View>
           </ComposerPopoverAnchor>
         ) : null}
@@ -1326,7 +1358,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onFocus={handleFocus}
                   onBlur={handleBlur}
                   onSubmit={(alternate) =>
-                    void submitDraft(
+                    void submitManually(
                       alternate && sendPresentation.alternate !== null
                         ? sendPresentation.alternate
                         : undefined,
@@ -1416,7 +1448,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     accessibilityLabel={sendBlockedReason ?? sendLabel}
                     presentation={sendPresentation}
                     disabled={!canTapSend}
-                    onSend={submitDraft}
+                    onSend={submitManually}
                   />
                 )}
               </View>

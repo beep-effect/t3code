@@ -11,6 +11,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Action                      | Default         | Notes                                                                                                                                    |
 | --------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Start / finish dictation    | `mod+shift+d`   | `Esc` discards. See [Voice input](./voice-input.md).                                                                                     |
+| Dictate and send            | `mod+alt+s`     | Press to talk, press again to finish. See [Voice input](./voice-input.md#dictate-and-send).                                              |
 | Opposite queue/steer action | `mod+Enter`     | Uses the non-default follow-up behavior while a turn runs.                                                                               |
 | Start thread in background  | `mod+Alt+Enter` | Also `mod+Enter` in a new thread; opens a fresh draft immediately.                                                                       |
 | Send and go to next thread  | `mod+Enter`     | In an idle thread; stays for a draft begun during a turn, queued messages, or background work. Add `Shift` if sending needs `mod+Enter`. |
@@ -44,6 +45,32 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 
 - **iPad**: `Cmd+1`–`Cmd+9` open the first nine visible threads. Hold `Cmd` to see each thread's number; the numbers stay put until you let go, even if new activity reorders the list. `Cmd+K` opens the command palette (prefix with `>` for actions only); `Cmd+Shift+H` cycles host on a new thread. `Return` sends (`Shift+Return` for newline; `Cmd+Return` for opposite follow-up). Change Return behavior in **Settings → Keyboard**.
 - **Android**: `Ctrl+1`–`Ctrl+9` open threads the same way, and holding `Ctrl` shows their numbers. Same composer Return behavior using `Ctrl` instead of `Cmd`. The on-screen keyboard's Return always inserts a newline.
+
+These shortcuts work on both:
+
+| Action                      | Android                         | iPad                                |
+| --------------------------- | ------------------------------- | ----------------------------------- |
+| Dictate and send            | `Ctrl+Alt+S`                    | `Cmd+Option+S`                      |
+| Settle or reopen the thread | `Ctrl+Shift+S`                  | `Cmd+Shift+S`                       |
+| Previous / next thread      | `Ctrl+Shift+[` / `Ctrl+Shift+]` | `Cmd+Shift+[` / `Cmd+Shift+]`       |
+| Previous / next project     | `Ctrl+Alt+Up` / `Ctrl+Alt+Down` | `Cmd+Option+Up` / `Cmd+Option+Down` |
+| New thread                  | `Ctrl+N`                        | `Cmd+N`                             |
+
+- [Dictate and send](./voice-input.md#dictate-and-shortcuts) records on the first press and sends after the second. While it is active, the settle shortcut stops it and removes the dictated text instead.
+- Moving to another project opens its most recently active open thread.
+- In an Android terminal, `Ctrl+N` goes to the shell.
+
+## Samsung S Pen
+
+On Galaxy phones and tablets whose S Pen supports Air actions, the pen can control the T3 Code Android app. Turn it on once in the device's **Settings → Advanced features → S Pen → Air actions → T3 Code**. It works only while T3 Code is in front.
+
+| Pen button gesture | Action                    |
+| ------------------ | ------------------------- |
+| Click              | Dictate and send          |
+| Double-click       | Settle or reopen, or stop |
+| Swipe left / right | Previous / next thread    |
+| Swipe up / down    | Previous / next project   |
+| Circle             | New thread                |
 
 ## Edit the configuration file
 
@@ -88,6 +115,8 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
 - `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
 - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
+- `thread.settle` (`mod+shift+s`): Settles the open thread, or reopens it if it is already settled. While [dictate and send](./voice-input.md#dictate-and-send) is running, it stops that instead and removes the dictated text.
+- `project.previous` (`mod+alt+up`) / `project.next` (`mod+alt+down`): Opens the most recently active thread of the previous or next project in the sidebar. Projects without an open thread are skipped.
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
 - On desktop, `Ctrl+Tab` (`thread.next`) and `Ctrl+Shift+Tab` (`thread.previous`) cycle through the sidebar in the same order as `mod+1` through `mod+9`. Browsers reserve these shortcuts for tabs.

@@ -24,6 +24,12 @@ export type HardwareKeyboardCommand =
   | "toggleSidebar"
   | "toggleInspector"
   | "cycleHost"
+  | "composer.dictateAndSend"
+  | "thread.settle"
+  | "thread.previous"
+  | "thread.next"
+  | "project.previous"
+  | "project.next"
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
   | "threadJumpRelease";

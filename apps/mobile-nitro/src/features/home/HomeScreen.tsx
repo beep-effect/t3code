@@ -166,6 +166,7 @@ import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
+import { publishDisplayedThreadOrder } from "./threadTraversal.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
 import {
@@ -1129,6 +1130,16 @@ function ChatsContent() {
     () => items.flatMap((item) => (item.type === "list-thread" ? [item.item.thread] : [])),
     [items],
   );
+  const traversalProjects = useMemo(
+    () =>
+      projectFolders !== null && projectScope === null
+        ? [...folderScopeByKey.values()]
+        : projectOptions,
+    [projectFolders, projectScope, folderScopeByKey, projectOptions],
+  );
+  useEffect(() => {
+    publishDisplayedThreadOrder({ threads: visibleThreads, projects: traversalProjects });
+  }, [visibleThreads, traversalProjects]);
   const visibleKeys = useMemo(() => visibleThreads.map(threadSelectionKey), [visibleThreads]);
   const visibleKeySet = useMemo(() => new Set(visibleKeys), [visibleKeys]);
   const visibleKeySetRef = useRef<ReadonlySet<string>>(visibleKeySet);

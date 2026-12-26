@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<remote-actions version="1.2">
+  <action
+    id="talk"
+    label="@string/pen_talk"
+    priority="1"
+    trigger_key="CTRL_LEFT+ALT_LEFT+S">
+    <preference name="gesture" value="click" />
+  </action>
+  <action
+    id="settle"
+    label="@string/pen_settle"
+    priority="2"
+    trigger_key="CTRL_LEFT+ALT_LEFT+D">
+    <preference name="gesture" value="double_click" />
+  </action>
+  <action
+    id="previous_thread"
+    label="@string/pen_previous_thread"
+    priority="3"
+    trigger_key="CTRL_LEFT+ALT_LEFT+DPAD_LEFT">
+    <preference name="gesture" value="swipe_left" />
+  </action>
+  <action
+    id="next_thread"
+    label="@string/pen_next_thread"
+    priority="4"
+    trigger_key="CTRL_LEFT+ALT_LEFT+DPAD_RIGHT">
+    <preference name="gesture" value="swipe_right" />
+  </action>
+  <action
+    id="previous_project"
+    label="@string/pen_previous_project"
+    priority="5"
+    trigger_key="CTRL_LEFT+ALT_LEFT+DPAD_UP">
+    <preference name="gesture" value="swipe_up" />
+  </action>
+  <action
+    id="next_project"
+    label="@string/pen_next_project"
+    priority="6"
+    trigger_key="CTRL_LEFT+ALT_LEFT+DPAD_DOWN">
+    <preference name="gesture" value="swipe_down" />
+  </action>
+  <action
+    id="new_thread"
+    label="@string/pen_new_thread"
+    priority="7"
+    trigger_key="CTRL_LEFT+ALT_LEFT+N">
+    <preference name="gesture" value="circle_cw" />
+  </action>
+  <action
+    id="new_thread_ccw"
+    label="@string/pen_new_thread"
+    priority="8"
+    trigger_key="CTRL_LEFT+ALT_LEFT+N">
+    <preference name="gesture" value="circle_ccw" />
+  </action>
+</remote-actions>
