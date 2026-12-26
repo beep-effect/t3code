@@ -103,16 +103,7 @@ class T3NativeControlsModule : Module() {
       appContext.currentActivity?.intent?.getStringExtra("showcasePairingUrl")
     }
 
-    Function("getShowcaseScene") {
-      val storedScene = appContext.reactContext
-        ?.filesDir
-        ?.resolve("t3-showcase-scene")
-        ?.takeIf { it.isFile }
-        ?.readText()
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-      storedScene ?: appContext.currentActivity?.intent?.getStringExtra("showcaseScene")
-    }
+    Function("getShowcaseScene") { showcaseScene() }
 
     // The palette is fixed for the whole capture, so it only ever arrives as a
     // launch extra — unlike the scene, which the runner rewrites in place.
@@ -130,6 +121,17 @@ class T3NativeControlsModule : Module() {
         ?.resolve("t3-showcase-ready")
         ?.writeText(scene)
     }
+  }
+
+  private fun showcaseScene(): String? {
+    val storedScene = appContext.reactContext
+      ?.filesDir
+      ?.resolve("t3-showcase-scene")
+      ?.takeIf { it.isFile }
+      ?.readText()
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+    return storedScene ?: appContext.currentActivity?.intent?.getStringExtra("showcaseScene")
   }
 
   private fun compressText(text: String): ByteArray {
