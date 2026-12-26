@@ -75,6 +75,19 @@ export const hashToolInput = (input: unknown): string => {
   return hashText(stableStringify(normalized));
 };
 
+const REFUSED = /\b40[0134]\b|unauthorized|forbidden/i;
+const TEMPORARY =
+  /timed? ?out|connection reset|ECONNRESET|socket hang up|\b(429|50[234])\b|too many requests|bad gateway|service (temporarily )?unavailable|Error POSTing to endpoint/i;
+
+/**
+ * Whether trying a failed MCP server once more may help. The MCP client agents share can name only
+ * the body of an HTTP error ("Error POSTing to endpoint: …"), so one without a status counts too.
+ */
+export const isTemporaryMcpFailure = (error: string | undefined) =>
+  error !== undefined && TEMPORARY.test(error) && !REFUSED.test(error);
+
+export const MCP_RETRY_DELAY = "2 seconds";
+
 type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
 type StartupStatus = Pick<McpStartupFailure, "canDisable" | "signIn">;
 type StartupFailureScope = Omit<StartupFailure, keyof StartupStatus>;

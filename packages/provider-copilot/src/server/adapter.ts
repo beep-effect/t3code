@@ -90,6 +90,7 @@ import {
   type CopilotElicitationResult,
   type CopilotEvent,
   type CopilotEventOf,
+  type CopilotMcpServerStatus,
   type CopilotMessageOptions,
   type CopilotModel,
   type CopilotPermissionInvocation,
@@ -289,6 +290,8 @@ interface ThreadState {
   /** Work T3 gave up on is still winding down; its output belongs to no run. */
   discarding: "reply" | "reply-and-idle" | null;
   readonly droppedSteers: Set<string>;
+  /** Servers this session got their one restart for after a temporary failure. */
+  readonly retriedMcpServers: Set<string>;
   readonly agents: Map<string, CopilotSubagent>;
   /** Copilot can give a finished agent more work under the same id. */
   readonly finishedAgents: Map<string, CopilotSubagent>;
@@ -1640,8 +1643,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const reportMcpServer = Effect.fnUntraced(function* (
         state: ThreadState,
         server: string,
-        status: CopilotEventOf<"session.mcp_server_status_changed">["data"]["status"],
-      ) {
+        status: CopilotMcpServerStatus,
+        error?: string,
+      ): Effect.fn.Return<void> {
         if (status === "pending") return;
         const threadId = state.appThreadId;
         const failed = status === "failed" || status === "needs-auth";
@@ -1650,6 +1654,33 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           : undefined;
         const signIn =
           status === "needs-auth" || (gateway !== undefined && (yield* gateway(server)));
+        if (
+          failed &&
+          !signIn &&
+          !state.retriedMcpServers.has(server) &&
+          McpProviderSessions.isTemporaryMcpFailure(error)
+        ) {
+          state.retriedMcpServers.add(server);
+          const { session } = state;
+          yield* Effect.sleep(McpProviderSessions.MCP_RETRY_DELAY).pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                const current = state.session;
+                // A session loaded since then reports its own servers.
+                if (session !== null && current !== session) return Effect.undefined;
+                if (current === null) return Effect.succeed("failed" as const);
+                return copilotCall("mcp.restartServer", () =>
+                  current.restartMcpServer(server),
+                ).pipe(Effect.orElseSucceed(() => "failed" as const));
+              }),
+            ),
+            Effect.flatMap((next) =>
+              next === undefined ? Effect.void : reportMcpServer(state, server, next),
+            ),
+            Effect.forkIn(scope),
+          );
+          return;
+        }
         yield* mcpSessions.reportStartup(
           threadId,
           options.instanceId,
@@ -1732,7 +1763,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         if (event.type === "session.background_tasks_changed") return yield* readTasks(state);
         if (event.type === "session.mcp_server_status_changed") {
-          return yield* reportMcpServer(state, event.data.serverName, event.data.status);
+          return yield* reportMcpServer(
+            state,
+            event.data.serverName,
+            event.data.status,
+            event.data.error,
+          );
         }
         if (event.type === "session.mcp_servers_loaded") {
           return yield* mcpSessions.reportServerList(
@@ -2339,6 +2375,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               )
             : create;
         };
+        state.retriedMcpServers.clear();
         const session = yield* openNative(config.user).pipe(
           Effect.catchIf(
             (error) => config.user.sandbox !== undefined && refusesSandbox(error),
@@ -2495,6 +2532,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             wake: null,
             discarding: null,
             droppedSteers: new Set(),
+            retriedMcpServers: new Set(),
             agents: new Map(),
             finishedAgents: new Map(),
             agentTurns: new Map(),

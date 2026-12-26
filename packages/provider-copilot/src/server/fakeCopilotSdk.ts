@@ -10,6 +10,7 @@ import {
   CopilotSdkError,
   type CopilotClientHandle,
   type CopilotEvent,
+  type CopilotMcpServerStatus,
   type CopilotMessageOptions,
   type CopilotSessionHandle,
   type CopilotSessionOptions,
@@ -32,6 +33,7 @@ export class FakeCopilotSession {
   skills: Readonly<Record<string, string>> = {};
   disconnected = false;
   canCancelTask = true;
+  mcpStatusAfterRestart: CopilotMcpServerStatus = "connected";
   readonly sessionId: string;
   readonly options: CopilotSessionOptions;
   private readonly runtime: FakeCopilotRuntime;
@@ -116,6 +118,10 @@ export class FakeCopilotSession {
       switchModel: (model) => call(`switchModel:${model}`),
       rename: (name) => call(`rename:${name}`),
       mcpConnected: async () => false,
+      restartMcpServer: async (server) => {
+        await call(`restartMcp:${server}`);
+        return this.mcpStatusAfterRestart;
+      },
       signInToMcp: async () => undefined,
       events: async () => {
         await call("events");

@@ -6077,6 +6077,55 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
+        // A temporary failure is reported only once a second try fails too
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const errors = new Map<string, string>([
+              ["busy", "Error POSTing to endpoint: <h1>503 Service Unavailable</h1>"],
+              ["stuck", 'MCP server "stuck" connection timed out after 30000ms'],
+              ["missing", "ENOENT: no such file or directory, posix_spawn 'missing'"],
+              ["denied", "Error POSTing to endpoint: 403 Forbidden"],
+            ]);
+            const mcp_servers = Array.from(errors.keys(), (name) => ({ name, status: "failed" }));
+            const reconnected: Array<string> = [];
+            const h = yield* makeClaudeHarness({
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.sync(() =>
+                    mcp_servers.map(({ name }) => {
+                      const error = errors.get(name);
+                      return error === undefined
+                        ? { name, status: "connected" }
+                        : { name, status: "failed", error };
+                    }),
+                  ),
+                  reconnectMcpServer: (name) =>
+                    Effect.sync(() => {
+                      reconnected.push(name);
+                      errors.delete("busy");
+                    }),
+                },
+              },
+            });
+            const failed = sessions.startupFailures.pipe(
+              Effect.map((failures) => failures.map(({ name }) => name)),
+            );
+            const turn = Effect.gen(function* () {
+              yield* h.startTurn("Plan the sprint");
+              yield* h.claude.emitAndWait(F.init({ mcp_servers }));
+              yield* h.finishTurn();
+            });
+            yield* turn;
+            assert.deepEqual(yield* failed, ["missing", "denied"]);
+            yield* TestClock.adjust("2 seconds");
+            assert.deepEqual(yield* failed, ["missing", "denied", "stuck"]);
+            yield* turn;
+            yield* TestClock.adjust("2 seconds");
+            assert.deepEqual(reconnected, ["busy", "stuck"]);
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
+
         // Idle release & reopen keeps only current startup failures
         yield* Effect.scoped(
           Effect.gen(function* () {
