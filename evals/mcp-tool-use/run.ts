@@ -563,9 +563,20 @@ export const normalizeToolName = (name: string) => {
     ? bare.slice(T3_PREFIX.length)
     : (CODEX_NAMES[bare] ?? bare.slice(bare.lastIndexOf("_") + 1));
 };
+/** A PR named by `url` counts as the same PR named by `repository` and `number`. */
+const withPullRequestFromUrl = (input: unknown) => {
+  if (!isRecord(input) || typeof input.url !== "string") return input;
+  const match = /^https?:\/\/[^/]+\/(.+?)(?:\/-)?\/(?:pull|merge_requests)\/(\d+)/.exec(input.url);
+  return match === null ? input : { ...input, repository: match[1], number: Number(match[2]) };
+};
 export const normalizeToolInput = (name: string, input: unknown) => {
   const decode = t3InputDecoders.get(normalizeToolName(name));
-  if (decode !== undefined) return Option.getOrElse(decode(input), () => input);
+  if (decode !== undefined) {
+    const decoded = Option.getOrElse(decode(input), () => input);
+    return BRANCH_PULL_REQUEST_TOOLS.has(normalizeToolName(name))
+      ? withPullRequestFromUrl(decoded)
+      : decoded;
+  }
   return normalizeToolName(name) === "Bash" && isRecord(input)
     ? { ...input, command: input.command ?? input.cmd }
     : typeof input === "string" && normalizeToolName(name) === "Edit"
