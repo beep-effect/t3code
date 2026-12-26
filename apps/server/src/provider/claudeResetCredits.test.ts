@@ -6,12 +6,12 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ClaudeResetCredits from "./claudeResetCredits.ts";
@@ -247,7 +247,7 @@ effectIt.layer(NodeServices.layer)("reset credit failures", (it) => {
 });
 
 describe("prepaid credits", () => {
-  it("converts cents once and rejects unknown balances", () => {
+  it("converts cents once and rejects unknown or empty balances", () => {
     expect(ClaudeResetCredits.decodePrepaidCredits({ amount: 1234, currency: "usd" })).toEqual([
       { id: "prepaid", label: "Prepaid credits", unit: "usd", remaining: 12.34 },
     ]);
@@ -256,6 +256,7 @@ describe("prepaid credits", () => {
       { amount: "1234" },
       { amount: -1 },
       { amount: 12, currency: "EUR" },
+      { amount: 0, currency: "USD" },
     ]) {
       expect(ClaudeResetCredits.decodePrepaidCredits(invalid)).toEqual([]);
     }
@@ -340,32 +341,55 @@ effectIt.layer(NodeServices.layer)("setup-token credits", (it) => {
     }),
   );
 
-  it.effect("honors Retry-After on the next probe while still reading prepaid credits", () =>
+  it.effect("shares one read between close checks and keeps it through a rate limit", () =>
     Effect.gen(function* () {
-      const retryAt = yield* Ref.make(0);
+      const reading = yield* ClaudeResetCredits.makeResetReading;
       let reads = 0;
+      let status = 200;
       const client = HttpClient.make((request) => {
         const usage = request.url.endsWith("/usage");
         if (usage) reads++;
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            usage
-              ? Response.json({}, { status: 429, headers: { "retry-after": "3600" } })
-              : Response.json({ amount: 125 }),
-          ),
-        );
+        const data = usage
+          ? { cedar_ember: { eligible: true, next_grant_id: "grant_a", grants: [grant({})] } }
+          : { amount: 125 };
+        // Claude sends a zero Retry-After although an immediate retry is limited again.
+        const init = usage && status === 429 ? { status, headers: { "retry-after": "0" } } : {};
+        return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(data, init)));
       });
       const probe = ClaudeResetCredits.readClaudeCredits(
         ".",
         "2.1.0",
         "setup-test",
         "instance-org",
-        retryAt,
+        reading,
       ).pipe(Effect.provideService(HttpClient.HttpClient, client));
-      yield* probe;
-      expect(yield* probe).toMatchObject({ prepaidCredits: [{ remaining: 1.25 }] });
+      const good = {
+        resetCredits: { nextCreditId: "grant_a" },
+        prepaidCredits: [{ remaining: 1.25 }],
+      };
+      expect(yield* probe).toMatchObject(good);
+      expect(yield* probe).toMatchObject(good);
       expect(reads).toBe(1);
+
+      status = 429;
+      yield* TestClock.adjust("5 minutes");
+      const limited = yield* probe;
+      expect(limited).toMatchObject(good);
+      expect(limited).not.toHaveProperty("creditStatus");
+      yield* TestClock.adjust("30 seconds");
+      yield* probe;
+      expect(reads).toBe(2);
+
+      yield* ClaudeResetCredits.forgetResetReading(reading);
+      const forgotten = yield* probe;
+      expect(forgotten).toHaveProperty("creditStatus");
+      expect(forgotten).not.toHaveProperty("resetCredits");
+      expect(reads).toBe(2);
+
+      status = 200;
+      yield* TestClock.adjust("1 minute");
+      expect(yield* probe).toMatchObject(good);
+      expect(reads).toBe(3);
     }),
   );
 

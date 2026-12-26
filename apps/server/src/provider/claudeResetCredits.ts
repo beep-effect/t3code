@@ -302,6 +302,8 @@ export function decodePrepaidCredits(value: unknown): Credits["prepaidCredits"] 
   const balance = decodeBalance(value);
   if (Option.isNone(balance) || (balance.value.currency ?? "USD").toUpperCase() !== "USD")
     return [];
+  // Claude reports zero for every account that never bought credits.
+  if (balance.value.amount === 0) return [];
   return [
     { id: "prepaid", label: "Prepaid credits", unit: "usd", remaining: balance.value.amount / 100 },
   ];
@@ -358,62 +360,122 @@ const readPrepaid = Effect.fn("Claude.readPrepaid")(
   Effect.orElseSucceed((): Credits => ({})),
 );
 
-const readResets = Effect.fn("Claude.readResets")(
-  function* (token: string, version: string, retryAt: Ref.Ref<number> | undefined) {
-    const limited = unavailable("Claude rate limited reset credit checks. Try again later.");
-    if (retryAt && (yield* Ref.get(retryAt)) > DateTime.toEpochMillis(yield* DateTime.now))
-      return limited;
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.get(API_BASE + "/api/oauth/usage", {
-        urlParams: { cedar_ember: "1", skip_spend: "1" },
-      }).pipe(withClaudeHeaders(token, version)),
-    );
-    if (response.status === 401 || response.status === 403)
-      return unavailable("Claude denied reset credit access for this sign-in.");
-    if (response.status === 429) {
-      const after = response.headers["retry-after"];
-      if (retryAt && after) {
-        const time = Number.isFinite(Number(after))
-          ? DateTime.toEpochMillis(yield* DateTime.now) + Number(after) * 1000
-          : Date.parse(after);
-        if (Number.isFinite(time)) yield* Ref.set(retryAt, time);
+// Claude limits usage reads made within a minute or so of each other and answers Retry-After: 0,
+// so close checks share one read. Checks run about every five minutes.
+const RESET_READING_FRESH_MS = 4 * 60_000;
+const RESET_READING_KEPT_MS = 30 * 60_000;
+const MIN_RETRY_MS = 60_000;
+
+type ResetWindows = ReturnType<typeof claudeUsageResponseToLimits>["limits"]["windows"];
+
+/** The last usage read of one login, so close checks share it and a limited read keeps it. */
+export interface ResetReading {
+  readonly token: string;
+  readonly retryAt: number;
+  readonly last?:
+    | {
+        readonly at: number;
+        readonly value: Pick<Credits, "resetCredits"> & { readonly windows: ResetWindows };
       }
-      return limited;
-    }
-    const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
-      yield* HttpClientResponse.filterStatusOk(response),
-    );
-    const resetCredits = claudeResetCreditsToContract(
-      body.cedar_ember,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
-    const window = (value: typeof body.seven_day) =>
-      value ? { utilization: value.utilization, resets_at: value.resets_at ?? null } : null;
-    const model_scoped = (body.limits ?? [])
-      .flatMap((row) => Option.toArray(decodeScoped(row)))
-      .map((row) => ({
-        display_name: row.scope.model.display_name,
-        utilization: row.percent,
-        resets_at: row.resets_at ?? null,
-      }));
-    const { limits } = claudeUsageResponseToLimits({
-      checkedAt: DateTime.formatIso(yield* DateTime.now),
-      response: {
-        rate_limits_available: true,
-        rate_limits: {
-          five_hour: window(body.five_hour),
-          seven_day: window(body.seven_day),
-          model_scoped,
-        },
+    | undefined;
+}
+
+export const makeResetReading = Ref.make<ResetReading | undefined>(undefined);
+
+/** Drops credits that a redemption made stale. A running cooldown stays. */
+export const forgetResetReading = (reading: Ref.Ref<ResetReading | undefined>) =>
+  Ref.update(reading, (current) => current && { ...current, last: undefined });
+
+const requestResets = Effect.fn("Claude.requestResets")(function* (token: string, version: string) {
+  const client = yield* HttpClient.HttpClient;
+  const response = yield* client.execute(
+    HttpClientRequest.get(API_BASE + "/api/oauth/usage", {
+      urlParams: { cedar_ember: "1", skip_spend: "1" },
+    }).pipe(withClaudeHeaders(token, version)),
+  );
+  if (response.status === 401 || response.status === 403) return { _tag: "denied" as const };
+  if (response.status === 429) {
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const after = response.headers["retry-after"];
+    const time =
+      after === undefined
+        ? now
+        : Number.isFinite(Number(after))
+          ? now + Number(after) * 1000
+          : Date.parse(after);
+    return {
+      _tag: "limited" as const,
+      retryAt: Math.max(Number.isFinite(time) ? time : now, now + MIN_RETRY_MS),
+    };
+  }
+  const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
+    yield* HttpClientResponse.filterStatusOk(response),
+  );
+  const now = yield* DateTime.now;
+  const checkedAt = DateTime.formatIso(now);
+  const window = (value: typeof body.seven_day) =>
+    value ? { utilization: value.utilization, resets_at: value.resets_at ?? null } : null;
+  const model_scoped = (body.limits ?? [])
+    .flatMap((row) => Option.toArray(decodeScoped(row)))
+    .map((row) => ({
+      display_name: row.scope.model.display_name,
+      utilization: row.percent,
+      resets_at: row.resets_at ?? null,
+    }));
+  const { limits } = claudeUsageResponseToLimits({
+    checkedAt,
+    response: {
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: window(body.five_hour),
+        seven_day: window(body.seven_day),
+        model_scoped,
       },
-    });
-    return { resetCredits, windows: limits.windows };
-  },
-  Effect.timeout("10 seconds"),
-  logReadFailure("resets"),
-  Effect.orElseSucceed((): Credits => ({})),
-);
+    },
+  });
+  return {
+    _tag: "read" as const,
+    at: DateTime.toEpochMillis(now),
+    value: {
+      resetCredits: claudeResetCreditsToContract(body.cedar_ember, DateTime.toEpochMillis(now)),
+      windows: limits.windows.map((entry) => ({ ...entry, checkedAt })),
+    },
+  };
+});
+
+const readResets = Effect.fn("Claude.readResets")(function* (
+  token: string,
+  version: string,
+  reading: Ref.Ref<ResetReading | undefined> | undefined,
+) {
+  const stored = reading && (yield* Ref.get(reading));
+  const previous = stored?.token === token ? stored : undefined;
+  const now = DateTime.toEpochMillis(yield* DateTime.now);
+  const age = previous?.last ? now - previous.last.at : Infinity;
+  if (previous?.last && age < RESET_READING_FRESH_MS) return previous.last.value;
+  const kept = age < RESET_READING_KEPT_MS ? previous?.last?.value : undefined;
+  const limited = unavailable("Claude rate limited reset credit checks. Try again later.");
+  if (previous && previous.retryAt > now) return kept ?? limited;
+  const result = yield* requestResets(token, version).pipe(
+    Effect.timeout("10 seconds"),
+    logReadFailure("resets"),
+    Effect.orElseSucceed(() => ({ _tag: "failed" as const })),
+  );
+  switch (result._tag) {
+    case "failed":
+      return kept ?? {};
+    case "denied":
+      if (reading) yield* Ref.set(reading, undefined);
+      return unavailable("Claude denied reset credit access for this sign-in.");
+    case "limited":
+      if (reading)
+        yield* Ref.set(reading, { token, retryAt: result.retryAt, last: previous?.last });
+      return kept ?? limited;
+    case "read":
+      if (reading) yield* Ref.set(reading, { token, retryAt: 0, last: result });
+      return result.value;
+  }
+});
 
 export const readClaudeCredits = Effect.fn("Claude.readCredits")(
   function* (
@@ -421,13 +483,13 @@ export const readClaudeCredits = Effect.fn("Claude.readCredits")(
     version: string,
     setupToken: string | undefined,
     organization: string | undefined,
-    retryAt?: Ref.Ref<number>,
+    reading?: Ref.Ref<ResetReading | undefined>,
   ) {
     const token = setupToken ?? (yield* readAccessToken(configDir));
     if (!token) return { windows: [] };
     const [resets, prepaid] = yield* Effect.all(
       [
-        readResets(token, version, retryAt),
+        readResets(token, version, reading),
         organization
           ? readPrepaid(token, version, organization)
           : // Claude refuses credit reads to a setup token without the profile scope, whatever
