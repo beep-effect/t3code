@@ -61,6 +61,7 @@ internal fun toneSamples(tones: List<T3Tone>): ShortArray =
     val count = (tone.ms * SAMPLE_RATE / 1_000).toInt()
     List(count) { index ->
       val fade = min(1.0, min(index, count - 1 - index).toDouble() / FADE_SAMPLES)
-      (sin(2 * PI * tone.hz * index / SAMPLE_RATE) * fade * VOLUME * Short.MAX_VALUE).toInt().toShort()
+      val wave = sin(2 * PI * tone.hz * index / SAMPLE_RATE)
+      (wave * fade * VOLUME * Short.MAX_VALUE).toInt().toShort()
     }
   }.toShortArray()
