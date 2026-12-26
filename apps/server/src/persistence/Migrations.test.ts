@@ -58,6 +58,28 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect(
+    "runs upstream's 187 on a database where a fork build recorded PushDevices as 187",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 186 });
+        yield* sql`CREATE TABLE push_devices (device_id TEXT PRIMARY KEY)`;
+        yield* sql`INSERT INTO push_devices VALUES ('phone')`;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (187, 'PushDevices')`;
+
+        assert.deepStrictEqual(
+          yield* runMigrations(),
+          migrationManifest.filter(([id]) => id >= 187),
+        );
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(yield* sql`SELECT device_id FROM push_devices`, [
+          { device_id: "phone" },
+        ]);
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("upgrades a database at exactly 54, then rechecks it without a write lock", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

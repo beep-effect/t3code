@@ -531,7 +531,11 @@ const migrationEntries = [
   ],
   [185, "FewerEventIndexWrites", () => import("./Migrations/185_FewerEventIndexWrites.ts")],
   [186, "ResumingMessageIndex", () => import("./Migrations/186_ResumingMessageIndex.ts")],
-  [187, "PushDevices", () => import("./Migrations/187_PushDevices.ts")],
+  [
+    187,
+    "RunningNativeSubagentIndex",
+    () => import("./Migrations/187_RunningNativeSubagentIndex.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -615,6 +619,12 @@ const manifestNames = new Map<number, string>(migrationManifest);
 export const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
 type MigrationRow = { readonly id: number; readonly name: string };
 
+// Fork builds recorded their push_devices table as 187, an id upstream then used for another
+// migration. Such a row counts as not recorded, so upstream's 187 still runs. The table now belongs
+// to PushDeviceRepository: a fork migration in this list would collide with upstream again.
+const isForkPushDevicesMigration = ({ id, name }: MigrationRow) =>
+  id === 187 && name === "PushDevices";
+
 // A track switch is safe only when this build knows the recorded V2 history. Older
 // databases can have site-local migrations before V2, so those remain warnings.
 export function checkMigrationHistory(
@@ -631,8 +641,9 @@ export function checkMigrationHistory(
   }
 
   // Preview ids move before the migrator skips everything up to the highest recorded id.
+  const numbered = recorded.filter((row) => !isForkPushDevicesMigration(row));
   const history =
-    throughId < FIRST_V2_MIGRATION_ID ? recorded : reconciledV2PreviewHistory(recorded);
+    throughId < FIRST_V2_MIGRATION_ID ? numbered : reconciledV2PreviewHistory(numbered);
   if (history === null) {
     return {
       reason:
@@ -650,7 +661,12 @@ export function checkMigrationHistory(
       };
     }
   }
-  return { history, latest, preview: history !== recorded };
+  return {
+    history,
+    latest,
+    preview: history !== numbered,
+    forkPushDevices: numbered.length !== recorded.length,
+  };
 }
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
@@ -658,7 +674,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  if (tables.length === 0) return { latest: 0, preview: false, forkPushDevices: false };
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
@@ -675,7 +691,11 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  return {
+    latest: result.latest,
+    preview: result.preview,
+    forkPushDevices: result.forkPushDevices,
+  };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -711,10 +731,18 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const {
+    latest: latestRecordedId,
+    preview,
+    forkPushDevices,
+  } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+  }
+  if (forkPushDevices) {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 187 AND name = 'PushDevices'`;
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
   const pending = migrationEntries.filter(

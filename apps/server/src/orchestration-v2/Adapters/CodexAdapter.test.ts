@@ -2673,6 +2673,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           "T3-grafana": { command: "node" },
           "grafana-2": command,
         };
+        // A failure of a server Settings no longer lists is dropped.
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+          projectSettingsOverrides: {
+            [ProjectId.make("project-codex-mcp")]: {
+              mcpServers: { grafana: { enabled: true, transport: relayed("grafana").transport } },
+            },
+          },
+        });
         const { controller, nativeThreadId } = yield* openCodexHarness({
           scenario,
           client: {

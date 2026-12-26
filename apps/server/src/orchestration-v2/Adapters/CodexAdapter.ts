@@ -3630,6 +3630,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 adapterOptions.instanceId,
                 name,
                 null,
+                undefined,
                 options,
               );
               continue;
@@ -3648,6 +3649,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 error: failure.error,
                 ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
               },
+              yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined)),
               options,
             );
           }

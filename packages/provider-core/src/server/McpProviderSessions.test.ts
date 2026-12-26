@@ -58,9 +58,16 @@ it.effect(
       // The agent's user config gives every project the same server, so any project clears it.
       const shared = { userLevel: true };
       for (const threadId of [a, b])
-        yield* sessions.reportStartup(threadId, instance, "own", { canDisable: true }, shared);
+        yield* sessions.reportStartup(
+          threadId,
+          instance,
+          "own",
+          { canDisable: true },
+          undefined,
+          shared,
+        );
       yield* sessions.reportStartup(a, instance, "repo", { canDisable: true });
-      yield* sessions.reportStartup(b, instance, "own", null, shared);
+      yield* sessions.reportStartup(b, instance, "own", null, undefined, shared);
       yield* sessions.reportStartup(b, instance, "repo", null);
       assert.deepEqual(
         (yield* sessions.startupFailures).map((failure) => [failure.name, failure.projectId]),
@@ -71,7 +78,7 @@ it.effect(
       const rows = sessions.startupFailures.pipe(
         Effect.map((failures) => failures.map(({ name, definedBy }) => `${definedBy}:${name}`)),
       );
-      yield* sessions.reportStartup(a, instance, "own", { canDisable: true }, shared);
+      yield* sessions.reportStartup(a, instance, "own", { canDisable: true }, undefined, shared);
       yield* sessions.reportStartup(a, instance, name, { canDisable: true });
       yield* sessions.reportServerList(a, instance, []);
       yield* sessions.reportServerList(b, instance, ["own"]);
@@ -85,8 +92,15 @@ it.effect(
 
       // Another project's plain failure leaves the sign-in a session still waits on.
       const signIn = { threadId: a, providerThreadId: ProviderThreadId.make("provider-a") };
-      yield* sessions.reportStartup(a, instance, "own", { canDisable: true, signIn }, shared);
-      yield* sessions.reportStartup(b, instance, "own", { canDisable: true }, shared);
+      yield* sessions.reportStartup(
+        a,
+        instance,
+        "own",
+        { canDisable: true, signIn },
+        undefined,
+        shared,
+      );
+      yield* sessions.reportStartup(b, instance, "own", { canDisable: true }, undefined, shared);
       const ownSignIns = sessions.startupFailures.pipe(
         Effect.map((failures) =>
           failures.filter((failure) => failure.name === "own").map((failure) => failure.signIn),
@@ -95,7 +109,7 @@ it.effect(
       assert.deepEqual(yield* ownSignIns, [signIn]);
       // Once that session is gone, the row says what the next one ran into.
       yield* sessions.clear(a);
-      yield* sessions.reportStartup(b, instance, "own", { canDisable: true }, shared);
+      yield* sessions.reportStartup(b, instance, "own", { canDisable: true }, undefined, shared);
       assert.deepEqual(yield* ownSignIns, [undefined]);
     }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
