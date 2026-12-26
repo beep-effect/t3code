@@ -369,6 +369,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
         ? "running"
         : task.lastRunStatus,
     ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
+    ...(task.gateScript === undefined ? {} : { gateScript: task.gateScript }),
     ...(task.webhook?.url == null || !mayRun || task.blockedByPolicy !== undefined
       ? {}
       : { webhookUrl: task.webhook.url }),
@@ -1373,6 +1374,8 @@ function threadDetail(
     creationSource: projection.thread.creationSource,
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
+    ...(shell.lastErrorClass == null ? {} : { lastErrorClass: shell.lastErrorClass }),
+    ...(shell.usageLimitResetAt == null ? {} : { usageLimitResetAt: shell.usageLimitResetAt }),
     activeRunId: detailActiveRunId(shell, projection),
     providerInstanceId: projection.thread.modelSelection.instanceId,
     model: projection.thread.modelSelection.model,
@@ -2991,11 +2994,45 @@ const make = Effect.gen(function* () {
     return task;
   });
 
+  /**
+   * The host runs a gate script unattended, with no approval step, so only an agent that may
+   * already run any command sets one, and only in its own project.
+   */
+  const requireGateScriptAllowed = Effect.fn("OrchestratorMcpService.requireGateScriptAllowed")(
+    function* (
+      parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
+      projectId: ProjectId,
+      schedule: ScheduledTaskUpsertInput["schedule"],
+      gateScript: string | null | undefined,
+    ) {
+      if (gateScript === undefined) return;
+      if (parent === undefined || parent.thread.projectId !== projectId) {
+        return yield* failure(
+          "invalid_request",
+          "gateScript needs an agent running inside a T3 thread of the task's project.",
+        );
+      }
+      if (
+        parent.thread.runtimeMode !== "full-access" ||
+        parent.thread.interactionMode !== "default"
+      ) {
+        return yield* failure(
+          "runtime_mode_escalation_denied",
+          "gateScript needs full access outside Plan mode: it runs on the host without approval.",
+        );
+      }
+      if (gateScript !== null && schedule.type === "webhook") {
+        return yield* failure("invalid_request", "gateScript does not apply to webhook tasks.");
+      }
+    },
+  );
+
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
       const projectId = yield* resolveProjectTarget(scope, parent, input.projectId);
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
+      yield* requireGateScriptAllowed(parent, projectId, input.schedule, input.gateScript);
       const project = yield* requireProject(projectId);
       const bindToCurrentThread =
         input.bindToCurrentThread ??
@@ -3041,6 +3078,7 @@ const make = Effect.gen(function* () {
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
+        ...(input.gateScript === undefined ? {} : { gateScript: input.gateScript }),
         createdBy: "agent",
         creationSource: "mcp",
         ...(createdFrom === undefined ? {} : { createdFrom }),
@@ -3101,6 +3139,12 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        yield* requireGateScriptAllowed(
+          parent,
+          existing.projectId,
+          input.schedule ?? existing.schedule,
+          input.gateScript,
+        );
         if (
           input.bindToCurrentThread === true &&
           (parent === undefined || parent.thread.projectId !== existing.projectId)
@@ -3159,6 +3203,7 @@ const make = Effect.gen(function* () {
           workspaceStrategy,
           // Omitted keeps the stored mode, which may be one only Settings offers.
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
+          ...(input.gateScript === undefined ? {} : { gateScript: input.gateScript }),
           modelSelection: existing.modelSelection,
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
