@@ -74,8 +74,9 @@ export function NotificationsScreen() {
   const supportsAndroidLiveUpdateSettings = isAndroidLiveUpdateSettingsSupported();
   const isSignedIn = account !== null;
   // A connected server can alert this phone itself once it has a Google key.
-  const connectAlerts = isSignedIn && !ANDROID_OWN_FIREBASE;
-  const alertsDirectly = isAndroid && !connectAlerts && directTargets.length > 0;
+  const ownFirebase = isAndroid && ANDROID_OWN_FIREBASE;
+  const connectAlerts = isSignedIn && !ownFirebase;
+  const alertsDirectly = isAndroid && !connectAlerts && (ownFirebase || directTargets.length > 0);
   const environmentCount = catalog.entries.size;
 
   useEffect(() => {

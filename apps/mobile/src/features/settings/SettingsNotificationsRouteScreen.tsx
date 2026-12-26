@@ -240,7 +240,9 @@ function ConfiguredSettingsNotificationsRouteScreen({ auth }: { readonly auth: C
   // A connected server can alert this phone itself once it has a Google key.
   const connectAlerts = isSignedIn === true && !usesOwnFirebase();
   const alertsDirectly =
-    Platform.OS === "android" && !connectAlerts && (!cloudConfigured || directTargets.length > 0);
+    Platform.OS === "android" &&
+    !connectAlerts &&
+    (!cloudConfigured || usesOwnFirebase() || directTargets.length > 0);
   const { savedConnectionsById } = useSavedRemoteConnections();
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
