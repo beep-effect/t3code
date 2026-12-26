@@ -15,6 +15,7 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -368,8 +369,7 @@ const MIN_RETRY_MS = 60_000;
 
 type ResetWindows = ReturnType<typeof claudeUsageResponseToLimits>["limits"]["windows"];
 
-/** The last usage read of one login, so close checks share it and a limited read keeps it. */
-export interface ResetReading {
+interface StoredReading {
   readonly token: string;
   readonly retryAt: number;
   readonly last?:
@@ -380,11 +380,21 @@ export interface ResetReading {
     | undefined;
 }
 
-export const makeResetReading = Ref.make<ResetReading | undefined>(undefined);
+/** The last usage read of one login, so close checks share it and a limited read keeps it. */
+export interface ResetReading {
+  readonly stored: Ref.Ref<StoredReading | undefined>;
+  /** Held for a whole read, so that no read stores what it learned before another change. */
+  readonly lock: Semaphore.Semaphore;
+}
+
+export const makeResetReading: Effect.Effect<ResetReading> = Effect.all({
+  stored: Ref.make<StoredReading | undefined>(undefined),
+  lock: Semaphore.make(1),
+});
 
 /** Drops credits that a redemption made stale. A running cooldown stays. */
-export const forgetResetReading = (reading: Ref.Ref<ResetReading | undefined>) =>
-  Ref.update(reading, (current) => current && { ...current, last: undefined });
+export const forgetResetReading = ({ lock, stored }: ResetReading) =>
+  lock.withPermits(1)(Ref.update(stored, (current) => current && { ...current, last: undefined }));
 
 const requestResets = Effect.fn("Claude.requestResets")(function* (token: string, version: string) {
   const client = yield* HttpClient.HttpClient;
@@ -446,10 +456,10 @@ const requestResets = Effect.fn("Claude.requestResets")(function* (token: string
 const readResets = Effect.fn("Claude.readResets")(function* (
   token: string,
   version: string,
-  reading: Ref.Ref<ResetReading | undefined> | undefined,
+  stored: Ref.Ref<StoredReading | undefined>,
 ) {
-  const stored = reading && (yield* Ref.get(reading));
-  const previous = stored?.token === token ? stored : undefined;
+  const current = yield* Ref.get(stored);
+  const previous = current?.token === token ? current : undefined;
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const age = previous?.last ? now - previous.last.at : Infinity;
   if (previous?.last && age < RESET_READING_FRESH_MS) return previous.last.value;
@@ -465,14 +475,13 @@ const readResets = Effect.fn("Claude.readResets")(function* (
     case "failed":
       return kept ?? {};
     case "denied":
-      if (reading) yield* Ref.set(reading, undefined);
+      yield* Ref.set(stored, undefined);
       return unavailable("Claude denied reset credit access for this sign-in.");
     case "limited":
-      if (reading)
-        yield* Ref.set(reading, { token, retryAt: result.retryAt, last: previous?.last });
+      yield* Ref.set(stored, { token, retryAt: result.retryAt, last: previous?.last });
       return kept ?? limited;
     case "read":
-      if (reading) yield* Ref.set(reading, { token, retryAt: 0, last: result });
+      yield* Ref.set(stored, { token, retryAt: 0, last: result });
       return result.value;
   }
 });
@@ -483,13 +492,14 @@ export const readClaudeCredits = Effect.fn("Claude.readCredits")(
     version: string,
     setupToken: string | undefined,
     organization: string | undefined,
-    reading?: Ref.Ref<ResetReading | undefined>,
+    reading?: ResetReading,
   ) {
     const token = setupToken ?? (yield* readAccessToken(configDir));
     if (!token) return { windows: [] };
+    const { lock, stored } = reading ?? (yield* makeResetReading);
     const [resets, prepaid] = yield* Effect.all(
       [
-        readResets(token, version, reading),
+        lock.withPermits(1)(readResets(token, version, stored)),
         organization
           ? readPrepaid(token, version, organization)
           : // Claude refuses credit reads to a setup token without the profile scope, whatever

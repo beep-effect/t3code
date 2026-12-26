@@ -3,7 +3,9 @@ import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -390,6 +392,50 @@ effectIt.layer(NodeServices.layer)("setup-token credits", (it) => {
       yield* TestClock.adjust("1 minute");
       expect(yield* probe).toMatchObject(good);
       expect(reads).toBe(3);
+    }),
+  );
+
+  it.effect("keeps concurrent checks and a redemption from storing an outdated reading", () =>
+    Effect.gen(function* () {
+      const reading = yield* ClaudeResetCredits.makeResetReading;
+      const started = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      let reads = 0;
+      const client = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          if (!request.url.endsWith("/usage"))
+            return HttpClientResponse.fromWeb(request, Response.json({ amount: 125 }));
+          reads++;
+          if (reads > 1)
+            return HttpClientResponse.fromWeb(request, Response.json({}, { status: 429 }));
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(answer);
+          const cedar_ember = { eligible: true, next_grant_id: "grant_a", grants: [grant({})] };
+          return HttpClientResponse.fromWeb(request, Response.json({ cedar_ember }));
+        }),
+      );
+      const probe = ClaudeResetCredits.readClaudeCredits(
+        ".",
+        "2.1.0",
+        "setup-test",
+        "instance-org",
+        reading,
+      ).pipe(Effect.provideService(HttpClient.HttpClient, client));
+      const first = yield* Effect.forkChild(probe);
+      yield* Deferred.await(started);
+      const second = yield* Effect.forkChild(probe);
+      yield* Effect.yieldNow;
+      const forget = yield* Effect.forkChild(ClaudeResetCredits.forgetResetReading(reading));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(answer, undefined);
+      const good = { resetCredits: { nextCreditId: "grant_a" } };
+      expect(yield* Fiber.join(first)).toMatchObject(good);
+      expect(yield* Fiber.join(second)).toMatchObject(good);
+      expect(reads).toBe(1);
+
+      yield* Fiber.join(forget);
+      expect(yield* probe).not.toHaveProperty("resetCredits");
+      expect(reads).toBe(2);
     }),
   );
 
