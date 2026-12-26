@@ -2311,7 +2311,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         assert.isUndefined(hCustom.claude.latestOptions()?.allowDangerouslySkipPermissions);
         assert.deepEqual(calls[0]?.settingSources, ["project", "local"]);
 
-        // Missing custom settings is benign; unreadable dir, malformed JSON, or transient resolver failure downgrades only that turn.
+        // Missing custom settings is benign; unreadable dir, malformed JSON, or a resolver failing all through a turn downgrades only that turn.
         const failHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-pfail-" });
         const settingsFile = path.join(failHome, "settings.json");
         const openFailHome = Effect.scoped(
@@ -2333,12 +2333,28 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         assert.equal((yield* openFailHome).permissionMode, "auto");
         yield* fileSystem.remove(settingsFile);
 
+        for (const [runtimeMode, permissionMode] of [
+          ["full-access", "bypassPermissions"],
+          ["auto", "auto"],
+        ] as const) {
+          let passingFailures = 1;
+          const hPassing = yield* makeClaudeHarness({
+            runtimePolicy: { runtimeMode },
+            resolveSettings: async () => {
+              if (passingFailures-- > 0) throw new Error("Settings file was being rewritten");
+              return { effective: {}, provenance: {}, sources: [] };
+            },
+          });
+          yield* hPassing.startTurn("Run git status.");
+          assert.equal(hPassing.claude.latestOptions()?.permissionMode, permissionMode);
+        }
+
         const recoveryCalls: Array<Parameters<typeof ClaudeSdk.resolveSettings>[0]> = [];
         const hRecover = yield* makeClaudeHarness({
           settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: failHome },
           resolveSettings: async (opts) => {
             recoveryCalls.push(opts);
-            if (recoveryCalls.length === 1) throw new Error("Cannot resolve managed settings");
+            if (recoveryCalls.length <= 3) throw new Error("Cannot resolve managed settings");
             return { effective: {}, provenance: {}, sources: [] };
           },
         });
@@ -2350,8 +2366,8 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           else assert.equal(opts.allowDangerouslySkipPermissions, true);
           assert.equal((yield* hRecover.finishTurn()).status, "completed");
         }
-        assert.lengthOf(recoveryCalls, 2);
-        assert.equal(recoveryCalls[0]?.cwd, recoveryCalls[1]?.cwd);
+        assert.lengthOf(recoveryCalls, 4);
+        assert.equal(recoveryCalls[0]?.cwd, recoveryCalls[3]?.cwd);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
