@@ -11136,6 +11136,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               liveQuery.checkMcpStartup = true;
               return;
             }
+            if (liveQuery.retriedMcpServers.has(name)) continue;
             liveQuery.retriedMcpServers.add(name);
             yield* liveQuery.query.reconnectMcpServer(name).pipe(Effect.ignore);
             const statuses = yield* liveQuery.query.mcpServerStatus;

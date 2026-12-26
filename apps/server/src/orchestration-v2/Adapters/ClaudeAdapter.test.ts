@@ -6123,6 +6123,8 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             yield* TestClock.adjust("2 seconds");
             assert.deepEqual(reconnected, []);
             yield* h.finishTurn();
+            // Two results within the wait still make one second try.
+            yield* turn;
             yield* TestClock.adjust("2 seconds");
             assert.deepEqual(yield* failed, ["missing", "denied", "stuck"]);
             yield* turn;
