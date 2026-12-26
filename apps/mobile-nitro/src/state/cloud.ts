@@ -30,7 +30,12 @@ import {
   setPushRegistrationSession,
   unregisterPushDevice,
 } from "../features/notifications/pushRegistration.ts";
-import { CLERK_PUBLISHABLE_KEY, CLERK_RELAY_JWT_TEMPLATE } from "../cloud/config.ts";
+import {
+  ANDROID_OWN_FIREBASE,
+  CLERK_PUBLISHABLE_KEY,
+  CLERK_RELAY_JWT_TEMPLATE,
+} from "../cloud/config.ts";
+import { directPush } from "../features/notifications/directPush.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
@@ -223,6 +228,12 @@ const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {
 export async function signOutOfConnect(): Promise<void> {
   // Before the session ends, so the relay stops pushing to this device.
   await unregisterPushDevice(readRelayClerkToken).catch(() => undefined);
+  // These servers alert the phone themselves, and removal drops the only way to tell them to stop.
+  if (ANDROID_OWN_FIREBASE) {
+    await directPush.releaseRemovedWithRelay(
+      appAtomRegistry.get(environmentCatalog.catalogValueAtom),
+    );
+  }
   deactivate();
   for (const command of [environmentCatalog.removeRelayEnvironments, resetRelayTokenCache]) {
     const result = await runAtomCommand(appAtomRegistry, command, undefined);

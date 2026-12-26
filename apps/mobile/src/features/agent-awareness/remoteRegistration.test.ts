@@ -50,6 +50,7 @@ import { Platform } from "react-native";
 vi.mock("./androidNotifications", () => ({
   supportsAndroidAgentNotifications: vi.fn(() => true),
   configureAndroidAgentNotifications: vi.fn(),
+  usesOwnFirebase: () => false,
   clearAndroidAgentNotifications: vi.fn(),
 }));
 

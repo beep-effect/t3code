@@ -13,6 +13,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { SupervisorConnectionState } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { removedWithRelay } from "../connection/routes.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "./runtime.ts";
 
@@ -23,6 +24,14 @@ const RELEASE_WAIT = "3 seconds";
  * until the account is known to be signed out.
  */
 export type RelayAccountState = "unknown" | "signed-in" | "signed-out";
+
+/** The account as alerts see it: T3 Connect cannot alert a build made with another Firebase project. */
+export function alertsAccountState(
+  account: RelayAccountState,
+  ownFirebase: boolean,
+): RelayAccountState {
+  return ownFirebase && account === "signed-in" ? "signed-out" : account;
+}
 
 export interface DirectPushTarget {
   readonly environmentId: EnvironmentId;
@@ -155,32 +164,42 @@ export function createDirectPush<R, E>(options: {
     return running;
   };
 
+  /** Stops an environment's alerts before the app forgets it. Best effort. */
+  const release = async (environmentId: EnvironmentId): Promise<void> => {
+    if (!started) return;
+    MutableHashSet.add(releasing, environmentId);
+    const connected = registry
+      .get(targetsAtom)
+      .some((target) => target.environmentId === environmentId);
+    if (connected) {
+      const unregister = async () => {
+        // A registration already on its way must not land after this.
+        await running;
+        const input = { environmentId, input: { deviceId: await options.loadDeviceId() } };
+        await runAtomCommand(registry, unregisterDevice, input, quiet);
+      };
+      await Effect.runPromise(
+        Effect.promise(() => unregister().catch(() => undefined)).pipe(
+          Effect.timeoutOption(RELEASE_WAIT),
+        ),
+      );
+    }
+    MutableHashMap.remove(held, environmentId);
+    publishReady();
+  };
+
   return {
     /** True once a server that has a Google key holds this phone. */
     readyAtom,
     refresh,
-    /** Stops an environment's alerts before the app forgets it. Best effort. */
-    release: async (environmentId: EnvironmentId): Promise<void> => {
-      if (!started) return;
-      MutableHashSet.add(releasing, environmentId);
-      const connected = registry
-        .get(targetsAtom)
-        .some((target) => target.environmentId === environmentId);
-      if (connected) {
-        const unregister = async () => {
-          // A registration already on its way must not land after this.
-          await running;
-          const input = { environmentId, input: { deviceId: await options.loadDeviceId() } };
-          await runAtomCommand(registry, unregisterDevice, input, quiet);
-        };
-        await Effect.runPromise(
-          Effect.promise(() => unregister().catch(() => undefined)).pipe(
-            Effect.timeoutOption(RELEASE_WAIT),
-          ),
-        );
-      }
-      MutableHashMap.remove(held, environmentId);
-      publishReady();
+    release,
+    /** Stops the alerts of every environment that signing out of T3 Connect removes. */
+    releaseRemovedWithRelay: async (catalog: EnvironmentCatalogState): Promise<void> => {
+      await Promise.all(
+        Array.from(catalog.entries.values())
+          .filter(removedWithRelay)
+          .map((entry) => release(entry.target.environmentId)),
+      );
     },
     /** Until this runs, as on iOS, refreshing and releasing do nothing. */
     start: (): (() => void) => {

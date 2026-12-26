@@ -15,6 +15,11 @@ const native =
     ? requireOptionalNativeModule<AndroidAgentNotifications>("T3AgentNotifications")
     : null;
 
+/** A build made with its own Firebase project, which T3 Connect cannot alert. */
+export function usesOwnFirebase(): boolean {
+  return Platform.OS === "android" && Constants.expoConfig?.extra?.androidOwnFirebase === true;
+}
+
 export function supportsAndroidAgentNotifications(): boolean {
   return typeof native?.configure === "function" && typeof native?.clear === "function";
 }

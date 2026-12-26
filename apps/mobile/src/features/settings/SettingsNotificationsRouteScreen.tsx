@@ -29,6 +29,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { usesOwnFirebase } from "../agent-awareness/androidNotifications";
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
 import {
   openAndroidLiveUpdateSettings,
@@ -237,8 +238,11 @@ function ConfiguredSettingsNotificationsRouteScreen({ auth }: { readonly auth: C
   const directReady = useAtomValue(directPush.readyAtom);
   const directTargets = useAtomValue(directPushTargetsAtom);
   // A connected server can alert this phone itself once it has a Google key.
+  const connectAlerts = isSignedIn === true && !usesOwnFirebase();
   const alertsDirectly =
-    Platform.OS === "android" && !isSignedIn && (!cloudConfigured || directTargets.length > 0);
+    Platform.OS === "android" &&
+    !connectAlerts &&
+    (!cloudConfigured || usesOwnFirebase() || directTargets.length > 0);
   const { savedConnectionsById } = useSavedRemoteConnections();
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
@@ -261,7 +265,7 @@ function ConfiguredSettingsNotificationsRouteScreen({ auth }: { readonly auth: C
   const liveActivityWriteInFlight = useRef(false);
   const deviceRegistered = useDeviceRegistered();
   const relayReady = useNotificationsReady();
-  const notificationsReady = isSignedIn ? relayReady : directReady;
+  const notificationsReady = connectAlerts ? relayReady : directReady;
   const liveActivitiesPreferenceEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.liveActivitiesEnabled !== false
     : true;
@@ -302,12 +306,12 @@ function ConfiguredSettingsNotificationsRouteScreen({ auth }: { readonly auth: C
     }
     if (result.value.type === "granted") {
       setNotificationStatus("enabled");
-      if (!isSignedIn) {
+      if (!connectAlerts) {
         await directPush.refresh();
         if (!appAtomRegistry.get(directPush.readyAtom)) {
           Dialog.alert(
             gt`Couldn't finish enabling notifications`,
-            cloudConfigured
+            cloudConfigured && !usesOwnFirebase()
               ? gt`Notification access was granted, but no connected environment can send alerts to this app yet. Run ${{ command: "t3 push" }} on its server to add a Google key, or sign in to ${{ product: "T3 Connect" }}.`
               : gt`Notification access was granted, but no connected environment can send alerts to this app yet. Run ${{ command: "t3 push" }} on its server to add a Google key.`,
           );
@@ -348,7 +352,7 @@ function ConfiguredSettingsNotificationsRouteScreen({ auth }: { readonly auth: C
   const handleOnlyWhenNeededChange = async (value: boolean) => {
     setSavingOnlyWhenNeeded(true);
     const saved = await savePreferences({ notificationsOnlyWhenNeeded: value });
-    if (saved._tag === "Success" && !isSignedIn) {
+    if (saved._tag === "Success" && !connectAlerts) {
       if (!(await directPush.refresh())) {
         Dialog.alert(
           gt`Couldn't update notifications`,
@@ -498,7 +502,7 @@ function ConfiguredSettingsNotificationsRouteScreen({ auth }: { readonly auth: C
 
   const handleDeviceNotificationsChange = (enabled: boolean) => {
     if (enabled) {
-      if (!isSignedIn && !alertsDirectly) {
+      if (!connectAlerts && !alertsDirectly) {
         promptSignIn();
         return;
       }

@@ -1,4 +1,5 @@
 import {
+  alertsAccountState,
   createDirectPush,
   createDirectPushTargetsAtom,
   type RelayAccountState,
@@ -15,7 +16,7 @@ import { runtime } from "../../lib/runtime";
 import { loadOrCreateAgentAwarenessDeviceId, loadPreferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
-import { configureAndroidAgentNotifications } from "./androidNotifications";
+import { configureAndroidAgentNotifications, usesOwnFirebase } from "./androidNotifications";
 import {
   getRelayAccountState,
   nativePushTokenRegistration,
@@ -23,8 +24,9 @@ import {
 } from "./remoteRegistration";
 
 const relayAccountStateAtom = Atom.make((get): RelayAccountState => {
-  get.addFinalizer(subscribeRelayAccountState(() => get.setSelf(getRelayAccountState())));
-  return getRelayAccountState();
+  const read = () => alertsAccountState(getRelayAccountState(), usesOwnFirebase());
+  get.addFinalizer(subscribeRelayAccountState(() => get.setSelf(read())));
+  return read();
 }).pipe(Atom.withLabel("mobile:relay-account-state"));
 
 export const directPushTargetsAtom = createDirectPushTargetsAtom({
@@ -66,7 +68,7 @@ export const directPush = createDirectPush({
   configure: (deviceId, userId) => configureAndroidAgentNotifications(deviceId, userId, false),
 });
 
-/** Lets connected servers alert this phone while it is signed out of T3 Connect. Android only. */
+/** Lets connected servers alert this phone when T3 Connect does not. Android only. */
 export function installDirectPush(): () => void {
   if (Platform.OS !== "android") return () => {};
   const stop = directPush.start();

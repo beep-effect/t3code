@@ -495,6 +495,8 @@ const config: ExpoConfig = {
   ],
   extra: {
     appVariant: APP_VARIANT,
+    // A build made with your own Firebase project: only your servers can alert it, signed in or not.
+    androidOwnFirebase: repoEnv.T3CODE_ANDROID_OWN_FIREBASE === "1",
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,

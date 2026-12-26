@@ -1,4 +1,5 @@
 import {
+  alertsAccountState,
   createDirectPush,
   createDirectPushTargetsAtom,
   type RelayAccountState,
@@ -7,6 +8,7 @@ import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-al
 import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
 
+import { ANDROID_OWN_FIREBASE } from "../../cloud/config.ts";
 import { loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
@@ -20,7 +22,10 @@ import { appUrlScheme, readPushToken } from "./pushRegistration.ts";
 
 const relayAccountStateAtom = Atom.make((get): RelayAccountState => {
   if (!get(cloudAccountLoadedAtom)) return "unknown";
-  return get(cloudAccountAtom) === null ? "signed-out" : "signed-in";
+  return alertsAccountState(
+    get(cloudAccountAtom) === null ? "signed-out" : "signed-in",
+    ANDROID_OWN_FIREBASE,
+  );
 }).pipe(Atom.withLabel("nitro:relay-account-state"));
 
 export const directPushTargetsAtom = createDirectPushTargetsAtom({
@@ -62,7 +67,7 @@ export const directPush = createDirectPush({
     ),
 });
 
-/** Lets connected servers alert this phone while it is signed out of T3 Connect. Android only. */
+/** Lets connected servers alert this phone when T3 Connect does not. Android only. */
 export function installDirectPush(): () => void {
   if (Platform.OS !== "android") return () => {};
   const stop = directPush.start();
