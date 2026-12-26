@@ -42,6 +42,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -1109,6 +1110,112 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
           getRunCount: () => Effect.succeed(0),
         }),
+      ),
+    );
+  });
+
+  it.effect("an agent sets a gate script only with full access and in its own project", () => {
+    const otherProjectId = ProjectId.make("project-mcp-orchestrator-other");
+    let runtimeMode: OrchestrationV2ThreadShell["runtimeMode"] = "full-access";
+    let interactionMode: OrchestrationV2ThreadShell["interactionMode"] = "default";
+    const parentShell = () => ({
+      ...makeShell({ threadId: parentThreadId, title: "Parent" }),
+      runtimeMode,
+      interactionMode,
+    });
+    return Effect.gen(function* () {
+      const schedules = yield* ScheduledTaskService.ScheduledTaskService;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const scope = makeScope();
+      const schedule = { type: "interval", everyMs: 3_600_000 } as const;
+      const savedGates = schedules
+        .list()
+        .pipe(Effect.map(({ tasks }) => tasks.map((task) => task.gateScript)));
+
+      const { scheduledTaskId, gateScript } = yield* service.scheduleTask(scope, {
+        prompt: "Fix the build",
+        schedule,
+        gateScript: "test -f broken",
+        bindToCurrentThread: false,
+      });
+      expect(gateScript).toBe("test -f broken");
+      yield* service.updateScheduledTask(scope, { scheduledTaskId, title: "Fix it" });
+      expect(yield* savedGates).toEqual(["test -f broken"]);
+      yield* service.updateScheduledTask(scope, { scheduledTaskId, gateScript: null });
+      expect(yield* savedGates).toEqual([undefined]);
+
+      const { task: foreign } = yield* schedules.upsert({
+        title: "Other",
+        prompt: "Other",
+        projectId: otherProjectId,
+        schedule,
+        enabled: true,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: parentInstanceId, model: "gpt-5.4" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+      const refused = [
+        service.updateScheduledTask(scope, {
+          scheduledTaskId: foreign.id,
+          gateScript: "true",
+        }),
+        service.scheduleTask(scope, {
+          prompt: "On push",
+          schedule: { type: "webhook" },
+          gateScript: "true",
+        }),
+      ];
+      for (const attempt of refused) {
+        expect((yield* Effect.flip(attempt)).code).toBe("invalid_request");
+      }
+      runtimeMode = "auto";
+      const supervised = yield* service
+        .scheduleTask(scope, { prompt: "Fix the build", schedule, gateScript: "true" })
+        .pipe(Effect.flip);
+      expect(supervised.code).toBe("runtime_mode_escalation_denied");
+      runtimeMode = "full-access";
+      interactionMode = "plan";
+      const planning = yield* service
+        .scheduleTask(scope, { prompt: "Fix the build", schedule, gateScript: "true" })
+        .pipe(Effect.flip);
+      expect(planning.code).toBe("runtime_mode_escalation_denied");
+      expect(yield* savedGates).toEqual([undefined, undefined]);
+    }).pipe(
+      Effect.provide(
+        layerService({
+          getThreadRecords: () =>
+            Effect.sync(() =>
+              makeProjection(parentShell(), {
+                runs: [
+                  makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
+                ],
+              }),
+            ),
+          getThreadShell: () => Effect.sync(parentShell),
+        }).pipe(
+          Layer.provide(
+            Layer.effect(
+              ProjectService.ProjectService,
+              Effect.map(ProjectService.ProjectService, (real) =>
+                ProjectService.ProjectService.of({
+                  ...real,
+                  getById: (id) =>
+                    Effect.succeedSome({
+                      id,
+                      title: id,
+                      workspaceRoot: "/repo/gated",
+                      defaultModelSelection: null,
+                      scripts: [],
+                      createdAt: "2026-08-04T12:00:00.000Z",
+                      updatedAt: "2026-08-04T12:00:00.000Z",
+                      deletedAt: null,
+                    }),
+                }),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   });
