@@ -48,6 +48,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -59,6 +60,7 @@ import {
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
+  settlesOnMerge,
 } from "./pullRequestWatch.ts";
 
 /**
@@ -321,6 +323,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const random = yield* SecureRandom.SecureRandom;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
 
@@ -630,17 +633,22 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     if (!endedByAgent && agentCommands.length > 0) return Effect.void;
     return endedByAgent
       ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
-      : hold({
-          groupKey,
-          target,
-          next: null,
-          wake: pullRequestWatchEndMessage({
-            number: target.link.number,
-            url: target.link.url,
-            detail,
-          }),
-          reason,
-        });
+      : settlesOnMerge(serverSettings, target.thread.projectId).pipe(
+          Effect.flatMap((settles) =>
+            hold({
+              groupKey,
+              target,
+              next: null,
+              wake: pullRequestWatchEndMessage({
+                number: target.link.number,
+                url: target.link.url,
+                detail,
+                settlesOnMerge: settles,
+              }),
+              reason,
+            }),
+          ),
+        );
   };
 
   // A merged snapshot still gets one read, so the wake can name the merge commit.
