@@ -647,6 +647,59 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     it.effect.skipIf(
       !symlinksSupported ||
         (platform === "linux" && HostProcess.Platform.defaultValue() === "win32"),
+    )(`keeps a user's own t3-code MCP server out of the profile on ${platform}`, () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(root, "home");
+        const profileDirectory = path.join(root, "profile");
+        const userConfig = path.join(userHome, ".gemini", "config", "mcp_config.json");
+        const profileConfig = path.join(profileDirectory, "config", "mcp_config.json");
+        const prepare = prepareAntigravityProfile({ profileDirectory, userHome, platform });
+        yield* fs.makeDirectory(path.dirname(userConfig), { recursive: true });
+
+        const free = '{"mcpServers":{"echoes":{"command":"e"}}}';
+        yield* fs.writeFileString(userConfig, free);
+        yield* prepare;
+        expect(yield* fs.readFileString(profileConfig)).toBe(free);
+
+        for (const command of ["one", "two"]) {
+          const claimed = `{
+            // agy accepts comments
+            "mcpServers": {
+              "t3-code": { "command": "stale", "disabled": true },
+              "echoes": { "command": "${command}" },
+            }
+          }`;
+          yield* fs.writeFileString(userConfig, claimed);
+          yield* prepare;
+          expect(decodeJson(yield* fs.readFileString(profileConfig))).toMatchObject({
+            mcpServers: { echoes: { command } },
+          });
+          expect(yield* fs.readFileString(profileConfig)).not.toContain("stale");
+          expect(yield* fs.readFileString(userConfig)).toBe(claimed);
+        }
+
+        yield* fs.writeFileString(userConfig, free);
+        yield* prepare;
+        expect(yield* fs.readFileString(profileConfig)).toBe(free);
+        if (platform === "linux") expect(yield* fs.readLink(profileConfig)).toBe(userConfig);
+
+        yield* fs.remove(profileConfig);
+        const own = '{"mcpServers":{"mine":{"command":"m"}}}';
+        yield* fs.writeFileString(profileConfig, own);
+        yield* fs.writeFileString(userConfig, '{"mcpServers":{"t3-code":{"command":"stale"}}}');
+        yield* prepare;
+        expect(yield* fs.readFileString(profileConfig)).toBe(own);
+      }),
+    );
+  }
+
+  for (const platform of ["linux", "win32"] as const) {
+    it.effect.skipIf(
+      !symlinksSupported ||
+        (platform === "linux" && HostProcess.Platform.defaultValue() === "win32"),
     )(`keeps custom rule links and leaves symlinked config directories alone on ${platform}`, () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

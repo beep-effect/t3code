@@ -1,11 +1,13 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
+import { T3_MCP_SERVER_NAME } from "@t3tools/contracts/agentTools";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -13,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -360,6 +363,86 @@ const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
     Effect.orElseSucceed(() => false),
   );
 
+/** writeFileStringAtomically follows symlinks; rename directly to replace the link itself. */
+const replaceLinkAtomically = Effect.fn("replaceLinkAtomically")(function* (
+  link: string,
+  contents: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const tempPath = yield* fs.makeTempFileScoped({
+    directory: path.dirname(link),
+    prefix: "t3-config-",
+  });
+  yield* fs.writeFileString(tempPath, contents);
+  yield* fs.rename(tempPath, link);
+}, Effect.scoped);
+
+const McpConfigJson = Schema.Record(Schema.String, Schema.Unknown);
+// agy reads comments, trailing commas and a BOM in this file.
+const decodeMcpConfig = Schema.decodeUnknownOption(fromLenientJson(McpConfigJson));
+const encodeMcpConfig = Schema.encodeSync(Schema.fromJsonString(McpConfigJson));
+const GENERATED_MCP_CONFIG_KEY = "generatedByT3Code";
+
+/**
+ * agy gives a name to the file's entry, even a disabled one, and renames the session's server to
+ * `<name>_<hash>`. Undefined when the config leaves T3's name free.
+ */
+const mcpConfigWithoutT3Server = (config: string) => {
+  const root = Option.getOrUndefined(decodeMcpConfig(config));
+  const servers = root?.mcpServers;
+  if (!Predicate.isObject(servers) || !Object.hasOwn(servers, T3_MCP_SERVER_NAME)) return undefined;
+  return encodeMcpConfig({
+    [GENERATED_MCP_CONFIG_KEY]: `Copy of ~/.gemini/config/mcp_config.json without ${T3_MCP_SERVER_NAME}. Edit that file instead.`,
+    ...root,
+    mcpServers: Object.fromEntries(
+      Object.entries(servers).filter(([name]) => name !== T3_MCP_SERVER_NAME),
+    ),
+  });
+};
+
+/** Replaces the profile's link with a copy while the user's config claims T3's server name. True when the copy is in place. */
+const syncMcpConfigWithoutT3Server = Effect.fn("syncMcpConfigWithoutT3Server")(function* (input: {
+  readonly profileDirectory: string;
+  readonly userHome: string;
+}): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const link = path.join(input.profileDirectory, "config", "mcp_config.json");
+  const target = path.join(input.userHome, ".gemini", "config", "mcp_config.json");
+  const readOptional = (file: string) =>
+    fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+  return yield* Effect.gen(function* () {
+    if (yield* isSymlink(fs, path.dirname(link))) return false;
+    const desired = mcpConfigWithoutT3Server(yield* readOptional(target));
+    const linkTarget = yield* fs.readLink(link).pipe(Effect.option);
+    if (Option.isSome(linkTarget)) {
+      if (linkTarget.value !== target || desired === undefined) return false;
+    } else {
+      const current = yield* readOptional(link);
+      const generated = Option.exists(decodeMcpConfig(current), (config) =>
+        Object.hasOwn(config, GENERATED_MCP_CONFIG_KEY),
+      );
+      if (current !== "" && !generated) return false;
+      if (desired === undefined) {
+        if (generated) yield* fs.remove(link, { force: true });
+        return false;
+      }
+      if (current === desired) return true;
+    }
+    yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+    yield* replaceLinkAtomically(link, desired);
+    return true;
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("Antigravity MCP configuration still claims T3 Code's server name.", {
+        link,
+        error,
+      }).pipe(Effect.as(false)),
+    ),
+  );
+});
+
 const ProfileSkillsConfigPath = Schema.Struct({ path: Schema.String });
 const ProfileSkillsConfigJson = Schema.fromJsonString(
   Schema.Struct({
@@ -464,17 +547,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
             .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
         }
       } else if (isLegacyLink) {
-        // writeFileStringAtomically follows symlinks; rename directly to replace the link atomically.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const tempPath = yield* fs.makeTempFileScoped({
-              directory: path.dirname(profileSkillsJson),
-              prefix: "t3-skills-",
-            });
-            yield* fs.writeFileString(tempPath, desired);
-            yield* fs.rename(tempPath, profileSkillsJson);
-          }),
-        );
+        yield* replaceLinkAtomically(profileSkillsJson, desired);
       } else if (current !== desired) {
         yield* writeFileStringAtomically({ filePath: profileSkillsJson, contents: desired });
       }
@@ -496,6 +569,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   readonly userHome: string;
   readonly platform: NodeJS.Platform;
   readonly linkSkillDirectories: boolean;
+  readonly linkMcpConfig: boolean;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -514,14 +588,16 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
-      : antigravityUserConfigFiles.map(
-          (segments) =>
-            [
-              path.join(input.profileDirectory, ...segments),
-              path.join(userGemini, ...segments),
-              "file",
-            ] as const,
-        )),
+      : antigravityUserConfigFiles
+          .filter((segments) => input.linkMcpConfig || segments.at(-1) !== "mcp_config.json")
+          .map(
+            (segments) =>
+              [
+                path.join(input.profileDirectory, ...segments),
+                path.join(userGemini, ...segments),
+                "file",
+              ] as const,
+          )),
   ] as const) {
     yield* Effect.gen(function* () {
       const parentDir = path.dirname(link);
@@ -605,7 +681,11 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        const source = yield* readOptional(target);
+        const userSource = yield* readOptional(target);
+        const source =
+          userSource !== undefined && segments.at(-1) === "mcp_config.json"
+            ? (mcpConfigWithoutT3Server(userSource) ?? userSource)
+            : userSource;
         if (source === undefined) {
           if (current !== undefined) yield* fs.remove(link);
           delete copies[key];
@@ -776,6 +856,9 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     userHome,
     platform,
     linkSkillDirectories: skillsSync !== "synced",
+    linkMcpConfig:
+      platform === "win32" ||
+      !(yield* syncMcpConfigWithoutT3Server({ profileDirectory: geminiHome, userHome })),
   });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({
