@@ -1734,6 +1734,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         if (event.type === "session.mcp_server_status_changed") {
           return yield* reportMcpServer(state, event.data.serverName, event.data.status);
         }
+        if (event.type === "session.mcp_servers_loaded") {
+          return yield* mcpSessions.reportServerList(
+            state.appThreadId,
+            options.instanceId,
+            event.data.servers.map((server) => server.name),
+          );
+        }
         if (event.type === "session.usage_info") {
           state.context = {
             usedTokens: event.data.currentTokens,

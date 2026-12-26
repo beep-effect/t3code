@@ -6124,6 +6124,25 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               counts.push((yield* sessions.startupFailures).length);
             }
             assert.deepEqual(counts, [1, 1, 0, 1]);
+
+            // Healthy sessions skip the status check, so init alone says the server was removed.
+            for (const [ordinal, servers] of [
+              [5, [{ name: "linear", status: "disabled" }]],
+              [6, [{ name: "docs", status: "connected" }]],
+            ] as const) {
+              yield* reopened.session.startTurn(
+                yield* h.buildTurnInput("Plan", {
+                  providerThread: resumed,
+                  providerTurnOrdinal: ordinal,
+                  nativeThreadHasTurns: true,
+                }),
+              );
+              yield* h.claude.emitAndWait(F.init({ mcp_servers: servers }));
+              yield* h.claude.emitAndWait(F.result({ result: "Planned" }));
+              yield* reopened.awaitMatchingEvent(() => reopened.terminals().length >= ordinal - 1);
+              counts.push((yield* sessions.startupFailures).length);
+            }
+            assert.deepEqual(counts.slice(4), [1, 0]);
           }),
         ).pipe(Effect.provide(layerAdapterTest));
       }),

@@ -17332,6 +17332,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         );
                       }
                     }
+                    if (message.mcp_servers?.length) {
+                      yield* mcpSessions.reportServerList(
+                        turnInput.threadId,
+                        adapterOptions.instanceId,
+                        [
+                          ...message.mcp_servers.map((server) => server.name),
+                          ...(querySession.unavailableMcpServers ?? []),
+                        ],
+                      );
+                    }
                     const failures = yield* mcpSessions.startupFailures;
                     // Recorded frames from older CLIs can omit the list.
                     context.checkMcpStartup = (message.mcp_servers ?? []).some(

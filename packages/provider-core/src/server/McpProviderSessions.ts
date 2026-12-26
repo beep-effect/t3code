@@ -109,6 +109,15 @@ export class McpProviderSessions extends Context.Service<
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
     ) => Effect.Effect<void>;
+    /**
+     * Drops the agent's own failed servers its complete list no longer has. T3's servers stay:
+     * a thread can go without one that others still use, and settings changes clear those.
+     */
+    readonly reportServerList: (
+      threadId: ThreadId,
+      instanceId: ProviderInstanceId,
+      names: ReadonlyArray<string>,
+    ) => Effect.Effect<void>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
@@ -443,6 +452,23 @@ const make = Effect.gen(function* () {
             next.every((row, index) => row === current[index])
             ? Option.none()
             : Option.some(next);
+        });
+      },
+    ),
+    reportServerList: Effect.fn("McpProviderSessions.reportServerList")(
+      function* (threadId, instanceId, names) {
+        if (names.length === 0 || (yield* SubscriptionRef.get(failures)).length === 0) return;
+        const { sessions } = yield* Ref.get(store);
+        const project = sessions.get(threadId)?.mcpProject?.id ?? null;
+        yield* SubscriptionRef.updateSome(failures, (current) => {
+          const next = current.filter(
+            (row) =>
+              row.instanceId !== instanceId ||
+              row.definedBy !== "agent" ||
+              (row.projectId !== null && row.projectId !== project) ||
+              names.includes(row.name),
+          );
+          return next.length === current.length ? Option.none() : Option.some(next);
         });
       },
     ),
