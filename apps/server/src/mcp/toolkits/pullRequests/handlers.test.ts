@@ -1402,6 +1402,69 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("a thread in a GitLab project reads and merges a GitHub PR by host or URL", () =>
+      Effect.gen(function* () {
+        const asked: Array<PullRequestRef> = [];
+        const actions: Array<PullRequestActionInput> = [];
+        const gitHubPullRequest = {
+          host: "github.com",
+          repository: "t3tools/t3code",
+          number: 42,
+          url: "https://github.com/t3tools/t3code/pull/42",
+        };
+        const harness = yield* makeHarness({
+          project: makeProject({
+            canonicalKey: "gitlab.com/acme/app",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "git@gitlab.com:acme/app.git",
+            },
+            provider: SourceControlProviderKind.make("gitlab"),
+            displayName: "acme/app",
+            owner: "acme",
+            name: "app",
+          }),
+          // A branch PR of its own must not answer for a call that names another host.
+          thread: {
+            ...makeThread([]),
+            branchPullRequest: {
+              projectId: PROJECT_ID,
+              repository: "acme/app",
+              number: 7,
+              url: "https://gitlab.com/acme/app/-/merge_requests/7",
+            },
+          },
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+            runAction: (input) => Effect.sync(() => void actions.push(input)),
+            summary: () => Effect.succeed(makeSummary({ state: "merged" })),
+          },
+        });
+        const byHost = { host: "github.com", repository: "t3tools/t3code", number: 42 };
+        const byUrl = { url: gitHubPullRequest.url };
+
+        for (const named of [byHost, byUrl]) {
+          expect(yield* harness.call("pull_request_read", named)).toMatchObject(gitHubPullRequest);
+          expect(
+            yield* harness.call("pull_request_merge", { ...named, expectedHeadSha: "abc123" }),
+          ).toMatchObject({ ...gitHubPullRequest, state: "merged" });
+        }
+        expect(asked).toMatchObject([byHost, byHost]);
+        expect(actions).toMatchObject([
+          { ...byHost, action: "merge", expectedHeadSha: "abc123" },
+          { ...byHost, action: "merge", expectedHeadSha: "abc123" },
+        ]);
+
+        yield* harness.call("pull_request_read", { host: "github.com" }).pipe(Effect.flip);
+        yield* harness
+          .call("pull_request_read", { host: "github.com", number: 42 })
+          .pipe(Effect.flip);
+        expect(asked).toHaveLength(2);
+      }),
+    );
+
     it.effect("a stack merge pins every open layer up to the PR", () =>
       Effect.gen(function* () {
         const actions: Array<PullRequestActionInput> = [];

@@ -50,6 +50,7 @@ import {
   namesPullRequest,
   resolveBranchTarget,
   resolveTarget,
+  type PullRequestTarget,
   type ResolvedTarget,
 } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -357,6 +358,23 @@ function projectForPullRequest(
   return projects.find(matches);
 }
 
+/**
+ * A pull request named by host and repository builds its URL through the project that holds it,
+ * which need not be the caller's.
+ */
+const urlProject = <P extends OrchestrationProjectShell | undefined>(
+  projects: ReadonlyArray<OrchestrationProjectShell>,
+  input: PullRequestTarget,
+  callerProject: P,
+) =>
+  input.url === undefined && input.host !== undefined && input.repository !== undefined
+    ? (projectForPullRequest(
+        projects,
+        { host: input.host, repository: input.repository },
+        callerProject,
+      ) ?? callerProject)
+    : callerProject;
+
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
@@ -660,18 +678,8 @@ const make = Effect.gen(function* () {
         : yield* pullRequests
             .addressedProject(callerThread.projectId)
             .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    // A pull request named by host and repository builds its URL through the project that holds
-    // it, which need not be the caller's.
-    const urlProject = (input: PullRequestTargetInput) =>
-      input.url === undefined && input.host !== undefined && input.repository !== undefined
-        ? (projectForPullRequest(
-            known,
-            { host: input.host, repository: input.repository },
-            callerProject,
-          ) ?? callerProject)
-        : callerProject;
     return yield* Effect.forEach(targets, (input) =>
-      resolveTarget(input, urlProject(input)).pipe(
+      resolveTarget(input, urlProject(known, input, callerProject)).pipe(
         Effect.map((target) => ({
           input,
           target,
@@ -839,31 +847,51 @@ const make = Effect.gen(function* () {
       project.repositoryIdentity == null
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
-    const targetRepository = input.repository ?? branchRepository;
-    const projectHost =
+    const ownHost =
       project.repositoryIdentity == null
         ? null
         : sourceControlDefinitions
             .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
             ?.toLowerCase();
+    const host = input.host?.toLowerCase() ?? ownHost;
+    const targetRepository = input.repository ?? (host === ownHost ? branchRepository : undefined);
     // A number names a PR on the project's own host when it has one; links only fill a missing host.
     const matchedLinks = visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
       (link) =>
         link.number === input.number &&
-        (projectHost == null || link.host.toLowerCase() === projectHost) &&
+        (host == null || link.host.toLowerCase() === host) &&
         (targetRepository === undefined ||
           link.repository.toLowerCase() === targetRepository.toLowerCase()),
     );
     // A known PR's own URL names its host, which a project without a recognised remote cannot.
-    const known = matchedLinks.length === 1 ? matchedLinks[0] : undefined;
-    const named =
+    const known =
+      input.url === undefined && matchedLinks.length === 1 ? matchedLinks[0] : undefined;
+    const named: PullRequestTarget =
       known !== undefined
         ? { url: known.url, repository: known.repository, number: known.number }
-        : { number: input.number, repository: targetRepository };
-    const target =
-      input.number === undefined
-        ? yield* branchTarget(thread, project)
-        : yield* resolveTarget(named, project);
+        : {
+            url: input.url,
+            // A custom URL has no repository of its own to read, so the caller must name it.
+            repository: input.url === undefined ? targetRepository : input.repository,
+            number: input.number,
+            host: input.host,
+          };
+    const namesNone =
+      input.number === undefined && input.url === undefined && input.host === undefined;
+    const target = namesNone
+      ? yield* branchTarget(thread, project)
+      : yield* resolveTarget(
+          named,
+          named.host === undefined
+            ? project
+            : urlProject(
+                yield* projects
+                  .listShells()
+                  .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause }))),
+                named,
+                project,
+              ),
+        );
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
