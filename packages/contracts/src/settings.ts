@@ -1705,6 +1705,20 @@ export const ServerSettings = Schema.Struct({
   usageLimitFailover: UsageLimitFailoverSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_USAGE_LIMIT_FAILOVER_SETTINGS)),
   ),
+  /**
+   * Provider instances whose lost turns resume once by themselves. Bad entries drop alone, so a
+   * hand edit cannot reset settings.
+   */
+  providerErrorRetryInstances: Schema.Array(Schema.Unknown).pipe(
+    Schema.decodeTo(
+      Schema.Array(Schema.String),
+      SchemaTransformation.transform<ReadonlyArray<string>, ReadonlyArray<unknown>>({
+        decode: (values) => values.filter((value) => typeof value === "string"),
+        encode: (values) => values,
+      }),
+    ),
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2518,6 +2532,7 @@ export const ServerSettingsPatch = Schema.Struct({
       waitForReset: Schema.optionalKey(Schema.Boolean),
     }),
   ),
+  providerErrorRetryInstances: Schema.optionalKey(Schema.Array(Schema.String)),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),

@@ -54,7 +54,10 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
-  readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
+  readonly settings?: Pick<
+    NonNullable<ProviderReplayHarness.ProviderReplayLayerOptions["settings"]>,
+    "backgroundCompactionEnabled" | "providerErrorRetryInstances"
+  >;
 }
 
 export interface StoryRunner<Key extends string> {

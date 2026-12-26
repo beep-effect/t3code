@@ -1,5 +1,6 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
+import * as ProviderErrorRetryWorker from "./ProviderErrorRetryWorker.ts";
 import * as UsageLimitFailoverWorker from "./UsageLimitFailoverWorker.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -427,6 +428,16 @@ export const layerCore = Layer.mergeAll(
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
   layerProviderContinuationWorkerProvided,
+  ProviderErrorRetryWorker.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerEventSink,
+        IdAllocator.layer,
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+      ),
+    ),
+  ),
   layerThreadTitleRegenerationProvided,
 );
 
