@@ -679,6 +679,18 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           });
           expect(yield* fs.readFileString(profileConfig)).not.toContain("stale");
           expect(yield* fs.readFileString(userConfig)).toBe(claimed);
+          if (platform === "linux") {
+            expect((yield* fs.stat(profileConfig)).mode & 0o777).toBe(0o600);
+          }
+        }
+
+        if (platform === "win32") {
+          // A parallel launch recorded an older copy than the one now in place.
+          yield* fs.writeFileString(
+            path.join(profileDirectory, ".t3-rule-copies.json"),
+            '{"config/mcp_config.json":"older"}',
+          );
+          yield* prepare;
         }
 
         yield* fs.writeFileString(userConfig, free);
@@ -692,6 +704,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.writeFileString(userConfig, '{"mcpServers":{"t3-code":{"command":"stale"}}}');
         yield* prepare;
         expect(yield* fs.readFileString(profileConfig)).toBe(own);
+
+        if (platform === "linux" && process.getuid?.() !== 0) {
+          yield* fs.chmod(profileConfig, 0o000);
+          yield* prepare;
+          yield* fs.chmod(profileConfig, 0o600);
+          expect(yield* fs.readFileString(profileConfig)).toBe(own);
+        }
       }),
     );
   }

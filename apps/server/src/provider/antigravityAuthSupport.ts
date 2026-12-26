@@ -363,7 +363,7 @@ const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
     Effect.orElseSucceed(() => false),
   );
 
-/** writeFileStringAtomically follows symlinks; rename directly to replace the link itself. */
+/** writeFileStringAtomically follows symlinks; rename directly to replace the link itself. Owner-only, since MCP configs hold logins. */
 const replaceLinkAtomically = Effect.fn("replaceLinkAtomically")(function* (
   link: string,
   contents: string,
@@ -374,6 +374,7 @@ const replaceLinkAtomically = Effect.fn("replaceLinkAtomically")(function* (
     directory: path.dirname(link),
     prefix: "t3-config-",
   });
+  yield* fs.chmod(tempPath, 0o600);
   yield* fs.writeFileString(tempPath, contents);
   yield* fs.rename(tempPath, link);
 }, Effect.scoped);
@@ -419,7 +420,10 @@ const syncMcpConfigWithoutT3Server = Effect.fn("syncMcpConfigWithoutT3Server")(f
     if (Option.isSome(linkTarget)) {
       if (linkTarget.value !== target || desired === undefined) return false;
     } else {
-      const current = yield* readOptional(link);
+      // Any other read error leaves the file alone: it may be the user's own.
+      const current = yield* fs
+        .readFileString(link)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
       const generated = Option.exists(decodeMcpConfig(current), (config) =>
         Object.hasOwn(config, GENERATED_MCP_CONFIG_KEY),
       );
@@ -677,15 +681,21 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           return;
         }
         const current = yield* readOptional(link);
-        if (current !== undefined && current !== "" && current !== copies[key]) {
-          delete copies[key];
-          return;
-        }
         const userSource = yield* readOptional(target);
         const source =
           userSource !== undefined && segments.at(-1) === "mcp_config.json"
             ? (mcpConfigWithoutT3Server(userSource) ?? userSource)
             : userSource;
+        // A parallel launch may have refreshed the file after this one read the record.
+        if (
+          current !== undefined &&
+          current !== "" &&
+          current !== copies[key] &&
+          current !== source
+        ) {
+          delete copies[key];
+          return;
+        }
         if (source === undefined) {
           if (current !== undefined) yield* fs.remove(link);
           delete copies[key];
