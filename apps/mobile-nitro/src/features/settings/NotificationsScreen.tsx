@@ -21,6 +21,7 @@ import {
   applyLiveActivityUpdatesPreference,
   isLiveActivityEnvironmentUpdateError,
 } from "../notifications/liveActivityPreferences.ts";
+import { directPush, directPushTargetsAtom } from "../notifications/directPush.ts";
 import {
   type NotificationPermission,
   pushRegistrationAtom,
@@ -59,6 +60,8 @@ export function NotificationsScreen() {
   const registration = useAtomValue(pushRegistrationAtom);
   const preferences = useAtomValue(preferencesAtom);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const directReady = useAtomValue(directPush.readyAtom);
+  const directTargets = useAtomValue(directPushTargetsAtom);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const [permission, setPermission] = useState<NotificationPermission | "checking">("checking");
   const [requesting, setRequesting] = useState(false);
@@ -69,6 +72,8 @@ export function NotificationsScreen() {
   const isAndroid = Platform.OS === "android";
   const supportsAndroidLiveUpdateSettings = isAndroidLiveUpdateSettingsSupported();
   const isSignedIn = account !== null;
+  // A connected server can alert this phone itself once it has a Google key.
+  const alertsDirectly = isAndroid && !isSignedIn && directTargets.length > 0;
   const environmentCount = catalog.entries.size;
 
   useEffect(() => {
@@ -99,7 +104,7 @@ export function NotificationsScreen() {
   };
 
   const enableNotifications = async () => {
-    if (!isSignedIn) {
+    if (!isSignedIn && !alertsDirectly) {
       const choice = await showAlert(
         mNow(msg`Sign in to ${{ product: "T3 Connect" }}`),
         mNow(
@@ -119,6 +124,7 @@ export function NotificationsScreen() {
     }
     setRequesting(true);
     const next = await requestNotificationPermission().catch(() => null);
+    if (next === "granted") await directPush.refresh();
     setRequesting(false);
     if (next === null) {
       void showAlert(
@@ -133,6 +139,17 @@ export function NotificationsScreen() {
         mNow(msg("Notifications disabled")),
         mNow(msg("Notifications were not enabled.")),
       );
+      return;
+    }
+    if (!isSignedIn) {
+      if (next === "granted" && !appAtomRegistry.get(directPush.readyAtom)) {
+        void showAlert(
+          mNow(msg("Couldn't finish enabling notifications")),
+          mNow(
+            msg`Notification access was granted, but no connected environment can send alerts to this app yet. Run ${{ command: "t3 push" }} on its server to add a Google key, or sign in to ${{ product: "T3 Connect" }}.`,
+          ),
+        );
+      }
       return;
     }
     const { status, withPushToken } = appAtomRegistry.get(pushRegistrationAtom);
@@ -162,7 +179,18 @@ export function NotificationsScreen() {
     try {
       // The switch reads memory, so the relay follows it even if the file write fails.
       await savePreferences({ notificationsOnlyWhenNeeded }).catch(() => undefined);
-      if (!(await refreshPushRegistration())) {
+      if (!isSignedIn) {
+        if (!(await directPush.refresh())) {
+          void showAlert(
+            mNow(msg("Couldn't update notifications")),
+            mNow(
+              msg(
+                "Your choice is saved, but an environment could not be told. It will apply the next time you open the app.",
+              ),
+            ),
+          );
+        }
+      } else if (!(await refreshPushRegistration())) {
         void showAlert(
           mNow(msg("Couldn't update notifications")),
           mNow(
@@ -272,7 +300,9 @@ export function NotificationsScreen() {
     }
   };
 
-  const notificationsReady = registration.status === "registered" && registration.withPushToken;
+  const notificationsReady = isSignedIn
+    ? registration.status === "registered" && registration.withPushToken
+    : directReady;
   const deviceRegistered = registration.status === "registered";
   const liveActivityTitle = isAndroid
     ? supportsAndroidLiveUpdateSettings
@@ -295,7 +325,11 @@ export function NotificationsScreen() {
         <ToggleRow
           title={m(msg("Device Notifications"))}
           description={m(
-            msg("Approvals, questions and finished work, from every environment on your account"),
+            isSignedIn || !isAndroid
+              ? msg(
+                  "Approvals, questions and finished work, from every environment on your account",
+                )
+              : msg("Approvals, questions and finished work, from your environments"),
           )}
           value={permission === "checking" ? null : permission === "granted" && notificationsReady}
           disabled={!accountLoaded || requesting}
@@ -344,7 +378,7 @@ export function NotificationsScreen() {
           />
         ) : null}
       </GroupedSection>
-      {!isSignedIn && accountLoaded ? (
+      {!isSignedIn && accountLoaded && !alertsDirectly ? (
         <Note>
           {m(msg`Sign in to ${{ product: "T3 Connect" }} to receive notifications on this device.`)}
         </Note>

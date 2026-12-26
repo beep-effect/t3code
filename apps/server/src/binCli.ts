@@ -310,7 +310,8 @@ function makeSubcommandEntries(
     },
     {
       name: "push",
-      description: "Send Android alerts through your own Firebase project.",
+      description:
+        "Send Android alerts through your own Firebase project. Reads the service-account JSON from stdin: `t3 push < service-account.json`.",
       load: () => import("./cli/push.ts").then((m) => m.pushCommand),
     },
     {

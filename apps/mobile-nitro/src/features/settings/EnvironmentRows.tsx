@@ -47,6 +47,7 @@ import {
   environmentStatusText,
   phaseColor,
 } from "./environmentStatus.ts";
+import { directPush } from "../notifications/directPush.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 export function StatusDot(props: {
@@ -130,6 +131,7 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
     );
   }
   if (choice !== removeIndex) return false;
+  await directPush.release(environmentId);
   const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
   return result._tag === "Success";
 }

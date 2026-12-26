@@ -109,7 +109,7 @@ function setState(next: PushRegistrationState): void {
   appAtomRegistry.set(pushRegistrationAtom, next);
 }
 
-function readPushToken(): Promise<string | null> {
+export function readPushToken(): Promise<string | null> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(lastPushToken), PUSH_TOKEN_WAIT_MS);
     t3Platform()
@@ -130,7 +130,7 @@ function isLiveActivitiesEnabled(): boolean {
   return liveActivitiesOverride ?? readPreferences().liveActivitiesEnabled !== false;
 }
 
-function appUrlScheme(bundleId: string): string {
+export function appUrlScheme(bundleId: string): string {
   return bundleId.endsWith(".dev") ? "t3nitro-dev" : "t3nitro";
 }
 
@@ -456,6 +456,7 @@ export function refreshPushRegistration(): Promise<boolean> {
     rerun = true;
     return running;
   }
+  if (session === null) return Promise.resolve(true);
   if (appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
     setState({ status: "pending", withPushToken: false });
   }
