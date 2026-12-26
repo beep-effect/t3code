@@ -286,6 +286,9 @@ export const McpStartupFailure = Schema.Struct({
   signIn: Schema.optionalKey(
     Schema.Struct({ threadId: ThreadId, providerThreadId: ProviderThreadId }),
   ),
+  /** What went wrong, in T3's own words. Absent from older servers, like `failedAt`. */
+  message: Schema.optionalKey(Schema.String),
+  failedAt: Schema.optionalKey(IsoDateTime),
 });
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 

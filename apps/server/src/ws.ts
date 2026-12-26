@@ -130,6 +130,7 @@ import { OrchestrationSearchThreadsError } from "@t3tools/contracts/threadSearch
 import { WorkflowRequestError } from "@t3tools/contracts/workflow";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
+import { withMcpStartupFailures } from "@t3tools/shared/agentTools";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
@@ -2321,21 +2322,6 @@ export const layerServerConfigWsRpc = (options: {
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
-      const withMcpFailures = (
-        providers: ReadonlyArray<ServerProvider>,
-        failures: Effect.Success<typeof mcpSessions.startupFailures>,
-      ) =>
-        failures.length === 0
-          ? providers
-          : providers.map((provider) => {
-              const mcpStartupFailures = failures.flatMap(({ instanceId, ...failure }) =>
-                instanceId === provider.instanceId ? [failure] : [],
-              );
-              return mcpStartupFailures.length === 0
-                ? provider
-                : { ...provider, mcpStartupFailures };
-            });
-
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (loadOptions: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2362,7 +2348,7 @@ export const layerServerConfigWsRpc = (options: {
               ? Effect.zipWith(
                   providerRegistry.getProviders,
                   mcpSessions.startupFailures,
-                  withMcpFailures,
+                  withMcpStartupFailures,
                 )
               : providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
@@ -2741,7 +2727,7 @@ export const layerServerConfigWsRpc = (options: {
                     ? Stream.zipLatestWith(
                         updates,
                         mcpSessions.startupFailureChanges,
-                        withMcpFailures,
+                        withMcpStartupFailures,
                       )
                     : updates,
                 // Stripped before the de-dupe below, so snapshot-only changes send nothing.

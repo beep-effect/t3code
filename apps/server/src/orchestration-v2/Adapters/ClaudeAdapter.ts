@@ -11107,6 +11107,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               status.name,
               {
                 canDisable: true,
+                error: status.error,
                 ...(signIn
                   ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
                   : {}),

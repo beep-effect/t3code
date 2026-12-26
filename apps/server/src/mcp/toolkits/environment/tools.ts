@@ -12,6 +12,9 @@ import {
   ServerSettings,
   ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { McpStartupFailure } from "@t3tools/contracts/server";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -22,6 +25,7 @@ import * as WorkloadHistory from "../../../resourceTelemetry/WorkloadHistory.ts"
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -134,18 +138,39 @@ const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
   });
 const mcpShared = {
   ...shared,
-  dependencies: [...shared.dependencies, SecretRequests.SecretRequests, Project.ProjectService],
+  dependencies: [
+    ...shared.dependencies,
+    SecretRequests.SecretRequests,
+    Project.ProjectService,
+    ProviderRegistry.ProviderRegistry,
+    McpProviderSessions.McpProviderSessions,
+  ],
 };
+const McpServersResult = {
+  servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
+  /** Absent from older servers, like `warnings`. */
+  agentServersOff: Schema.optionalKey(Schema.Array(Schema.String)),
+};
+const McpServerWarning = Schema.Struct({
+  name: Schema.String,
+  instanceId: ProviderInstanceId,
+  provider: Schema.String,
+  definedBy: McpStartupFailure.fields.definedBy,
+  projectId: McpStartupFailure.fields.projectId,
+  failedAt: McpStartupFailure.fields.failedAt,
+  message: McpStartupFailure.fields.message,
+});
 const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
   ...mcpShared,
   description:
-    "List the environment's MCP servers, or with `projectId` that project's own. A secret shows as `{ stored }`.",
+    "List the environment's MCP servers, or with `projectId` that project's own. A secret shows as `{ stored }`. `warnings`: servers that failed to start. `agentServersOff`: agents' own servers turned off.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
   }),
   success: Schema.Struct({
-    servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
+    ...McpServersResult,
+    warnings: Schema.optionalKey(Schema.Array(McpServerWarning)),
   }),
 })
   .annotate(Tool.Readonly, true)
@@ -153,16 +178,16 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
 const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   ...mcpShared,
   description:
-    "Add, replace or remove (`server: null`) an environment MCP server. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered, as Google's need). `eager`: start `command` with every session, not on first use (watchers, ports). A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project's; `{ enabled }` alone switches the environment's there.",
+    "Add, replace or remove (`server: null`) an environment MCP server. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered, as Google's need). `eager`: start `command` with every session, not on first use (watchers, ports). A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project's; `{ enabled }` alone switches the environment's there. `agentServer` instead of `server` turns an agent's own server, such as a plugin's, off or on everywhere, by its exact name.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
-    name: McpServerName,
-    server: Schema.NullOr(mcpServerFields(McpValueWrite)),
+    // Agents name their own servers more freely than T3 does, as in `plugin:docs:docs`.
+    name: TrimmedNonEmptyString,
+    server: Schema.optionalKey(Schema.NullOr(mcpServerFields(McpValueWrite))),
+    agentServer: Schema.optionalKey(Schema.Literals(["off", "on"])),
   }),
-  success: Schema.Struct({
-    servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
-  }),
+  success: Schema.Struct(McpServersResult),
 }).annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,

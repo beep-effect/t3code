@@ -9,10 +9,14 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
-import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
+import {
+  isAgentMcpServerOff,
+  isT3McpServer,
+  mcpServerFailures,
+  type McpServerFailure,
+} from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
@@ -77,30 +81,6 @@ export const saveMcpServerPatch = (
   projectId === undefined
     ? { mcpServers: { [name]: server } }
     : { setProjectMcpServer: { projectId, name, server } };
-
-/** An MCP server an agent couldn't start in a thread, and the provider that reported it. */
-export interface McpServerFailure extends McpStartupFailure {
-  readonly instanceId: ProviderInstanceId;
-  readonly provider: string;
-}
-
-/** What the environment's enabled agents couldn't start, without the servers turned off since. */
-function mcpServerFailures(
-  settings: ServerSettings,
-  providers: ReadonlyArray<ServerProvider>,
-): ReadonlyArray<McpServerFailure> {
-  return providers.flatMap((provider) =>
-    !provider.enabled
-      ? []
-      : (provider.mcpStartupFailures ?? [])
-          .filter(({ name }) => !isAgentMcpServerOff(settings, name))
-          .map((failure) => ({
-            ...failure,
-            instanceId: provider.instanceId,
-            provider: provider.displayName ?? provider.driver,
-          })),
-  );
-}
 
 export interface EnvironmentMcpFailures {
   readonly environmentId: EnvironmentId;

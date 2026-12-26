@@ -1,23 +1,32 @@
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
-import type {
-  McpServerConfig,
-  McpServerProjectOverride,
-  McpServerVariable,
+import {
+  McpServerName,
+  type McpServerConfig,
+  type McpServerProjectOverride,
+  type McpServerVariable,
 } from "@t3tools/contracts/agentTools";
 import type { ProjectId, SecretRef } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ServerSettings } from "@t3tools/contracts/settings";
-import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import {
+  isAgentMcpServerOff,
+  mcpServerFailures,
+  mcpServerStartsEagerly,
+  withMcpStartupFailures,
+} from "@t3tools/shared/agentTools";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as WorkloadHistory from "../../../resourceTelemetry/WorkloadHistory.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -69,6 +78,9 @@ function mcpServersView(settings: ServerSettings, projectId: ProjectId | undefin
       ]),
     );
   return {
+    agentServersOff: settings.disabledAgentMcpServers.filter((name) =>
+      isAgentMcpServerOff(settings, name),
+    ),
     servers: Object.fromEntries(
       Object.entries(servers).map(([name, { enabled, transport }]) => [
         name,
@@ -269,6 +281,46 @@ const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* 
   if (Option.isNone(project)) return yield* invalid("The project was not found.");
 });
 
+const decodeMcpServerName = Schema.decodeUnknownEffect(McpServerName);
+
+/** The off list never reaches a name T3 itself gives agents a server under. */
+const requireAgentServerName = Effect.fn("EnvironmentToolkit.requireAgentServerName")(function* (
+  settings: ServerSettings,
+  name: string,
+) {
+  const rest = `T3 has its own server named "${name}"`;
+  if (Object.hasOwn(settings.mcpServers, name)) {
+    return yield* invalid(
+      `${rest} in the environment, so this switch has no effect. Remove that one first (\`server: null\`).`,
+    );
+  }
+  const projectId = (Object.keys(settings.projectSettingsOverrides) as Array<ProjectId>).find(
+    (id) => settings.projectSettingsOverrides[id]?.mcpServers?.[name]?.transport !== undefined,
+  );
+  if (projectId === undefined) return;
+  const project = yield* (yield* Project.ProjectService)
+    .getById(projectId)
+    .pipe(Effect.mapError(unavailable));
+  const title = Option.match(project, { onNone: () => "", onSome: (found) => ` "${found.title}"` });
+  return yield* invalid(
+    `${rest} in project${title} (${projectId}), so this switch has no effect. Remove that one first (\`server: null\` with that \`projectId\`).`,
+  );
+});
+
+const mcpServerWarnings = Effect.fn("EnvironmentToolkit.mcpServerWarnings")(function* (
+  settings: ServerSettings,
+  projectId: ProjectId | undefined,
+) {
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  const failures = yield* (yield* McpProviderSessions.McpProviderSessions).startupFailures;
+  return mcpServerFailures(settings, withMcpStartupFailures(providers, failures)).flatMap(
+    ({ canDisable: _canDisable, signIn: _signIn, ...failure }) =>
+      projectId === undefined || failure.projectId === null || failure.projectId === projectId
+        ? [failure]
+        : [],
+  );
+});
+
 const HOUR_MS = 3_600_000;
 const GB = 1e9;
 const gigabytes = (bytes: number) => Math.round((bytes / GB) * 10) / 10;
@@ -356,10 +408,13 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const { settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
       if (projectId !== undefined) yield* requireProject(projectId);
-      return mcpServersView(current, projectId);
+      return {
+        ...mcpServersView(current, projectId),
+        warnings: yield* mcpServerWarnings(current, projectId),
+      };
     }),
   ),
-  t3_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
+  t3_mcp_server_update: McpToolAccess.writesEnvironment((input, check) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -367,6 +422,28 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const { caller } = yield* check;
         const { settings } = yield* access;
         const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+        const { projectId, server, agentServer } = input;
+        if ((server === undefined) === (agentServer === undefined)) {
+          return yield* invalid("Give either `server` or `agentServer`.");
+        }
+        if (server === undefined) {
+          if (projectId !== undefined) {
+            return yield* invalid("`agentServer` applies to every project: leave out `projectId`.");
+          }
+          if (isManagedSettingPath(settings.managedPolicy, "disabledAgentMcpServers")) {
+            return yield* invalid("A policy sets which of the agents' own servers are off.");
+          }
+          yield* requireAgentServerName(current, input.name);
+          const saved = yield* settings
+            .updateSettings({
+              setAgentMcpServerOff: { name: input.name, off: agentServer === "off" },
+            })
+            .pipe(Effect.mapError(unavailable));
+          return mcpServersView(saved, undefined);
+        }
+        const name = yield* decodeMcpServerName(input.name).pipe(
+          Effect.mapError((error) => invalid(error.message)),
+        );
         if (
           server?.eager !== undefined &&
           isManagedSettingPath(settings.managedPolicy, "eagerMcpServers")

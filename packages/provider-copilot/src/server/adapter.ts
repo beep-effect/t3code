@@ -1675,7 +1675,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               }),
             ),
             Effect.flatMap((next) =>
-              next === undefined ? Effect.void : reportMcpServer(state, server, next),
+              next === undefined ? Effect.void : reportMcpServer(state, server, next, error),
             ),
             Effect.forkIn(scope),
           );
@@ -1688,6 +1688,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           failed
             ? {
                 canDisable: true,
+                error,
                 ...(signIn
                   ? { signIn: { threadId, providerThreadId: state.providerThread.id } }
                   : {}),

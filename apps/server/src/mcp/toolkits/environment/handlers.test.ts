@@ -9,7 +9,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
@@ -21,6 +22,7 @@ import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as WorkloadHistory from "../../../resourceTelemetry/WorkloadHistory.ts";
 import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
@@ -105,6 +107,7 @@ const layerEnvironment = (
   overrides: {
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
+    readonly providers?: ReadonlyArray<ServerProvider>;
     readonly history?: Layer.Layer<WorkloadHistory.WorkloadHistory>;
   } = {},
 ) => {
@@ -133,13 +136,10 @@ const layerEnvironment = (
             }),
           ),
         ).pipe(Layer.provideMerge(layerSupport));
-  const layerSignIn = Layer.merge(
-    layerSecrets,
-    Layer.fresh(McpSignIn.layer).pipe(
-      Layer.provide(McpSignInNotices.layer),
-      Layer.provide(McpProviderSessions.layer),
-      Layer.provide(layerSecrets),
-    ),
+  const layerSignIn = Layer.fresh(McpSignIn.layer).pipe(
+    Layer.provide(McpSignInNotices.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
+    Layer.provideMerge(layerSecrets),
   );
 
   return McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
@@ -163,6 +163,13 @@ const layerEnvironment = (
           Layer.provide(layerSignIn),
         ),
         overrides.history ?? WorkloadHistory.layerTest,
+        Layer.effect(
+          ProviderRegistry.ProviderRegistry,
+          Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+            ...registry,
+            getProviders: Effect.succeed(overrides.providers ?? []),
+          })),
+        ).pipe(Layer.provide(layerSignIn)),
       ),
     ),
   );
@@ -189,6 +196,7 @@ it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it
       .pipe(Stream.unwrap, Stream.runCollect);
 
     expect(result.at(-1)?.result).toEqual({
+      agentServersOff: [],
       servers: {
         linear: {
           enabled: true,
@@ -283,6 +291,7 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
       docs: { enabled: false },
     });
     expect(result.at(-1)?.result).toEqual({
+      agentServersOff: [],
       servers: {
         linear: {
           enabled: true,
@@ -338,6 +347,101 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
     });
   }).pipe(Effect.provide(layerEnvironment())),
 );
+
+it.effect("t3_mcp_server_update turns an agent's own server off and on, never one of T3's", () => {
+  const transport = { type: "stdio" as const, command: "docs-mcp", args: [], env: [] };
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const settings = yield* Settings.ServerSettingsService;
+    const update = Effect.fnUntraced(function* (name: string, agentServer: "off" | "on") {
+      const result = yield* toolkit
+        .handle("t3_mcp_server_update", { name, agentServer })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      return result.at(-1)?.result;
+    });
+    for (const name of ["plugin:telegram:telegram", "plugin:My Tools:Docs Search"]) {
+      expect(yield* update(name, "off")).toMatchObject({ agentServersOff: [name] });
+      expect((yield* settings.getSettings).disabledAgentMcpServers).toEqual([name]);
+      expect(yield* update(name, "on")).toMatchObject({ agentServersOff: [] });
+    }
+    expect(yield* update("docs", "off")).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("in the environment"),
+    });
+    expect(yield* update("notes", "off")).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining(`in project "Preferences" (${projectId})`),
+    });
+    expect((yield* settings.getSettings).disabledAgentMcpServers).toEqual([]);
+  }).pipe(
+    Effect.provide(
+      layerEnvironment({
+        settings: {
+          mcpServers: { docs: { enabled: true, transport } },
+          projectSettingsOverrides: {
+            [projectId]: {
+              defaultAutoPull: false,
+              mcpServers: { notes: { enabled: true, transport } },
+            },
+          },
+        },
+      }),
+    ),
+  );
+});
+
+it.effect("t3_mcp_servers_read lists what failed to start without the agent's own words", () => {
+  const claude = ProviderInstanceId.make("claude");
+  const provider: ServerProvider = {
+    instanceId: claude,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    displayName: "Claude",
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "unknown" },
+    checkedAt: "2026-10-18T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    for (const [name, error] of [
+      ["docs", "connect ECONNREFUSED https://docs.example/?token=s3cret"],
+      ["telegram", "spawn failed: ENOENT"],
+    ] as const) {
+      yield* sessions.reportStartup(threadId, claude, name, { canDisable: true, error });
+    }
+    const result = yield* toolkit
+      .handle("t3_mcp_servers_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toEqual({
+      servers: {},
+      agentServersOff: ["telegram"],
+      warnings: [
+        {
+          name: "docs",
+          instanceId: claude,
+          provider: "Claude",
+          definedBy: "agent",
+          projectId: null,
+          failedAt: "1970-01-01T00:00:00.000Z",
+          message: "The connection was refused.",
+        },
+      ],
+    });
+  }).pipe(
+    Effect.provide(
+      layerEnvironment({
+        settings: { disabledAgentMcpServers: ["telegram"] },
+        providers: [provider],
+      }),
+    ),
+  );
+});
 
 const readEnvironment = Effect.gen(function* () {
   const toolkit = yield* EnvironmentToolkit;
