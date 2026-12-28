@@ -2,7 +2,7 @@ import { accountEmail } from "@t3tools/client-runtime/providerQuota";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { useMessages } from "gt-react";
-import { ArrowUpCircleIcon } from "lucide-react";
+import { ArrowUpCircleIcon, InfoIcon } from "lucide-react";
 
 import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
 import { cn } from "../../lib/utils";
@@ -56,6 +56,8 @@ export function ProviderInstanceRow({
   const plan = version.progress === null ? summary.account : undefined;
   const versionWarning = version.problem !== null || hasCompatibilityWarning;
   const versionNotice = version.problem ?? version.advisory?.title;
+  const VersionIcon =
+    version.problem === null && version.advisory?.checkFailed ? InfoIcon : ArrowUpCircleIcon;
 
   const email = accountEmail(provider);
   const broadcasting = useBroadcastModeEnabled();
@@ -91,7 +93,7 @@ export function ProviderInstanceRow({
           </span>
           {versionNotice ? (
             <>
-              <ArrowUpCircleIcon
+              <VersionIcon
                 aria-hidden
                 className={cn(
                   "size-3.5 shrink-0 self-center",

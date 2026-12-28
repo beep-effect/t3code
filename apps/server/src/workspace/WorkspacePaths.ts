@@ -106,7 +106,10 @@ export class WorkspacePaths extends Context.Service<
   {
     readonly normalizeWorkspaceRoot: (
       workspaceRoot: string,
-      options?: { readonly createIfMissing?: boolean },
+      options?: {
+        readonly createIfMissing?: boolean;
+        readonly onStat?: (info: FileSystem.File.Info) => void;
+      },
     ) => Effect.Effect<
       string,
       | WorkspaceRootNotExistsError
@@ -196,7 +199,7 @@ const make = Effect.gen(function* () {
   // Untraced: a caller that expects a missing folder catches it, and must not leave a failed span.
   const normalizeWorkspaceRoot = Effect.fnUntraced(function* (
     workspaceRoot: string,
-    options?: { readonly createIfMissing?: boolean },
+    options?: Parameters<WorkspacePaths["Service"]["normalizeWorkspaceRoot"]>[1],
   ) {
     const normalizedWorkspaceRoot = path.resolve(
       expandHomePath(workspaceRoot, yield* HostProcess.HomeDirectory),
@@ -235,6 +238,7 @@ const make = Effect.gen(function* () {
         normalizedWorkspaceRoot,
       });
     }
+    options?.onStat?.(workspaceStat);
     return normalizedWorkspaceRoot;
   });
 

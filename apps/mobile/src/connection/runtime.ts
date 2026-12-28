@@ -62,7 +62,10 @@ const layerProvidedClientConnection = layerClientState.pipe(
       ...serverConfigOptions,
       // Allow a busy host to miss its 20s idle heartbeat while loading a thread.
       ...(Platform.OS === "android" ? { busyHostTimeout: "35 seconds" as const } : {}),
+      // Halves idle pings.
       pingInterval: "10 seconds",
+      // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
+      pingTimeout: "20 seconds",
     }),
   ),
   Layer.provideMerge(

@@ -36,7 +36,7 @@ import {
 } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
-import { notificationLinkFromBody } from "./notificationLinks.ts";
+import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
 import {
   getTabSplitController,
@@ -412,6 +412,19 @@ export function openAppLink(link: AppLink): void {
     case "chats":
       container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
       return;
+    case "wrapped":
+      if (hasTab("UsageTab")) {
+        openTabDetail("UsageTab", "Wrapped");
+      } else {
+        // Usage hidden or in overflow has no tab route. It opens under Settings, as `usage` does.
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowUsage" },
+          [{ name: "Wrapped" }],
+          (route) => route.name === "Wrapped",
+        );
+      }
+      return;
     case "usage":
       if (hasTab("UsageTab")) {
         container.navigate("Tabs", { screen: "UsageTab" });
@@ -704,11 +717,8 @@ export function recordRootNavigationState(): void {
     if (changed) appAtomRegistry.set(selectedSplitDetailsAtom, nextMap);
   }
 
-  const onScreen =
-    route?.name === "Thread" && threadRef !== null
-      ? `/threads/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
-      : undefined;
-  t3Platform().setForegroundSuppressedDeepLink(onScreen);
+  const activeRoutes = tabs?.routes[tabs.index ?? 0]?.state?.routes ?? [];
+  t3Platform().setForegroundSuppressedDeepLink(threadDeepLinkOnScreen(activeRoutes));
 
   resolvePendingNewTaskPromptLink(promptLinkNav);
   resolvePendingThreadPromptLink(isThreadOnActiveStack);

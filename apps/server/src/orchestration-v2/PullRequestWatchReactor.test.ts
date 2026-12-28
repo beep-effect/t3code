@@ -347,7 +347,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.deepEqual(yield* watchOf, { ...started, requestedAt });
 
       // A read from before the repeated request does not drop it.
-      const recorded = { ...started, headSha: "abc123", failedChecks: ["lint"], wakes: 1 };
+      const recorded = {
+        ...started,
+        headSha: "abc123",
+        failedChecks: ["lint"],
+        failedAttemptIds: ["7"],
+        wakes: 1,
+      };
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
         commandId: CommandId.make("pr-watch-record"),
@@ -413,6 +419,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         watching: true,
       });
       assert.isTrue((yield* watchOf)?.checksPending);
+      assert.deepEqual((yield* watchOf)?.failedAttemptIds, ["7"]);
     }),
   );
 
@@ -999,7 +1006,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           { name: "lint", status: "pending", description: null, url: null, required: true },
         ];
         let headSha = "aaaaaaaaaa";
-        let fingerprints = 0;
+        let status = "pending";
         const events = yield* Queue.unbounded<void>();
         const following = yield* Deferred.make<void>();
         const detailReads = yield* Queue.unbounded<void>();
@@ -1031,9 +1038,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 reviewThreads: [],
                 commits: [],
               }),
-            // A fresh fingerprint every time, so every pass reads the detail.
-            watchFingerprint: () =>
-              Effect.sync(() => ({ status: String(++fingerprints), remarks: "" })),
+            watchFingerprint: () => Effect.succeed({ status, remarks: "", checksTruncated: true }),
             invalidate: () => Effect.void,
             changes: () =>
               Effect.gen(function* () {
@@ -1080,13 +1085,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         assert.deepEqual(feedStreamLanes, [true, true]);
         yield* Queue.take(detailReads);
 
-        checks = [
-          { name: "lint", status: "failure", description: null, url: null, required: true },
-        ];
+        const lint = {
+          name: "lint",
+          status: "failure" as const,
+          description: null,
+          required: true,
+        };
+        checks = [{ ...lint, attemptId: "CR_7", url: null }];
+        status = "failed";
         yield* Queue.offer(events, undefined);
         // The clock never moves, so no sweep can be the one that reads the failure.
         yield* Queue.take(detailReads);
-        // Nothing new: this read must compare against the watch the last one recorded.
+        // Another change forces a read, but the watch already knows about the failure.
+        status = "failed and another check passed";
         yield* Queue.offer(events, undefined);
         yield* Queue.take(detailReads);
         // A sweep waits for the change read in flight.
@@ -1095,6 +1106,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         const woken = yield* wakes;
         assert.lengthOf(woken, 1);
         assert.include(woken[0]!.notification?.summary ?? "", "failed");
+
+        // A failed retry outside the first page leaves the fingerprint unchanged.
+        checks = [{ ...lint, attemptId: "CR_8", url: null }];
+        yield* TestClock.adjust("12 minutes");
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.equal(yield* Queue.size(detailReads), 1);
+        assert.lengthOf(yield* wakes, 2);
 
         // The push triggers an immediate read, but the host still serves the previous
         // commit and now reports its checks passing.
@@ -1121,7 +1140,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           (thread) => thread?.pullRequests?.[0]?.watch,
         );
         assert.isUndefined((yield* watch)?.checksPending);
-        assert.lengthOf(yield* wakes, 1);
+        assert.lengthOf(yield* wakes, 2);
 
         headSha = "bbbbbbbbbb";
         checks = [
@@ -1451,7 +1470,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
-  it.effect("combines new approvals behind a busy turn only for the same watched head", () =>
+  it.effect("batches approvals and failures separately per watched head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { threadId, key } = yield* createWatchedThread("approval-batches");
@@ -1463,7 +1482,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeServices.layer,
             NodeCrypto.layer,
             layerWatchSource({
-              watchFingerprint: () => Effect.succeed({ status: headSha, remarks: "" }),
+              watchFingerprint: () =>
+                Effect.succeed({ status: JSON.stringify([headSha, checks]), remarks: "" }),
               detail: () =>
                 Effect.sync(() => ({
                   ...watchedPullRequestDetail({
@@ -1523,6 +1543,53 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.lengthOf(pushed, 3);
       assert.include(pushed[2]!.text, "Deploy");
       assert.notInclude(pushed[2]!.text, "Preview");
+
+      const failure = (name: string, attemptId: string) => ({
+        name,
+        status: "failure" as const,
+        description: null,
+        attemptId,
+        url: `https://github.com/o/r/actions/runs/1/job/${attemptId}`,
+      });
+      const pendingJob = { ...approval("Deploy"), status: "pending" as const };
+      checks = [failure("Lint", "1"), pendingJob];
+      yield* reactor.sweep;
+      checks = [failure("Lint", "1"), failure("Test", "2"), pendingJob];
+      yield* reactor.sweep;
+      const red = yield* notices;
+      assert.lengthOf(red, 4);
+      assert.deepEqual(red.slice(0, 3), pushed);
+      assert.include(red[3]!.text, "/job/1");
+      assert.include(red[3]!.text, "/job/2");
+
+      const others = [
+        { ...approval("Lint"), status: "failure" as const, url: "https://ci.example/lint" },
+        ...Array.from({ length: 9 }, (_, i) => failure(`Job ${i}`, String(60 + i))),
+      ];
+      checks = [...others, failure("Lint", "3"), failure("Test", "2"), pendingJob];
+      yield* reactor.sweep;
+      checks = [...others, failure("Lint", "4"), failure("Test", "2"), pendingJob];
+      yield* reactor.sweep;
+      // The final read must keep the recent retry above the cutoff even in host order.
+      checks = [...others, failure("Lint", "4"), { ...pendingJob, status: "success" }];
+      yield* reactor.sweep;
+      const retried = yield* notices;
+      assert.lengthOf(retried, 4);
+      assert.include(retried[3]!.text, "1 passed, 11 still failing");
+      assert.include(retried[3]!.text, "/job/4");
+      assert.include(retried[3]!.text, "/job/68");
+      assert.notInclude(retried[3]!.text, "https://ci.example/lint");
+      assert.include(retried[3]!.text, "and 1 more");
+      assert.notInclude(retried[3]!.text, "/job/3");
+      assert.notInclude(retried[3]!.text, "/job/2");
+
+      headSha = "cccccccccc";
+      checks = [failure("Deploy", "5")];
+      yield* reactor.sweep;
+      const next = yield* notices;
+      assert.lengthOf(next, 5);
+      assert.include(next[4]!.text, "/job/5");
+      assert.notInclude(next[4]!.text, "/job/4");
     }),
   );
 
@@ -1777,6 +1844,67 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           (message) => message.notification?.summary === `#7: ${state}, stopped watching`,
         );
         assert.equal(wake?.text.includes("t3_thread_organize"), advises);
+      }),
+  );
+
+  it.effect.each(["left on", "turned off and on"] as const)(
+    "tells the agent a push got no checks after checks ran, with the watch %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { threadId, key } = yield* createWatchedThread(
+          `no-checks-${mode.replaceAll(" ", "-")}`,
+        );
+        const detail = watchedPullRequestDetail({
+          projectId: ProjectId.make(`${threadId}-project`),
+          number: key.number,
+          at: "2026-10-02T12:00:00.000Z",
+        });
+        let pushed = false;
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerWatchSource({
+                detail: () =>
+                  Effect.sync(() => ({
+                    ...detail,
+                    capabilities: { ...detail.capabilities, checksAlwaysReport: false },
+                    headSha: pushed ? "def5678abc" : detail.headSha,
+                    checks: pushed
+                      ? []
+                      : [{ name: "ci", status: "pending" as const, description: null, url: null }],
+                  })),
+              }),
+            ),
+          ),
+        );
+
+        yield* reactor.sweep;
+        pushed = true;
+        yield* TestClock.adjust("1 minute");
+        yield* reactor.sweep;
+        if (mode === "turned off and on") {
+          for (const watching of [false, true]) {
+            yield* TestClock.adjust("1 millis");
+            yield* orchestrator.dispatch({
+              type: "thread.pull-request.watch",
+              commandId: CommandId.make(`${threadId}-watching-${watching}`),
+              threadId,
+              ...key,
+              watching,
+            });
+          }
+        }
+        yield* TestClock.adjust("16 minutes");
+        yield* reactor.sweep;
+
+        const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        assert.lengthOf(
+          messages.filter((message) => message.text.includes("No checks")),
+          1,
+        );
       }),
   );
 
