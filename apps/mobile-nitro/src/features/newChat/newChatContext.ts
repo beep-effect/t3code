@@ -19,7 +19,7 @@ import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import {
   defaultNewThreadModel,
-  defaultWorkspaceMode,
+  defaultWorkspaceModeAtom,
   type NewChatDraft,
   projectSettingsOf,
 } from "../../state/newChat.ts";
@@ -41,6 +41,9 @@ const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
 );
 
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
+const NO_PROJECT_WORKSPACE_MODE = Atom.make("local" as const).pipe(
+  Atom.withLabel("nitro:new-chat:no-project-workspace-mode"),
+);
 
 /** Every enabled environment, as apps/mobile's new task offers; an offline one queues the thread. */
 export const newChatTargetsAtom = Atom.make((get) =>
@@ -193,10 +196,15 @@ export function useNewChatContext(draft: NewChatDraft) {
     providerWorksRemotely(
       config?.providers.find((provider) => provider.instanceId === modelSelection?.instanceId),
     );
+  const defaultWorkspaceMode = useAtomValue(
+    project === null
+      ? NO_PROJECT_WORKSPACE_MODE
+      : defaultWorkspaceModeAtom(project.environmentId)(project.id),
+  );
   const workspaceMode = worksRemotely
     ? "worktree"
     : canWorktree
-      ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+      ? (draft.workspaceMode ?? defaultWorkspaceMode)
       : "local";
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;

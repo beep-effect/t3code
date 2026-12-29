@@ -25,6 +25,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   slug: string;
   name: string;
   subProvider?: string | undefined;
+  /** Off under a heading that already names the sub-provider. */
+  showSubProvider: boolean;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
@@ -73,6 +75,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         disabled && "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
       )}
     >
+      {/* The logo names the provider; only a sub-provider needs a second line. */}
       <ProviderInstanceIcon
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
@@ -91,12 +94,14 @@ export const ModelListRow = memo(function ModelListRow(props: {
           <div
             className={cn(
               "min-w-0 text-sm font-normal leading-snug",
-              props.showAccount ? "whitespace-normal wrap-anywhere text-pretty" : "truncate",
+              props.showAccount
+                ? "whitespace-normal wrap-anywhere text-pretty"
+                : "line-clamp-2 wrap-break-word",
             )}
             // Names the row in full on hover only when it is cut off.
             onPointerEnter={(event) => {
               const name = event.currentTarget;
-              name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
+              name.title = name.scrollHeight > name.clientHeight ? getDisplayModelName(model) : "";
             }}
           >
             {getDisplayModelName(model)}
@@ -107,14 +112,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
               </span>
             ) : null}
             {/* The logo is decorative, so name the provider for screen readers. */}
-            <span className="sr-only">, {props.providerDisplayName}</span>
+            <span className="sr-only">
+              , {props.providerDisplayName}
+              {props.subProvider && !props.showSubProvider ? `, ${props.subProvider}` : null}
+            </span>
           </div>
           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
-          {props.subProvider ? (
-            <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
-              {props.subProvider}
-            </span>
-          ) : null}
           {props.showNewBadge ? (
             <span
               className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
@@ -129,6 +132,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
             </Badge>
           ) : null}
         </div>
+        {props.showSubProvider && props.subProvider ? (
+          <div dir="auto" className="truncate text-xs leading-snug text-muted-foreground/70">
+            {props.subProvider}
+          </div>
+        ) : null}
         {props.notice ? (
           <div
             className="mt-1 text-xs font-normal leading-snug text-muted-foreground wrap-break-word"
