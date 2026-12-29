@@ -269,7 +269,7 @@ const webProbeCacheKey = (raw: string): string => {
   return url.href;
 };
 
-const normalizeConfiguredUrls = (urls: ReadonlyArray<string>): ReadonlyArray<string> => [
+export const normalizeConfiguredUrls = (urls: ReadonlyArray<string>): ReadonlyArray<string> => [
   ...new Set(
     urls
       .slice(0, CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS)
@@ -1793,7 +1793,6 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const terminated = yield* Effect.forEach(groups, (group) =>
       Effect.result(terminateGroup(group)).pipe(Effect.map((result) => ({ group, result }))),
     );
-    const failure = terminated.find(({ result }) => Result.isFailure(result))?.result;
     // While one of a group's original members is still in it, the group has not been reused,
     // so SIGKILL goes only to a job that ignored SIGTERM.
     const members = [...table.values()].filter((row) =>
@@ -1817,10 +1816,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       yield* Effect.sleep(STOP_POLL_INTERVAL);
       running = yield* runningGroups;
     }
-    yield* Effect.forEach(new Set(running), (group) => signalGroup(group, "SIGKILL"), {
-      discard: true,
-    });
-    if (failure !== undefined && Result.isFailure(failure)) return yield* failure.failure;
+    const killed = yield* Effect.forEach(new Set(running), (group) =>
+      Effect.result(signalGroup(group, "SIGKILL")),
+    );
+    const failure = [...terminated.map(({ result }) => result), ...killed].find(Result.isFailure);
+    if (failure !== undefined) return yield* failure.failure;
   });
 
   const stopServer: PortDiscovery["Service"]["stopServer"] = (input, selectProcesses) =>

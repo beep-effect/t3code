@@ -5868,7 +5868,6 @@
   "df16ec348abc57fe": ["Przekierowano na :", ["port"]],
   "98eecbc71bc491aa": "Główny port nieznany",
   "5ed5ac84b38692fb": ["uruchomiony przez czat boczny ", ["title"]],
-  "6c1efde3bf6c16f0": ["uruchomiony przez krok przepływu pracy ", ["title"]],
   "7f655c72e80cb275": ["uruchomiony przez subagenta ", ["title"]],
   "783380bc0db48ba3": [["count", "plural", { "one": [["count"], " port"], "few": [["count"], " porty"], "many": [["count"], " portów"], "other": [["count"], " portu"] }]],
   "a25164ecde4fe511": [["count", "plural", { "one": [["count"], " dodatkowy port"], "few": [["count"], " dodatkowe porty"], "many": [["count"], " dodatkowych portów"], "other": [["count"], " dodatkowego portu"] }]],

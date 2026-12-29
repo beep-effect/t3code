@@ -51,12 +51,23 @@ const RECENT_MILLIS = Duration.toMillis(Duration.seconds(30));
 const NAME_MAX_LENGTH = 80;
 const MAX_THREAD_DEPTH = 16;
 
+const SERVICE_MANAGER = /^(?:systemd|launchd|init)$/;
 /**
  * Processes a server can run under without being part of it: an agent CLI another agent's command
  * started, a terminal multiplexer, and the user's service manager, which adopts orphans.
  */
-const BOUNDARY_COMMAND =
-  /^(?:claude|codex|cursor-agent|opencode|gemini|grok|agy|kiro-cli|copilot|junie|tmux|screen|SCREEN|systemd|launchd)$/;
+const BOUNDARY_COMMANDS = [
+  SERVICE_MANAGER,
+  /^(?:claude|codex|cursor-agent|agent|opencode|gemini|grok|agy|kiro-cli|copilot|junie|pi|muse|fx|amp)$/,
+  /^(?:claude-code|gemini-cli|pi-coding-agent|opencode-ai)$/,
+  /^(?:tmux|screen|SCREEN|zellij|dtach|abduco|sshd)$/,
+];
+
+const isBoundary = (command: string | null): boolean => {
+  // An npm-installed CLI is known by its package, as in `@openai/codex`.
+  const name = command?.replace(/^@[^/]+\//, "") ?? "";
+  return BOUNDARY_COMMANDS.some((pattern) => pattern.test(name));
+};
 
 interface AppGroup {
   readonly servers: Array.NonEmptyReadonlyArray<DiscoveredLocalServer>;
@@ -93,8 +104,27 @@ const single = <A>(values: Iterable<A | null | undefined>): A | null => {
 };
 
 /**
- * `pid` and the ancestors belonging to the same start, nearest first. It ends below the agent CLI
- * or shell this server started, whose group stopping never signals.
+ * What another T3 Code started for its thread: an agent CLI or a terminal's shell, under any name.
+ * Its parent lacks the thread's variable. An orphan's parent does too, but is the service manager.
+ */
+const isThreadRoot = (
+  processes: LocalServerProcesses.ServerProcesses,
+  process: LocalServerProcesses.ServerProcess,
+  guardedGroups: HashSet.HashSet<number>,
+): boolean => {
+  if (process.threadId === null || process.ppid <= 1) return false;
+  const parent = processOf(processes, process.ppid);
+  if (parent === undefined) return true;
+  return (
+    parent.threadId !== process.threadId &&
+    !HashSet.has(guardedGroups, parent.pgid) &&
+    !SERVICE_MANAGER.test(parent.command ?? "")
+  );
+};
+
+/**
+ * `pid` and the ancestors belonging to the same start, nearest first. It ends below anything that
+ * can hold other work: an agent CLI, a terminal multiplexer or a shell someone types into.
  */
 const startChain = (
   processes: LocalServerProcesses.ServerProcesses,
@@ -108,8 +138,10 @@ const startChain = (
   while (
     parent !== undefined &&
     !HashSet.has(guardedGroups, parent.pgid) &&
-    !BOUNDARY_COMMAND.test(parent.command ?? "") &&
+    !isBoundary(parent.command) &&
     !parent.isPortlessProxy &&
+    !parent.isInteractiveShell &&
+    !isThreadRoot(processes, parent, guardedGroups) &&
     parent.threadId === listener.threadId &&
     !chain.includes(parent.pid)
   ) {
@@ -255,6 +287,7 @@ const describeApp = (
   app: AppGroup,
   processes: LocalServerProcesses.ServerProcesses,
   owner: AppOwner | null,
+  configuredUrls: HashSet.HashSet<string>,
   now: number,
 ): LocalServerApp => {
   const ports = Array.dedupe(app.servers.map(({ port }) => port)).toSorted((a, b) => a - b);
@@ -264,7 +297,11 @@ const describeApp = (
       return port != null && ports.includes(port) ? port : null;
     }),
   );
-  const mainPort = declaredPort ?? (ports.length === 1 ? ports[0]! : null);
+  // The project's own preview URL says which port is its page.
+  const configuredPort = single(
+    app.servers.map(({ url, port }) => (HashSet.has(configuredUrls, url) ? port : null)),
+  );
+  const mainPort = configuredPort ?? declaredPort ?? (ports.length === 1 ? ports[0]! : null);
   const startedAtMillis = (server: DiscoveredLocalServer) =>
     processOf(processes, server.pid)?.startedAtMillis ?? null;
   const starts = app.servers.map(startedAtMillis).filter((start) => start !== null);
@@ -301,11 +338,7 @@ const describeApp = (
 };
 
 const startedByKind = ({ lineage }: OrchestrationV2AppThread) =>
-  lineage.sideChat === true
-    ? ("side-chat" as const)
-    : lineage.workflowStep === true
-      ? ("workflow-step" as const)
-      : ("subagent" as const);
+  lineage.sideChat === true ? ("side-chat" as const) : ("subagent" as const);
 
 const make = Effect.gen(function* () {
   const portDiscovery = yield* PortScanner.PortDiscovery;
@@ -370,7 +403,10 @@ const make = Effect.gen(function* () {
   });
 
   // Runs on every poll, so it and the thread lookups below it are not traced.
-  const describe = Effect.fnUntraced(function* (servers: ReadonlyArray<DiscoveredLocalServer>) {
+  const describe = Effect.fnUntraced(function* (
+    servers: ReadonlyArray<DiscoveredLocalServer>,
+    configuredUrls: HashSet.HashSet<string>,
+  ) {
     const { processes, apps } = yield* group(servers);
     const threadIds = Array.dedupe(
       apps.flatMap(({ threadId }) => (threadId === null ? [] : [threadId])),
@@ -393,6 +429,7 @@ const make = Effect.gen(function* () {
         app,
         processes,
         app.threadId === null ? null : Option.getOrNull(HashMap.get(owners, app.threadId)),
+        configuredUrls,
         now,
       ),
     );
@@ -404,8 +441,11 @@ const make = Effect.gen(function* () {
         const sent = yield* Ref.make<
           Pick<DiscoveredLocalServerList, "servers" | "apps"> | undefined
         >(undefined);
+        const normalizedUrls = HashSet.fromIterable(
+          PortScanner.normalizeConfiguredUrls(configuredUrls),
+        );
         const offer = Effect.fnUntraced(function* (servers: ReadonlyArray<DiscoveredLocalServer>) {
-          const next = { servers, apps: yield* describe(servers) };
+          const next = { servers, apps: yield* describe(servers, normalizedUrls) };
           if (Equal.equals(yield* Ref.getAndSet(sent, next), next)) return;
           yield* Queue.offer(queue, {
             ...next,

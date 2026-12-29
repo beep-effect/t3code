@@ -42,7 +42,7 @@ const servers = Array.from({ length: 10 }, (_, index): LocalServerApp => ({
   name: `app-${index}`,
   nameSource: "folder",
   mainPort: 3000 + index,
-  otherPorts: [],
+  otherPorts: index === 0 ? [46000] : [],
   url: `http://localhost:${3000 + index}`,
   owner: {
     threadId: ThreadId.make("a"),
@@ -148,6 +148,14 @@ it("opens a remote server in the system browser through the forward a modified c
   await vi.waitFor(() =>
     expect(mocks.shell.openExternal).toHaveBeenCalledWith("http://localhost:45000/"),
   );
+});
+
+it("forwards an app's other ports too", async () => {
+  setup();
+  await using _screen = await render(panel("c"));
+  await page.getByRole("button", { name: "1 more port" }).click();
+  const forward = page.getByRole("button", { name: "Forward localhost:46000 to this machine" });
+  await expect.element(forward).toBeVisible();
 });
 
 it("skips re-renders on unrelated environment config updates when servers are listed", async () => {

@@ -37,6 +37,8 @@ export interface ServerProcess {
   /** What it runs, such as `vite` or `serve.py`. */
   readonly command: string | null;
   readonly isPortlessProxy: boolean;
+  /** A shell reading commands from a person or an agent, not running one it was started with. */
+  readonly isInteractiveShell: boolean;
 }
 
 export type ServerProcesses = HashMap.HashMap<number, ServerProcess>;
@@ -61,6 +63,7 @@ interface ProcessStat {
 }
 
 const COMMAND_TIMEOUT = Duration.seconds(5);
+const MAC_PROCESS_TABLE_TTL = Duration.seconds(1);
 const COMMAND_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 /** `/proc` reports start times in USER_HZ, which Linux fixes at 100 for user space. */
 const PROC_TICK_MILLIS = 10;
@@ -73,18 +76,44 @@ const NO_DETAILS: ProcessDetails = {
   cwd: null,
   command: null,
   isPortlessProxy: false,
+  isInteractiveShell: false,
 };
 
 const INTERPRETER = /^(?:node|nodejs|bun|bun\.native|deno|python[\d.]*|ruby|perl|java|tsx)$/;
 const INLINE_CODE_FLAGS = HashSet.make("-e", "-c", "-p", "--eval", "--print");
+/** Interpreter options whose value is the next argument, which is not the script. */
+const VALUE_FLAGS = HashSet.make(
+  "-r",
+  "--require",
+  "--import",
+  "--loader",
+  "--experimental-loader",
+  "--preload",
+  "--conditions",
+  "-C",
+  "--cwd",
+  "--config",
+  "--env-file",
+  "--tsconfig",
+  "-W",
+  "-X",
+  "-cp",
+  "-classpath",
+  "--class-path",
+  "--module-path",
+);
+const SUBCOMMAND = /^(?:bun run|deno run|deno serve|tsx watch)$/;
 const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?|py|rb|pl|php|jar|sh)$/;
 const SAFE_LABEL = /^[@\w][\w@.:+-]{0,63}$/;
+const SHELL = /^(?:ba|z|fi|da|k|mk|a|c|tc)?sh$|^nu$|^xonsh$/;
+const SHELL_VALUE_FLAGS = HashSet.make("-o", "+o", "-O", "+O", "--rcfile", "--init-file");
 
 const basename = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
 /**
  * A short name for a command line. Arguments can hold secrets, so only a script's file name, a
- * package's name or a package script's name is ever taken from them.
+ * package's name or a package script's name is ever taken from them, and nothing after the first
+ * argument that is not an option.
  */
 export const commandLabel = (argv: ReadonlyArray<string>): string | null => {
   // Setting a process title replaces the arguments with one free-form string.
@@ -92,30 +121,57 @@ export const commandLabel = (argv: ReadonlyArray<string>): string | null => {
   const safeExecutable = SAFE_LABEL.test(executable) ? executable : null;
   if (safeExecutable === null || !INTERPRETER.test(safeExecutable)) return safeExecutable;
   const program = safeExecutable.replace(/\.native$/, "");
+  let subcommand: string | null = null;
+  let afterFlag = false;
   for (let index = 1; index < argv.length; index += 1) {
     const argument = argv[index]!;
-    if (INLINE_CODE_FLAGS.pipe(HashSet.has(argument))) return program;
+    if (HashSet.has(INLINE_CODE_FLAGS, argument)) return program;
     if (argument === "-m") {
       const module = argv[index + 1] ?? "";
       return SAFE_LABEL.test(module) ? module : program;
     }
-    if (argument === "run") {
-      const script = argv[index + 1] ?? "";
-      if (!script.includes("/") && !SCRIPT_FILE.test(script)) {
-        return SAFE_LABEL.test(script) ? `${program} run ${script}` : program;
-      }
+    if (HashSet.has(VALUE_FLAGS, argument)) {
+      index += 1;
       continue;
     }
-    if (argument.startsWith("-") || argument.includes("://")) continue;
-    if (!argument.includes("/") && !SCRIPT_FILE.test(argument)) continue;
+    if (argument.startsWith("-")) {
+      afterFlag = !argument.includes("=");
+      continue;
+    }
+    if (subcommand === null && SUBCOMMAND.test(`${program} ${argument}`)) {
+      subcommand = argument;
+      afterFlag = false;
+      continue;
+    }
+    if (argument.includes("://")) return program;
     const installed = /^.*\/node_modules\/(?:\.bin\/)?((?:@[^/]+\/)?[^/]+)/.exec(argument)?.[1];
     if (installed !== undefined && /^(?:@[\w.-]+\/)?[\w.-]{1,64}$/.test(installed)) {
       return installed;
     }
     const file = basename(argument);
-    return SAFE_LABEL.test(file) ? file : program;
+    if (!SAFE_LABEL.test(file)) return program;
+    if (SCRIPT_FILE.test(file)) return file;
+    // Without a script's extension it can be the value of the option before it.
+    if (afterFlag) return program;
+    if (argument.includes("/")) return file;
+    return subcommand === "run" ? `${program} run ${file}` : program;
   }
   return program;
+};
+
+export const isInteractiveShell = (argv: ReadonlyArray<string>): boolean => {
+  // A login shell's name starts with a dash.
+  if (!SHELL.test(basename(argv[0] ?? "").replace(/^-/, ""))) return false;
+  for (let index = 1; index < argv.length; index += 1) {
+    const argument = argv[index]!;
+    if (argument === "") continue;
+    if (HashSet.has(SHELL_VALUE_FLAGS, argument)) index += 1;
+    // `-s` reads commands from its input, and what follows are only their arguments.
+    else if (/^-[A-Za-z]*s/.test(argument)) return true;
+    else if (/^-[A-Za-z]*c/.test(argument) || argument.startsWith("--command")) return false;
+    else if (!/^[-+]/.test(argument)) return false;
+  }
+  return true;
 };
 
 const parseDetails = (
@@ -138,6 +194,7 @@ const parseDetails = (
     command: commandLabel(argv),
     isPortlessProxy:
       argv.includes("proxy") && argv.some((argument) => /(?:^|\/)portless/.test(argument)),
+    isInteractiveShell: isInteractiveShell(argv),
   };
 };
 
@@ -241,7 +298,8 @@ const make = Effect.gen(function* () {
       .run({
         command,
         args,
-        env: { LC_ALL: "C" },
+        // `ps` prints start times without a zone, and they are read as UTC.
+        env: { LC_ALL: "C", TZ: "UTC0" },
         timeout: COMMAND_TIMEOUT,
         maxOutputBytes: COMMAND_MAX_OUTPUT_BYTES,
       })
@@ -249,6 +307,12 @@ const make = Effect.gen(function* () {
         Effect.map((result) => result.stdout),
         Effect.orElseSucceed(() => ""),
       );
+
+  // Each connected client asks once per scan, all at nearly the same time.
+  const macStats = yield* Effect.cachedWithTTL(
+    run("ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="]).pipe(Effect.map(parsePsStats)),
+    MAC_PROCESS_TABLE_TTL,
+  );
 
   const readProcDetails = (pid: number) => {
     const readEntries = (file: string) =>
@@ -281,14 +345,11 @@ const make = Effect.gen(function* () {
     // Windows has no process groups and only lists terminals' own servers.
     if (platform === "win32" || pids.length === 0) return HashMap.empty();
     const launcherPid = yield* processLauncher.currentPid;
-    const macStats =
-      platform === "linux"
-        ? null
-        : parsePsStats(yield* run("ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="]));
+    const table = platform === "linux" ? null : yield* macStats;
     const readStat = (pid: number) =>
-      macStats === null
+      table === null
         ? readProcStat(pid)
-        : Effect.succeed(Option.getOrNull(HashMap.get(macStats, pid)));
+        : Effect.succeed(Option.getOrNull(HashMap.get(table, pid)));
 
     let stats = HashMap.empty<number, ProcessStat>();
     let unread: ReadonlyArray<number> = pids;
@@ -311,7 +372,7 @@ const make = Effect.gen(function* () {
     const details =
       missing.length === 0
         ? []
-        : macStats === null
+        : table === null
           ? yield* Effect.forEach(missing, readProcDetails, { concurrency: 8 })
           : yield* readMacDetails(missing);
     const current = details.reduce(

@@ -50,13 +50,18 @@ export function LocalServerRow({
   const portsId = useId();
   const compact = density === "details";
   const { name, mainPort, owner, url } = app;
-  const [showsPorts, setShowsPorts] = useState(mainPort === null && url === null);
+  const [toggledPorts, setToggledPorts] = useState<boolean | null>(null);
   const ports = localServerPorts(app);
   const morePorts = app.otherPorts.length;
   const address =
     mainPort !== null ? `localhost:${mainPort}` : url !== null ? new URL(url).host : null;
   const detail = app.nameSource === "folder" ? app.folder : app.processName;
   const forward = mainPort === null ? undefined : actions.forwardOf(mainPort);
+  // A forward stays visible: it holds a port on this machine.
+  const showsPorts =
+    toggledPorts ??
+    ((mainPort === null && url === null) ||
+      app.otherPorts.some((port) => actions.forwardOf(port) !== undefined));
   const canStop = actions.canStop(app);
   const stopping = actions.isStopping(app);
   const externalClickLabel = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
@@ -66,7 +71,7 @@ export function LocalServerRow({
     // Like links: modified and middle clicks go to the system browser.
     const external = event.metaKey || event.ctrlKey || event.button === 1;
     if (external) event.preventDefault();
-    if (port === undefined && url === null) setShowsPorts((shown) => !shown);
+    if (port === undefined && url === null) setToggledPorts(!showsPorts);
     else void actions.open(app, { external, port });
   };
 
@@ -91,9 +96,7 @@ export function LocalServerRow({
       "startedBy",
       kind === "side-chat"
         ? gt`started by side chat ${{ title }}`
-        : kind === "workflow-step"
-          ? gt`started by workflow step ${{ title }}`
-          : gt`started by subagent ${{ title }}`,
+        : gt`started by subagent ${{ title }}`,
     ]);
   }
   if (showThread && owner?.threadTitle) {
@@ -179,7 +182,7 @@ export function LocalServerRow({
                     tone="muted"
                     aria-expanded={showsPorts}
                     aria-controls={portsId}
-                    onClick={() => setShowsPorts(!showsPorts)}
+                    onClick={() => setToggledPorts(!showsPorts)}
                   >
                     {mainPort === null
                       ? gt`${plural(
@@ -213,17 +216,19 @@ export function LocalServerRow({
               className="pointer-events-auto flex flex-wrap gap-1 pt-1"
             >
               {app.otherPorts.map((port) => (
-                <Button
-                  key={port}
-                  size="micro"
-                  variant="outline"
-                  aria-label={gt`Open localhost:${{ port }}`}
-                  disabled={!actions.canOpen}
-                  onClick={(event) => open(event, port)}
-                  onAuxClick={(event) => open(event, port)}
-                >
-                  {port}
-                </Button>
+                <span key={port} className="inline-flex items-center">
+                  <Button
+                    size="micro"
+                    variant="outline"
+                    aria-label={gt`Open localhost:${{ port }}`}
+                    disabled={!actions.canOpen}
+                    onClick={(event) => open(event, port)}
+                    onAuxClick={(event) => open(event, port)}
+                  >
+                    {port}
+                  </Button>
+                  {actions.canForward ? <ForwardButton port={port} actions={actions} /> : null}
+                </span>
               ))}
             </span>
           ) : null}
@@ -245,40 +250,7 @@ export function LocalServerRow({
             />
           ) : null}
           {actions.canForward && mainPort !== null ? (
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  size="icon-xs"
-                  variant="ghost"
-                  part="icon"
-                  aria-pressed={forward !== undefined}
-                  aria-label={
-                    forward
-                      ? gt`Stop forwarding localhost:${{ port: mainPort }}`
-                      : gt`Forward localhost:${{ port: mainPort }} to this machine`
-                  }
-                  disabled={actions.forwardingPort !== null}
-                  onClick={() => void actions.toggleForward(mainPort)}
-                />
-              }
-              label={
-                forward ? (
-                  <T>
-                    Forwarded to localhost:<Var>{forward.localPort}</Var> on this machine. Click to
-                    stop.
-                  </T>
-                ) : (
-                  <T>Forward to this machine, for any app here</T>
-                )
-              }
-              side="left"
-            >
-              {actions.forwardingPort === mainPort ? (
-                <Spinner aria-hidden size="xs" />
-              ) : (
-                <CableIcon aria-hidden className={cn("size-3.5", forward && "text-primary")} />
-              )}
-            </SharedTooltipTrigger>
+            <ForwardButton port={mainPort} actions={actions} />
           ) : null}
           {!canStop ? null : compact ? (
             <SharedTooltipTrigger
@@ -317,6 +289,52 @@ export function LocalServerRow({
         </div>
       </div>
     </div>
+  );
+}
+
+function ForwardButton({
+  port,
+  actions,
+}: {
+  readonly port: number;
+  readonly actions: LocalServerActions;
+}) {
+  const gt = useGT();
+  const forward = actions.forwardOf(port);
+  return (
+    <SharedTooltipTrigger
+      render={
+        <ThreadDetailsControl
+          size="icon-xs"
+          variant="ghost"
+          part="icon"
+          aria-pressed={forward !== undefined}
+          aria-label={
+            forward
+              ? gt`Stop forwarding localhost:${{ port: port }}`
+              : gt`Forward localhost:${{ port: port }} to this machine`
+          }
+          disabled={actions.forwardingPort !== null}
+          onClick={() => void actions.toggleForward(port)}
+        />
+      }
+      label={
+        forward ? (
+          <T>
+            Forwarded to localhost:<Var>{forward.localPort}</Var> on this machine. Click to stop.
+          </T>
+        ) : (
+          <T>Forward to this machine, for any app here</T>
+        )
+      }
+      side="left"
+    >
+      {actions.forwardingPort === port ? (
+        <Spinner aria-hidden size="xs" />
+      ) : (
+        <CableIcon aria-hidden className={cn("size-3.5", forward && "text-primary")} />
+      )}
+    </SharedTooltipTrigger>
   );
 }
 

@@ -5,7 +5,7 @@ import * as HashSet from "effect/HashSet";
 import { describe, expect, it } from "vite-plus/test";
 
 import { groupIntoApps, processesToStop } from "./LocalServerApps.ts";
-import { commandLabel, type ServerProcess } from "./LocalServerProcesses.ts";
+import { commandLabel, isInteractiveShell, type ServerProcess } from "./LocalServerProcesses.ts";
 
 const SERVER_PID = 100;
 
@@ -26,6 +26,7 @@ const row = (
   cwd: null,
   command: "node",
   isPortlessProxy: false,
+  isInteractiveShell: false,
   ...fields,
 });
 
@@ -143,6 +144,41 @@ describe("started apps", () => {
   });
 });
 
+describe("what can hold other work", () => {
+  it.each<readonly [string, ReadonlyArray<ServerProcess>]>([
+    [
+      "a shell nested in a terminal",
+      [
+        row(200, SERVER_PID, 200, { command: "zsh", isInteractiveShell: true }),
+        row(300, 200, 300, { command: "zsh", isInteractiveShell: true }),
+      ],
+    ],
+    ["an agent CLI known by its package", [cli, row(300, 200, 300, { command: "@openai/codex" })]],
+    ["a multiplexer running commands in its panes", [row(300, 1, 300, { command: "zellij" })]],
+    [
+      "whatever another T3 Code started for the thread",
+      [row(60, 1, 60, { threadId: null }), row(300, 60, 300, { command: "unknown" })],
+    ],
+  ])("is neither joined nor stopped: %s", (_name, holder) => {
+    const rows = [...holder, row(310, 300, 310), row(320, 300, 320)];
+    expect(group(rows, [listener(3000, 310), listener(4000, 320)])).toEqual([
+      { ports: [3000], stops: [310] },
+      { ports: [4000], stops: [320] },
+    ]);
+  });
+
+  it.each([
+    [["-zsh"], true],
+    [["bash", "--rcfile", "/tmp/nix-shell.rc"], true],
+    [["/bin/zsh", "-o", "nopromptsp", "-l"], true],
+    [["zsh", "-lc", "vite"], false],
+    [["bash", "-e", "dev.sh"], false],
+    [["node", "server.js"], false],
+  ])("reads whether %j is a shell someone types into", (argv, expected) => {
+    expect(isInteractiveShell(argv)).toBe(expected);
+  });
+});
+
 describe("commandLabel", () => {
   it.each([
     [["/usr/bin/node", "/app/node_modules/vite/bin/vite.js", "--port", "3000"], "vite"],
@@ -152,6 +188,10 @@ describe("commandLabel", () => {
     [["node", "-e", "connect('/secret.js')"], "node"],
     [["node", "--api-key", "secret", "https://host/secret"], "node"],
     [["postgres: writer secret"], "postgres"],
+    [["bun", "dev", "--token", "abc/secret"], "bun"],
+    [["java", "com.example.Main", "--password", "x/secret"], "java"],
+    [["deno", "run", "--allow-net", "server.ts"], "server.ts"],
+    [["node", "--require", "/app/node_modules/tsx/preflight.cjs", "server.ts"], "server.ts"],
   ])("takes no secret from %j", (argv, expected) => {
     expect(commandLabel(argv)).toBe(expected);
   });

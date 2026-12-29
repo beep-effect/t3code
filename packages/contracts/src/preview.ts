@@ -381,7 +381,7 @@ export const LocalServerApp = Schema.Struct({
       /** The unlisted thread that started it. */
       startedBy: Schema.NullOr(
         Schema.Struct({
-          kind: Schema.Literals(["subagent", "side-chat", "workflow-step"]),
+          kind: Schema.Literals(["subagent", "side-chat"]),
           threadId: ThreadId,
           title: Schema.String,
         }),
