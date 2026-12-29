@@ -1,11 +1,24 @@
+import { it as effectIt } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import { groupIntoApps, processesToStop, sharesGroup } from "./LocalServerApps.ts";
-import { commandLabel, isInteractiveShell, type ServerProcess } from "./LocalServerProcesses.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import {
+  commandLabel,
+  isInteractiveShell,
+  layer as processesLayer,
+  LocalServerProcesses,
+  type ServerProcess,
+} from "./LocalServerProcesses.ts";
 
 const SERVER_PID = 100;
 
@@ -236,6 +249,45 @@ describe("what can hold other work", () => {
   ])("reads whether %j is a shell someone types into", (argv, expected) => {
     expect(isInteractiveShell(argv)).toBe(expected);
   });
+});
+
+effectIt.effect("notices what a process became through exec", () => {
+  let current = { name: "bash", argv: ["bash", "-c", "node server.js & claude"] };
+  const fields = ["S", 1, 300, 300, 0, ...Array.from({ length: 14 }, () => 0), 5000];
+  const fileSystem = FileSystem.layerNoop({
+    readFileString: (path) =>
+      Effect.sync(() => {
+        if (path === "/proc/300/stat") return `300 (${current.name}) ${fields.join(" ")}`;
+        return path === "/proc/300/cmdline" ? current.argv.join("\0") : "";
+      }),
+    readLink: () => Effect.succeed("/"),
+  });
+  return Effect.gen(function* () {
+    const processes = yield* LocalServerProcesses;
+    const command = (options?: { readonly fresh: boolean }) =>
+      Effect.map(processes.read([300], options), (read) =>
+        Option.getOrNull(Option.map(HashMap.get(read, 300), (process) => process.command)),
+      );
+    expect(yield* command()).toBe("bash");
+    current = { name: "claude", argv: ["claude"] };
+    expect(yield* command()).toBe("claude");
+    // A program can keep the name the system knows it by.
+    current = { name: "claude", argv: ["codex"] };
+    expect(yield* command({ fresh: true })).toBe("codex");
+  }).pipe(
+    Effect.provide(
+      processesLayer.pipe(
+        Layer.provide([
+          fileSystem,
+          Layer.succeed(
+            ProcessRunner.ProcessRunner,
+            ProcessRunner.ProcessRunner.of({ run: () => Effect.die("unused on Linux") }),
+          ),
+          Layer.succeed(HostProcess.Platform, "linux"),
+        ]),
+      ),
+    ),
+  );
 });
 
 describe("commandLabel", () => {

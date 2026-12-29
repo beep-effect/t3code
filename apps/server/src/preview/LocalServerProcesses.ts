@@ -50,19 +50,25 @@ export type ServerProcesses = HashMap.HashMap<number, ServerProcess>;
 export class LocalServerProcesses extends Context.Service<
   LocalServerProcesses,
   {
-    /** `pids`, their ancestors below this server and the leaders of their process groups. Processes that cannot be read are left out. */
-    readonly read: (pids: ReadonlyArray<number>) => Effect.Effect<ServerProcesses>;
+    /**
+     * `pids`, their ancestors below this server and the leaders of their process groups. Processes
+     * that cannot be read are left out. `fresh` reads all of it now, for deciding what to stop.
+     */
+    readonly read: (
+      pids: ReadonlyArray<number>,
+      options?: { readonly fresh: boolean },
+    ) => Effect.Effect<ServerProcesses>;
   }
 >()("t3/preview/LocalServerProcesses") {}
 
-type ProcessDetails = Omit<ServerProcess, keyof Omit<ProcessStat, "started">>;
+type ProcessDetails = Omit<ServerProcess, keyof Omit<ProcessStat, "identity">>;
 
 interface ProcessStat {
   readonly pid: number;
   readonly ppid: number;
   readonly pgid: number;
-  /** Tells a reused pid apart. */
-  readonly started: string;
+  /** Tells apart a reused pid and, by its name, what a process became through `exec`. */
+  readonly identity: string;
   readonly startedAtMillis: number | null;
   readonly hasTerminal: boolean;
 }
@@ -223,7 +229,7 @@ const parseProcStat = (pid: number, raw: string, bootMillis: number | null): Pro
     pid,
     ppid,
     pgid,
-    started,
+    identity: `${started} ${raw.slice(raw.indexOf("(") + 1, raw.lastIndexOf(")"))}`,
     startedAtMillis: bootMillis === null ? null : bootMillis + Number(started) * PROC_TICK_MILLIS,
     hasTerminal: fields[4] !== "0",
   };
@@ -232,14 +238,14 @@ const parseProcStat = (pid: number, raw: string, bootMillis: number | null): Pro
 const parsePsStats = (raw: string): HashMap.HashMap<number, ProcessStat> =>
   HashMap.fromIterable(
     raw.split("\n").flatMap((line) => {
-      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
+      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+((?:\S+\s+){4}\S+)\s*(.*)$/.exec(line);
       if (!match) return [];
       const started = match[5]!;
       const stat: ProcessStat = {
         pid: Number(match[1]),
         ppid: Number(match[2]),
         pgid: Number(match[3]),
-        started,
+        identity: `${started} ${match[6]}`,
         startedAtMillis: Option.getOrNull(
           Option.map(DateTime.make(started), DateTime.toEpochMillis),
         ),
@@ -265,9 +271,9 @@ const make = Effect.gen(function* () {
   const processLauncher = yield* ProcessLauncher.ProcessLauncher;
   const platform = yield* HostProcess.Platform;
   const hostEnvironment = yield* HostProcess.Environment;
-  // What a process was started with does not change, so it is read once per process.
+  // What a process was started with only changes when it runs another program in its place.
   const detailsRef = yield* Ref.make(
-    HashMap.empty<number, { readonly started: string; readonly details: ProcessDetails }>(),
+    HashMap.empty<number, { readonly identity: string; readonly details: ProcessDetails }>(),
   );
 
   const withoutOwnVariables = (details: ProcessDetails): ProcessDetails => {
@@ -311,10 +317,10 @@ const make = Effect.gen(function* () {
       );
 
   // Each connected client asks once per scan, all at nearly the same time.
-  const macStats = yield* Effect.cachedWithTTL(
-    run("ps", ["-A", "-o", "pid=,ppid=,pgid=,tty=,lstart="]).pipe(Effect.map(parsePsStats)),
-    MAC_PROCESS_TABLE_TTL,
+  const readMacStats = run("ps", ["-A", "-o", "pid=,ppid=,pgid=,tty=,lstart=,ucomm="]).pipe(
+    Effect.map(parsePsStats),
   );
+  const macStats = yield* Effect.cachedWithTTL(readMacStats, MAC_PROCESS_TABLE_TTL);
 
   const readProcDetails = (pid: number) => {
     const readEntries = (file: string) =>
@@ -348,58 +354,64 @@ const make = Effect.gen(function* () {
   });
 
   // Runs on every poll, so it is not traced.
-  const read: LocalServerProcesses["Service"]["read"] = Effect.fnUntraced(function* (pids) {
-    // Windows has no process groups and only lists terminals' own servers.
-    if (platform === "win32" || pids.length === 0) return HashMap.empty();
-    const launcherPid = yield* processLauncher.currentPid;
-    const table = platform === "linux" ? null : yield* macStats;
-    const readStat = (pid: number) =>
-      table === null
-        ? readProcStat(pid)
-        : Effect.succeed(Option.getOrNull(HashMap.get(table, pid)));
+  const read: LocalServerProcesses["Service"]["read"] = Effect.fnUntraced(
+    function* (pids, options) {
+      // Windows has no process groups and only lists terminals' own servers.
+      if (platform === "win32" || pids.length === 0) return HashMap.empty();
+      const launcherPid = yield* processLauncher.currentPid;
+      const table = platform === "linux" ? null : yield* options?.fresh ? readMacStats : macStats;
+      const readStat = (pid: number) =>
+        table === null
+          ? readProcStat(pid)
+          : Effect.succeed(Option.getOrNull(HashMap.get(table, pid)));
 
-    let stats = HashMap.empty<number, ProcessStat>();
-    let unread: ReadonlyArray<number> = pids;
-    while (unread.length > 0) {
-      const found = (yield* Effect.forEach(unread, readStat, { concurrency: 8 })).filter(
-        (stat) => stat !== null,
-      );
-      for (const stat of found) stats = HashMap.set(stats, stat.pid, stat);
-      unread = Array.dedupe(found.flatMap((stat) => [stat.ppid, stat.pgid])).filter(
-        (pid) => pid > 1 && pid !== process.pid && pid !== launcherPid && !HashMap.has(stats, pid),
-      );
-    }
+      let stats = HashMap.empty<number, ProcessStat>();
+      let unread: ReadonlyArray<number> = pids;
+      while (unread.length > 0) {
+        const found = (yield* Effect.forEach(unread, readStat, { concurrency: 8 })).filter(
+          (stat) => stat !== null,
+        );
+        for (const stat of found) stats = HashMap.set(stats, stat.pid, stat);
+        unread = Array.dedupe(found.flatMap((stat) => [stat.ppid, stat.pgid])).filter(
+          (pid) =>
+            pid > 1 && pid !== process.pid && pid !== launcherPid && !HashMap.has(stats, pid),
+        );
+      }
 
-    const known = HashMap.filter(yield* Ref.get(detailsRef), (entry, pid) =>
-      Option.exists(HashMap.get(stats, pid), (stat) => stat.started === entry.started),
-    );
-    const missing = globalThis.Array.from(HashMap.keys(stats)).filter(
-      (pid) => !HashMap.has(known, pid),
-    );
-    const details =
-      missing.length === 0
-        ? []
-        : table === null
-          ? yield* Effect.forEach(missing, readProcDetails, { concurrency: 8 })
-          : yield* readMacDetails(missing);
-    const current = details.reduce(
-      (entries, [pid, entry]) =>
-        HashMap.set(entries, pid, {
-          started: HashMap.getUnsafe(stats, pid).started,
-          details: withoutOwnVariables(entry),
-        }),
-      known,
-    );
-    yield* Ref.set(detailsRef, current);
-    return HashMap.map(stats, ({ pid, ppid, pgid, startedAtMillis, hasTerminal }) => ({
-      pid,
-      ppid,
-      pgid,
-      startedAtMillis,
-      hasTerminal,
-      ...HashMap.getUnsafe(current, pid).details,
-    }));
-  });
+      const known = HashMap.filter(
+        yield* Ref.get(detailsRef),
+        (entry, pid) =>
+          !options?.fresh &&
+          Option.exists(HashMap.get(stats, pid), (stat) => stat.identity === entry.identity),
+      );
+      const missing = globalThis.Array.from(HashMap.keys(stats)).filter(
+        (pid) => !HashMap.has(known, pid),
+      );
+      const details =
+        missing.length === 0
+          ? []
+          : table === null
+            ? yield* Effect.forEach(missing, readProcDetails, { concurrency: 8 })
+            : yield* readMacDetails(missing);
+      const current = details.reduce(
+        (entries, [pid, entry]) =>
+          HashMap.set(entries, pid, {
+            identity: HashMap.getUnsafe(stats, pid).identity,
+            details: withoutOwnVariables(entry),
+          }),
+        known,
+      );
+      yield* Ref.set(detailsRef, current);
+      return HashMap.map(stats, ({ pid, ppid, pgid, startedAtMillis, hasTerminal }) => ({
+        pid,
+        ppid,
+        pgid,
+        startedAtMillis,
+        hasTerminal,
+        ...HashMap.getUnsafe(current, pid).details,
+      }));
+    },
+  );
 
   return LocalServerProcesses.of({ read });
 });

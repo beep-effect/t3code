@@ -441,10 +441,14 @@ const make = Effect.gen(function* () {
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
 
-  const group = Effect.fnUntraced(function* (servers: ReadonlyArray<DiscoveredLocalServer>) {
+  const group = Effect.fnUntraced(function* (
+    servers: ReadonlyArray<DiscoveredLocalServer>,
+    options?: { readonly fresh: boolean },
+  ) {
     const owned = servers.filter((server) => ownerThreadId(server) !== null);
     const processes = yield* serverProcesses.read(
       Array.dedupe(owned.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
+      options,
     );
     const launcherPid = yield* processLauncher.currentPid;
     const parentPids = HashSet.make(process.pid, launcherPid ?? process.pid);
@@ -560,7 +564,7 @@ const make = Effect.gen(function* () {
     portDiscovery.stopServer(
       input,
       Effect.fnUntraced(function* (servers, table) {
-        const { processes, apps } = yield* group(servers);
+        const { processes, apps } = yield* group(servers, { fresh: true });
         const app = apps.find((candidate) =>
           candidate.servers.some(({ pid }) => pid === input.pid),
         );
@@ -572,6 +576,7 @@ const make = Effect.gen(function* () {
           Array.fromIterable(table.values()).flatMap(({ pid, pgid }) =>
             HashSet.has(groups, pgid) ? [pid] : [],
           ),
+          { fresh: true },
         );
         return sharesGroup(groups, members, servers)
           ? yield* new PreviewStopLocalServerError({ reason: "shared-group" })
