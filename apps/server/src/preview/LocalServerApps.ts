@@ -8,7 +8,7 @@ import {
   type DiscoveredLocalServer,
   type DiscoveredLocalServerList,
   type LocalServerApp,
-  type PreviewStopLocalServerError,
+  PreviewStopLocalServerError,
   type PreviewStopLocalServerInput,
 } from "@t3tools/contracts/preview";
 import * as Array from "effect/Array";
@@ -52,22 +52,34 @@ const NAME_MAX_LENGTH = 80;
 const MAX_THREAD_DEPTH = 16;
 
 const SERVICE_MANAGER = /^(?:systemd|launchd|init)$/;
-/**
- * Processes a server can run under without being part of it: an agent CLI another agent's command
- * started, a terminal multiplexer, and the user's service manager, which adopts orphans.
- */
-const BOUNDARY_COMMANDS = [
-  SERVICE_MANAGER,
-  /^(?:claude|codex|cursor-agent|agent|opencode|gemini|grok|agy|kiro-cli|copilot|junie|pi|muse|fx|amp)$/,
-  /^(?:claude-code|gemini-cli|pi-coding-agent|opencode-ai)$/,
-  /^(?:tmux|screen|SCREEN|zellij|dtach|abduco|sshd)$/,
-];
+const AGENT_CLI =
+  /^(?:claude(?:-code)?|codex|cursor-agent|opencode(?:-ai)?|gemini(?:-cli)?|grok|agy|kiro-cli|copilot|junie|pi(?:-coding-agent)?|muse|fx|amp)$/;
+/** `agent` is Cursor's CLI, but also a likely name for someone's own server. */
+const OTHER_HOLDER = /^(?:agent|tmux|screen|SCREEN|zellij|dtach|abduco|sshd)$/;
 
-const isBoundary = (command: string | null): boolean => {
+const isAgentCli = ({ command }: LocalServerProcesses.ServerProcess): boolean =>
   // An npm-installed CLI is known by its package, as in `@openai/codex`.
-  const name = command?.replace(/^@[^/]+\//, "") ?? "";
-  return BOUNDARY_COMMANDS.some((pattern) => pattern.test(name));
-};
+  AGENT_CLI.test(command?.replace(/^@[^/]+\//, "") ?? "");
+
+const isServiceManager = ({ command }: LocalServerProcesses.ServerProcess): boolean =>
+  SERVICE_MANAGER.test(command ?? "");
+
+/** Runs servers without being part of them, so stopping one must not end it. */
+const holdsOtherWork = (process: LocalServerProcesses.ServerProcess): boolean =>
+  isAgentCli(process) ||
+  isServiceManager(process) ||
+  OTHER_HOLDER.test(process.command ?? "") ||
+  (process.isInteractiveShell && process.hasTerminal);
+
+const groupsOf = (
+  processes: LocalServerProcesses.ServerProcesses,
+  matches: (process: LocalServerProcesses.ServerProcess) => boolean,
+): HashSet.HashSet<number> =>
+  HashSet.fromIterable(
+    HashMap.toValues(processes)
+      .filter(matches)
+      .map((process) => process.pgid),
+  );
 
 interface AppGroup {
   readonly servers: Array.NonEmptyReadonlyArray<DiscoveredLocalServer>;
@@ -76,6 +88,8 @@ interface AppGroup {
   readonly portlessUrl: string | null;
   /** Its listeners and what started them, nearest first. */
   readonly processIds: HashSet.HashSet<number>;
+  /** False when a listener shares its process group with something Stop must not end. */
+  readonly canStop: boolean;
 }
 
 const ownerThreadId = (server: DiscoveredLocalServer): ThreadId | null =>
@@ -118,7 +132,7 @@ const isThreadRoot = (
   return (
     parent.threadId !== process.threadId &&
     !HashSet.has(guardedGroups, parent.pgid) &&
-    !SERVICE_MANAGER.test(parent.command ?? "")
+    !isServiceManager(parent)
   );
 };
 
@@ -129,28 +143,32 @@ const isThreadRoot = (
 const startChain = (
   processes: LocalServerProcesses.ServerProcesses,
   pid: number,
+  thread: ThreadId | null,
   guardedGroups: HashSet.HashSet<number>,
 ): Array.NonEmptyReadonlyArray<number> => {
   const listener = processOf(processes, pid);
   const chain: Array.NonEmptyArray<number> = [pid];
   if (listener === undefined || listener.isPortlessProxy) return chain;
+  let top = listener;
   let parent = processOf(processes, listener.ppid);
   while (
     parent !== undefined &&
     !HashSet.has(guardedGroups, parent.pgid) &&
-    !isBoundary(parent.command) &&
     !parent.isPortlessProxy &&
     !parent.isInteractiveShell &&
     !isThreadRoot(processes, parent, guardedGroups) &&
-    parent.threadId === listener.threadId &&
+    // Turbo, for one, runs its tasks without the variable it was started with.
+    (parent.threadId === top.threadId || (top.threadId === null && parent.threadId === thread)) &&
     !chain.includes(parent.pid)
   ) {
     chain.push(parent.pid);
+    top = parent;
     parent = processOf(processes, parent.ppid);
   }
   // Without the thread's variable only the terminal's own shell above proves the chain is its job.
-  const underShell = parent !== undefined && HashSet.has(guardedGroups, parent.pgid);
-  return listener.threadId === null && !underShell ? [pid] : chain;
+  const underShell =
+    parent !== undefined && HashSet.has(guardedGroups, parent.pgid) && !isServiceManager(parent);
+  return top.threadId === null && !underShell ? [pid] : chain;
 };
 
 /**
@@ -163,22 +181,30 @@ export const groupIntoApps = (
   processes: LocalServerProcesses.ServerProcesses,
   parentPids: HashSet.HashSet<number>,
 ): ReadonlyArray<AppGroup> => {
-  const guardedGroups = HashSet.fromIterable(
-    HashMap.toValues(processes)
-      .filter((process) => HashSet.has(parentPids, process.ppid))
-      .map((process) => process.pgid),
+  const guardedGroups = groupsOf(
+    processes,
+    (process) => HashSet.has(parentPids, process.ppid) || holdsOtherWork(process),
   );
-  const listeners = servers.map((server) => {
+  const agentGroups = groupsOf(processes, isAgentCli);
+  // An agent's tool servers run in its own process group. `PortScanner` hides those of this T3
+  // Code's agents, and this those of another's. A terminal can run such a CLI as a server.
+  const listed = servers.filter((server) => {
     const process = processOf(processes, server.pid);
-    const chain = server.pid === null ? null : startChain(processes, server.pid, guardedGroups);
+    return (
+      process === undefined || server.terminal !== null || !HashSet.has(agentGroups, process.pgid)
+    );
+  });
+  const listeners = listed.map((server) => {
+    const process = processOf(processes, server.pid);
     const thread = ownerThreadId(server);
+    const chain =
+      server.pid === null ? null : startChain(processes, server.pid, thread, guardedGroups);
     const root = chain === null ? `port:${server.port}` : `${thread}:${chain.at(-1)}`;
-    const shared =
-      process !== undefined &&
-      !process.isPortlessProxy &&
-      !HashSet.has(guardedGroups, process.pgid);
+    const guarded = process !== undefined && HashSet.has(guardedGroups, process.pgid);
+    const shared = process !== undefined && !process.isPortlessProxy && !guarded;
     return {
       server,
+      guarded,
       process: process?.isPortlessProxy ? undefined : process,
       chain: chain ?? [],
       thread,
@@ -217,6 +243,7 @@ export const groupIntoApps = (
         name: single(members.map(({ process }) => cleanName(process?.serverName ?? null))),
         portlessUrl: single(members.map(({ process }) => process?.portlessUrl)),
         processIds: HashSet.fromIterable(members.flatMap(({ chain }) => chain)),
+        canStop: members.every(({ guarded }) => !guarded),
       },
     ];
   });
@@ -333,7 +360,10 @@ const describeApp = (
     startedAt:
       starts.length === 0 ? null : DateTime.formatIso(DateTime.makeUnsafe(Math.min(...starts))),
     recent: starts.length > 0 && starts.every((start) => now - start < RECENT_MILLIS),
-    stop: app.threadId === null || main.pid === null ? null : { pid: main.pid, port: main.port },
+    stop:
+      app.threadId === null || main.pid === null || !app.canStop
+        ? null
+        : { pid: main.pid, port: main.port },
   };
 };
 
@@ -465,11 +495,13 @@ const make = Effect.gen(function* () {
   const stop: LocalServerApps["Service"]["stop"] = Effect.fn("LocalServerApps.stop")((input) =>
     portDiscovery.stopServer(input, (servers) =>
       group(servers).pipe(
-        Effect.map(({ processes, apps }) => {
+        Effect.flatMap(({ processes, apps }) => {
           const app = apps.find((candidate) =>
             candidate.servers.some(({ pid }) => pid === input.pid),
           );
-          return app === undefined ? [input.pid] : processesToStop(app, apps, processes);
+          return app?.canStop
+            ? Effect.succeed(processesToStop(app, apps, processes))
+            : Effect.fail(new PreviewStopLocalServerError({ reason: "shared-group" }));
         }),
       ),
     ),

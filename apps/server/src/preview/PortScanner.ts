@@ -95,7 +95,7 @@ export class PortDiscovery extends Context.Service<
       input: PreviewStopLocalServerInput,
       selectProcesses?: (
         servers: ReadonlyArray<DiscoveredLocalServer>,
-      ) => Effect.Effect<ReadonlyArray<number>>,
+      ) => Effect.Effect<ReadonlyArray<number>, PreviewStopLocalServerError>,
     ) => Effect.Effect<void, PreviewStopLocalServerError>;
     /**
      * Whether any of `threadIds` owns a listening local server started by an agent (not a terminal).

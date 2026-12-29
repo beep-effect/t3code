@@ -27,6 +27,7 @@ const row = (
   command: "node",
   isPortlessProxy: false,
   isInteractiveShell: false,
+  hasTerminal: false,
   ...fields,
 });
 
@@ -48,7 +49,7 @@ const group = (
   const apps = groupIntoApps(servers, processes, HashSet.make(SERVER_PID));
   return apps.map((app) => ({
     ports: app.servers.map(({ port }) => port),
-    stops: processesToStop(app, apps, processes),
+    stops: app.canStop ? processesToStop(app, apps, processes) : null,
   }));
 };
 
@@ -70,6 +71,17 @@ describe("started apps", () => {
       [cli, row(300, 200, 300), row(310, 300, 310), row(320, 300, 320)],
       [listener(3000, 310), listener(3001, 320), listener(3002, 320)],
       [{ ports: [3000, 3001, 3002], stops: [300, 310, 320] }],
+    ],
+    [
+      "joins tasks whose runner took the thread's variable away",
+      [
+        row(200, SERVER_PID, 200, { command: "zsh" }),
+        row(300, 200, 300, { command: "turbo" }),
+        row(310, 300, 310, { threadId: null }),
+        row(320, 300, 320, { threadId: null }),
+      ],
+      [listener(3000, 310), listener(4000, 320)],
+      [{ ports: [3000, 4000], stops: [300, 310, 320] }],
     ],
     [
       "keeps two commands of one agent apart",
@@ -167,6 +179,14 @@ describe("what can hold other work", () => {
     ]);
   });
 
+  it("hides the tool servers of another T3 Code's agent and offers no Stop in a terminal's", () => {
+    const rows = [row(300, 1, 300, { command: "claude" }), row(310, 300, 300)];
+    const tool = listener(3000, 310);
+    expect(group(rows, [tool])).toEqual([]);
+    const terminal = { threadId: ThreadId.make("thread-a"), terminalId: "terminal" };
+    expect(group(rows, [{ ...tool, terminal }])).toEqual([{ ports: [3000], stops: null }]);
+  });
+
   it.each([
     [["-zsh"], true],
     [["bash", "--rcfile", "/tmp/nix-shell.rc"], true],
@@ -189,6 +209,8 @@ describe("commandLabel", () => {
     [["node", "--api-key", "secret", "https://host/secret"], "node"],
     [["postgres: writer secret"], "postgres"],
     [["bun", "dev", "--token", "abc/secret"], "bun"],
+    [["deno", "run", "-r", "main.ts", "x/secret"], "main.ts"],
+    [["perl", "-W", "app.pl", "x/secret"], "app.pl"],
     [["java", "com.example.Main", "--password", "x/secret"], "java"],
     [["deno", "run", "--allow-net", "server.ts"], "server.ts"],
     [["node", "--require", "/app/node_modules/tsx/preflight.cjs", "server.ts"], "server.ts"],

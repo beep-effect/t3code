@@ -227,7 +227,13 @@ export function LocalServerRow({
                   >
                     {port}
                   </Button>
-                  {actions.canForward ? <ForwardButton port={port} actions={actions} /> : null}
+                  {actions.canForward ? (
+                    <ForwardButton
+                      port={port}
+                      actions={actions}
+                      onToggle={() => setToggledPorts(true)}
+                    />
+                  ) : null}
                 </span>
               ))}
             </span>
@@ -295,9 +301,11 @@ export function LocalServerRow({
 function ForwardButton({
   port,
   actions,
+  onToggle,
 }: {
   readonly port: number;
   readonly actions: LocalServerActions;
+  readonly onToggle?: () => void;
 }) {
   const gt = useGT();
   const forward = actions.forwardOf(port);
@@ -315,7 +323,10 @@ function ForwardButton({
               : gt`Forward localhost:${{ port: port }} to this machine`
           }
           disabled={actions.forwardingPort !== null}
-          onClick={() => void actions.toggleForward(port)}
+          onClick={() => {
+            onToggle?.();
+            void actions.toggleForward(port);
+          }}
         />
       }
       label={

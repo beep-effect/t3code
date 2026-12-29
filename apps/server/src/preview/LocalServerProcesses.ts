@@ -29,6 +29,8 @@ export interface ServerProcess {
   readonly ppid: number;
   readonly pgid: number;
   readonly startedAtMillis: number | null;
+  /** Attached to a terminal, unlike a shell reading a script from its input. */
+  readonly hasTerminal: boolean;
   readonly threadId: string | null;
   readonly serverName: string | null;
   readonly portlessUrl: string | null;
@@ -46,12 +48,12 @@ export type ServerProcesses = HashMap.HashMap<number, ServerProcess>;
 export class LocalServerProcesses extends Context.Service<
   LocalServerProcesses,
   {
-    /** `pids` and their ancestors below this server. Processes that cannot be read are left out. */
+    /** `pids`, their ancestors below this server and the leaders of their process groups. Processes that cannot be read are left out. */
     readonly read: (pids: ReadonlyArray<number>) => Effect.Effect<ServerProcesses>;
   }
 >()("t3/preview/LocalServerProcesses") {}
 
-type ProcessDetails = Omit<ServerProcess, "pid" | "ppid" | "pgid" | "startedAtMillis">;
+type ProcessDetails = Omit<ServerProcess, keyof Omit<ProcessStat, "started">>;
 
 interface ProcessStat {
   readonly pid: number;
@@ -60,6 +62,7 @@ interface ProcessStat {
   /** Tells a reused pid apart. */
   readonly started: string;
   readonly startedAtMillis: number | null;
+  readonly hasTerminal: boolean;
 }
 
 const COMMAND_TIMEOUT = Duration.seconds(5);
@@ -81,27 +84,30 @@ const NO_DETAILS: ProcessDetails = {
 
 const INTERPRETER = /^(?:node|nodejs|bun|bun\.native|deno|python[\d.]*|ruby|perl|java|tsx)$/;
 const INLINE_CODE_FLAGS = HashSet.make("-e", "-c", "-p", "--eval", "--print");
-/** Interpreter options whose value is the next argument, which is not the script. */
-const VALUE_FLAGS = HashSet.make(
-  "-r",
-  "--require",
-  "--import",
-  "--loader",
-  "--experimental-loader",
-  "--preload",
-  "--conditions",
-  "-C",
-  "--cwd",
-  "--config",
-  "--env-file",
-  "--tsconfig",
-  "-W",
-  "-X",
-  "-cp",
-  "-classpath",
-  "--class-path",
-  "--module-path",
-);
+/** Options whose value is the next argument, which is not the script. They differ per program. */
+const valueFlags = (program: string): ReadonlyArray<string> => {
+  if (program.startsWith("python")) return ["-W", "-X"];
+  switch (program) {
+    case "node":
+    case "nodejs":
+    case "tsx":
+      return ["-r", "--require", "--import", "--loader", "--experimental-loader", "-C"].concat(
+        "--conditions",
+        "--env-file",
+        "--tsconfig",
+      );
+    case "bun":
+      return ["-r", "--require", "--preload", "--cwd", "--env-file"];
+    case "deno":
+      return ["--config", "--import-map", "--preload", "--import"];
+    case "ruby":
+      return ["-r", "-C"];
+    case "java":
+      return ["-cp", "-classpath", "--class-path", "--module-path"];
+    default:
+      return [];
+  }
+};
 const SUBCOMMAND = /^(?:bun run|deno run|deno serve|tsx watch)$/;
 const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?|py|rb|pl|php|jar|sh)$/;
 const SAFE_LABEL = /^[@\w][\w@.:+-]{0,63}$/;
@@ -121,6 +127,7 @@ export const commandLabel = (argv: ReadonlyArray<string>): string | null => {
   const safeExecutable = SAFE_LABEL.test(executable) ? executable : null;
   if (safeExecutable === null || !INTERPRETER.test(safeExecutable)) return safeExecutable;
   const program = safeExecutable.replace(/\.native$/, "");
+  const flagsWithValue = valueFlags(program);
   let subcommand: string | null = null;
   let afterFlag = false;
   for (let index = 1; index < argv.length; index += 1) {
@@ -130,7 +137,7 @@ export const commandLabel = (argv: ReadonlyArray<string>): string | null => {
       const module = argv[index + 1] ?? "";
       return SAFE_LABEL.test(module) ? module : program;
     }
-    if (HashSet.has(VALUE_FLAGS, argument)) {
+    if (flagsWithValue.includes(argument)) {
       index += 1;
       continue;
     }
@@ -225,15 +232,16 @@ const parseProcStat = (pid: number, raw: string, bootMillis: number | null): Pro
     pgid,
     started,
     startedAtMillis: bootMillis === null ? null : bootMillis + Number(started) * PROC_TICK_MILLIS,
+    hasTerminal: fields[4] !== "0",
   };
 };
 
 const parsePsStats = (raw: string): HashMap.HashMap<number, ProcessStat> =>
   HashMap.fromIterable(
     raw.split("\n").flatMap((line) => {
-      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
       if (!match) return [];
-      const started = match[4]!;
+      const started = match[5]!;
       const stat: ProcessStat = {
         pid: Number(match[1]),
         ppid: Number(match[2]),
@@ -242,6 +250,7 @@ const parsePsStats = (raw: string): HashMap.HashMap<number, ProcessStat> =>
         startedAtMillis: Option.getOrNull(
           Option.map(DateTime.make(started), DateTime.toEpochMillis),
         ),
+        hasTerminal: !match[4]!.startsWith("?"),
       };
       return [[stat.pid, stat] as const];
     }),
@@ -310,7 +319,7 @@ const make = Effect.gen(function* () {
 
   // Each connected client asks once per scan, all at nearly the same time.
   const macStats = yield* Effect.cachedWithTTL(
-    run("ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="]).pipe(Effect.map(parsePsStats)),
+    run("ps", ["-A", "-o", "pid=,ppid=,pgid=,tty=,lstart="]).pipe(Effect.map(parsePsStats)),
     MAC_PROCESS_TABLE_TTL,
   );
 
@@ -358,7 +367,7 @@ const make = Effect.gen(function* () {
         (stat) => stat !== null,
       );
       for (const stat of found) stats = HashMap.set(stats, stat.pid, stat);
-      unread = Array.dedupe(found.map((stat) => stat.ppid)).filter(
+      unread = Array.dedupe(found.flatMap((stat) => [stat.ppid, stat.pgid])).filter(
         (pid) => pid > 1 && pid !== process.pid && pid !== launcherPid && !HashMap.has(stats, pid),
       );
     }
@@ -384,11 +393,12 @@ const make = Effect.gen(function* () {
       known,
     );
     yield* Ref.set(detailsRef, current);
-    return HashMap.map(stats, ({ pid, ppid, pgid, startedAtMillis }) => ({
+    return HashMap.map(stats, ({ pid, ppid, pgid, startedAtMillis, hasTerminal }) => ({
       pid,
       ppid,
       pgid,
       startedAtMillis,
+      hasTerminal,
       ...HashMap.getUnsafe(current, pid).details,
     }));
   });
