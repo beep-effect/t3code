@@ -33,11 +33,17 @@ import { isProcessAlive } from "../serverRuntimeState.ts";
 import * as LocalServerProcesses from "./LocalServerProcesses.ts";
 import * as PortScanner from "./PortScanner.ts";
 
+export interface OwnedLocalServerApp {
+  readonly app: LocalServerApp;
+  /** The threads that own the app and may stop it. Never sent to clients. */
+  readonly ownThreadIds: ReadonlyArray<ThreadId>;
+}
+
 export class LocalServerApps extends Context.Service<
   LocalServerApps,
   {
     /** The started apps as they are now. */
-    readonly list: Effect.Effect<ReadonlyArray<LocalServerApp>>;
+    readonly list: Effect.Effect<ReadonlyArray<OwnedLocalServerApp>>;
     /** The local servers grouped into started apps: now, then whenever they change. */
     readonly watch: (
       configuredUrls: ReadonlyArray<string>,
@@ -356,15 +362,28 @@ export const hasUnread = (
     (pid) => processOf(processes, pid)?.isReadable !== true && isProcessAlive(pid),
   );
 
+/**
+ * The threads that own an app, from its starter and that thread's parents, nearest first. A
+ * subagent's app is also its parent's, but a side chat keeps to itself what runs below it.
+ */
+export const ownThreadIds = (
+  starterAndParents: ReadonlyArray<Pick<OrchestrationV2AppThread, "id" | "lineage">>,
+): ReadonlyArray<ThreadId> => {
+  const sideChat = starterAndParents.findIndex(({ lineage }) => lineage.sideChat === true);
+  return starterAndParents.slice(0, sideChat === -1 ? undefined : sideChat + 1).map(({ id }) => id);
+};
+
 interface AppOwner {
   readonly owner: NonNullable<LocalServerApp["owner"]>;
   /** Where the thread works, to show an app's folder relative to it. */
   readonly workspace: string | null;
+  readonly ownThreadIds: ReadonlyArray<ThreadId>;
 }
 
 /** Another T3 Code on this machine has a thread this one does not. */
 const unknownOwner = (threadId: ThreadId): AppOwner => ({
   workspace: null,
+  ownThreadIds: [threadId],
   owner: {
     threadId,
     threadTitle: null,
@@ -474,6 +493,7 @@ const make = Effect.gen(function* () {
   > {
     const starter = yield* threads.findThread(threadId);
     let thread = starter;
+    const starterAndParents = starter === null ? [] : [starter];
     for (
       let depth = 0;
       depth < MAX_THREAD_DEPTH &&
@@ -487,6 +507,7 @@ const make = Effect.gen(function* () {
       );
       if (parent === null) break;
       thread = parent;
+      starterAndParents.push(parent);
     }
     if (starter === null || thread === null) return unknownOwner(threadId);
     const project = Option.getOrNull(
@@ -494,6 +515,7 @@ const make = Effect.gen(function* () {
     );
     return {
       workspace: starter.worktreePath ?? project?.workspaceRoot ?? null,
+      ownThreadIds: ownThreadIds(starterAndParents),
       owner: {
         threadId: thread.id,
         threadTitle: thread.title,
@@ -533,15 +555,14 @@ const make = Effect.gen(function* () {
       ),
     );
     const now = yield* Clock.currentTimeMillis;
-    return apps.map((app) =>
-      describeApp(
-        app,
-        processes,
-        app.threadId === null ? null : Option.getOrNull(HashMap.get(owners, app.threadId)),
-        configuredUrls,
-        now,
-      ),
-    );
+    return apps.map((app): OwnedLocalServerApp => {
+      const owner =
+        app.threadId === null ? null : Option.getOrNull(HashMap.get(owners, app.threadId));
+      return {
+        app: describeApp(app, processes, owner, configuredUrls, now),
+        ownThreadIds: owner?.ownThreadIds ?? [],
+      };
+    });
   }, Effect.withTracerEnabled(false));
 
   // Retaining drops what an earlier scan cached about processes when nothing polls.
@@ -561,7 +582,8 @@ const make = Effect.gen(function* () {
           PortScanner.normalizeConfiguredUrls(configuredUrls),
         );
         const offer = Effect.fnUntraced(function* (servers: ReadonlyArray<DiscoveredLocalServer>) {
-          const next = { servers, apps: yield* describe(servers, normalizedUrls) };
+          const described = yield* describe(servers, normalizedUrls);
+          const next = { servers, apps: described.map(({ app }) => app) };
           if (Equal.equals(yield* Ref.getAndSet(sent, next), next)) return;
           yield* Queue.offer(queue, {
             ...next,

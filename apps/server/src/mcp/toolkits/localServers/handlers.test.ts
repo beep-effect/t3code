@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { LocalServerApp, PreviewStopLocalServerInput } from "@t3tools/contracts/preview";
+import type { PreviewStopLocalServerInput } from "@t3tools/contracts/preview";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,25 +24,31 @@ const app = (
   threadId: ThreadId,
   startedBy: ThreadId | null = null,
   kind: "subagent" | "side-chat" = "subagent",
-): LocalServerApp => ({
-  name: `app ${pid}`,
-  nameSource: "agent",
-  mainPort,
-  otherPorts: [mainPort + 1],
-  url: `http://localhost:${mainPort}`,
-  owner: {
-    threadId,
-    threadTitle: `Thread ${threadId}`,
-    projectTitle: null,
-    canOpenThread: true,
-    leftRunning: false,
-    startedBy: startedBy === null ? null : { kind, threadId: startedBy, title: "Helper" },
+): LocalServerApps.OwnedLocalServerApp => ({
+  ownThreadIds: [
+    ...(startedBy === null ? [] : [startedBy]),
+    ...(kind === "side-chat" ? [] : [threadId]),
+  ],
+  app: {
+    name: `app ${pid}`,
+    nameSource: "agent",
+    mainPort,
+    otherPorts: [mainPort + 1],
+    url: `http://localhost:${mainPort}`,
+    owner: {
+      threadId,
+      threadTitle: `Thread ${threadId}`,
+      projectTitle: null,
+      canOpenThread: true,
+      leftRunning: false,
+      startedBy: startedBy === null ? null : { kind, threadId: startedBy, title: "Helper" },
+    },
+    processName: "node",
+    folder: null,
+    startedAt: null,
+    recent: false,
+    stop: { pid, port: mainPort },
   },
-  processName: "node",
-  folder: null,
-  startedAt: null,
-  recent: false,
-  stop: { pid, port: mainPort },
 });
 
 it.effect("stops only the servers of the calling thread and its subagents", () =>

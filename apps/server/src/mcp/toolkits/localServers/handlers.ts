@@ -1,4 +1,3 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { type LocalServerApp, PreviewStopLocalServerError } from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
@@ -17,12 +16,6 @@ const access = Effect.gen(function* () {
   return { threadId: thread.threadId, localServers };
 });
 
-/** A subagent's server is its parent thread's too. A side chat's is only the side chat's. */
-const isOwn = ({ owner }: LocalServerApp, caller: ThreadId): boolean =>
-  owner !== null &&
-  (owner.startedBy?.threadId === caller ||
-    (owner.threadId === caller && owner.startedBy?.kind !== "side-chat"));
-
 const portsOf = ({ mainPort, otherPorts }: LocalServerApp): ReadonlyArray<number> =>
   mainPort === null ? otherPorts : [mainPort, ...otherPorts];
 
@@ -33,15 +26,15 @@ export const layer = McpToolAccess.toLayer(LocalServersToolkit, {
   t3_local_server_list: McpToolAccess.readsAsCaller(() =>
     Effect.gen(function* () {
       const { threadId, localServers } = yield* access;
-      const servers = (yield* localServers.list).map((app) => ({
+      const servers = (yield* localServers.list).map(({ app, ownThreadIds }) => ({
         name: app.name,
         url: app.url,
         mainPort: app.mainPort,
         otherPorts: app.otherPorts,
         folder: app.folder,
         startedAt: app.startedAt,
-        own: isOwn(app, threadId),
-        canStop: app.stop !== null && isOwn(app, threadId),
+        own: ownThreadIds.includes(threadId),
+        canStop: app.stop !== null && ownThreadIds.includes(threadId),
         thread:
           app.owner === null
             ? null
@@ -63,10 +56,10 @@ export const layer = McpToolAccess.toLayer(LocalServersToolkit, {
   t3_local_server_stop: McpToolAccess.actsAsCaller(({ port }) =>
     Effect.gen(function* () {
       const { threadId, localServers } = yield* access;
-      const onPort = (yield* localServers.list).filter((app) => portsOf(app).includes(port));
-      const app = onPort.find((candidate) => isOwn(candidate, threadId));
+      const onPort = (yield* localServers.list).filter(({ app }) => portsOf(app).includes(port));
+      const app = onPort.find(({ ownThreadIds }) => ownThreadIds.includes(threadId))?.app;
       if (app === undefined) {
-        const other = onPort[0];
+        const other = onPort[0]?.app;
         if (other === undefined) {
           return yield* refuse(
             `No server started by a T3 Code thread uses port ${port}. Something else may still hold it.`,

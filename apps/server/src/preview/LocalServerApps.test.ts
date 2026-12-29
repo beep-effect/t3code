@@ -11,7 +11,13 @@ import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupIntoApps, hasUnread, processesToStop, sharesGroup } from "./LocalServerApps.ts";
+import {
+  groupIntoApps,
+  hasUnread,
+  ownThreadIds,
+  processesToStop,
+  sharesGroup,
+} from "./LocalServerApps.ts";
 import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -338,6 +344,29 @@ effectIt.effect("never takes a process it could not read for a harmless one", ()
     // An exited process its parent has not collected has nothing left to read.
     expect(yield* unreadWhen(line("Z"))).toBe(false);
   });
+});
+
+it.each([
+  [["main"], ["main"]],
+  [
+    ["inner", "outer", "main"],
+    ["inner", "outer", "main"],
+  ],
+  [
+    ["helper", "side chat", "main"],
+    ["helper", "side chat"],
+  ],
+])("an app started by the first of %j belongs to %j", (threads, own) => {
+  const starterAndParents = threads.map((id, index) => ({
+    id: ThreadId.make(id),
+    lineage: {
+      parentThreadId: threads[index + 1] === undefined ? null : ThreadId.make(threads[index + 1]!),
+      relationshipToParent: id === "main" ? null : ("subagent" as const),
+      rootThreadId: ThreadId.make("main"),
+      ...(id === "side chat" ? { sideChat: true } : {}),
+    },
+  }));
+  expect(ownThreadIds(starterAndParents)).toEqual(own);
 });
 
 describe("commandLabel", () => {
