@@ -36,6 +36,8 @@ import * as PortScanner from "./PortScanner.ts";
 export class LocalServerApps extends Context.Service<
   LocalServerApps,
   {
+    /** The started apps as they are now. */
+    readonly list: Effect.Effect<ReadonlyArray<LocalServerApp>>;
     /** The local servers grouped into started apps: now, then whenever they change. */
     readonly watch: (
       configuredUrls: ReadonlyArray<string>,
@@ -53,14 +55,10 @@ const NAME_MAX_LENGTH = 80;
 const MAX_THREAD_DEPTH = 16;
 
 const SERVICE_MANAGER = /^(?:systemd|launchd|init)$/;
-const AGENT_CLI =
-  /^(?:claude(?:-code)?|codex|cursor-agent|opencode(?:-ai)?|gemini(?:-cli)?|grok|agy|kiro-cli|copilot|junie|pi(?:-coding-agent)?|muse|fx|amp)$/;
-/** `agent` is Cursor's CLI, but also a likely name for someone's own server. */
-const OTHER_HOLDER = /^(?:agent|tmux|screen|SCREEN|zellij|dtach|abduco|sshd)$/;
 
 const isAgentCli = ({ command }: LocalServerProcesses.ServerProcess): boolean =>
   // An npm-installed CLI is known by its package, as in `@openai/codex`.
-  AGENT_CLI.test(command?.replace(/^@[^/]+\//, "") ?? "");
+  LocalServerProcesses.AGENT_CLI.test(command?.replace(/^@[^/]+\//, "") ?? "");
 
 const isServiceManager = ({ command }: LocalServerProcesses.ServerProcess): boolean =>
   SERVICE_MANAGER.test(command ?? "");
@@ -69,7 +67,7 @@ const isServiceManager = ({ command }: LocalServerProcesses.ServerProcess): bool
 const holdsOtherWork = (process: LocalServerProcesses.ServerProcess): boolean =>
   isAgentCli(process) ||
   isServiceManager(process) ||
-  OTHER_HOLDER.test(process.command ?? "") ||
+  LocalServerProcesses.OTHER_HOLDER.test(process.command ?? "") ||
   (process.isInteractiveShell && process.hasTerminal);
 
 const groupsOf = (
@@ -546,6 +544,13 @@ const make = Effect.gen(function* () {
     );
   }, Effect.withTracerEnabled(false));
 
+  // Retaining drops what an earlier scan cached about processes when nothing polls.
+  const list = portDiscovery.retain.pipe(
+    Effect.andThen(portDiscovery.scan([])),
+    Effect.flatMap((servers) => describe(servers, HashSet.empty())),
+    Effect.scoped,
+  );
+
   const watch: LocalServerApps["Service"]["watch"] = (configuredUrls) =>
     Stream.callback<DiscoveredLocalServerList>((queue) =>
       Effect.gen(function* () {
@@ -600,7 +605,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  return LocalServerApps.of({ watch, stop });
+  return LocalServerApps.of({ list, watch, stop });
 });
 
 export const layer = Layer.effect(LocalServerApps, make);

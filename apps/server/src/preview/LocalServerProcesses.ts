@@ -128,6 +128,11 @@ const SAFE_LABEL = /^[@\w][\w@.:+-]{0,63}$/;
 const SHELL = /^(?:ba|z|fi|da|k|mk|a|c|tc)?sh$|^nu$|^xonsh$/;
 const SHELL_VALUE_FLAGS = HashSet.make("-o", "+o", "-O", "+O", "--rcfile", "--init-file");
 
+export const AGENT_CLI =
+  /^(?:claude(?:-code)?|codex|cursor-agent|opencode(?:-ai)?|gemini(?:-cli)?|grok|agy|kiro-cli|copilot|junie|pi(?:-coding-agent)?|muse|fx|amp)$/;
+/** `agent` is Cursor's CLI, but also a likely name for someone's own server. */
+export const OTHER_HOLDER = /^(?:agent|tmux|screen|SCREEN|zellij|dtach|abduco|sshd)$/;
+
 const basename = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
 /**
@@ -136,6 +141,9 @@ const basename = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
  * argument that is not an option.
  */
 export const commandLabel = (argv: ReadonlyArray<string>): string | null => {
+  // An agent CLI must be known by name, also from a folder with a space in its path.
+  const file = basename(argv[0] ?? "");
+  if (argv[0]?.startsWith("/") && (AGENT_CLI.test(file) || OTHER_HOLDER.test(file))) return file;
   // Setting a process title replaces the arguments with one free-form string.
   const executable = basename((argv[0] ?? "").split(" ", 1)[0]!).replace(/:$/, "");
   const safeExecutable = SAFE_LABEL.test(executable) ? executable : null;
@@ -332,7 +340,7 @@ const make = Effect.gen(function* () {
   );
   const macStats = yield* Effect.cachedWithTTL(readMacStats, MAC_PROCESS_TABLE_TTL);
 
-  const readProcDetails = (pid: number) => {
+  const readProcDetails = (pid: number, exited: boolean) => {
     const readEntries = (file: string) =>
       fileSystem
         .readFileString(`/proc/${pid}/${file}`)
@@ -346,7 +354,10 @@ const make = Effect.gen(function* () {
       ([argv, environment], cwd) =>
         [
           pid,
-          argv === null ? { ...NO_DETAILS, cwd } : parseDetails(argv, environment, cwd),
+          // It is also empty for a moment while a process runs another program in its place.
+          argv === null || (argv.join("") === "" && !exited)
+            ? { ...NO_DETAILS, cwd }
+            : parseDetails(argv, environment, cwd),
         ] as const,
     );
   };
@@ -411,7 +422,11 @@ const make = Effect.gen(function* () {
         missing.length === 0
           ? []
           : table === null
-            ? yield* Effect.forEach(missing, readProcDetails, { concurrency: 8 })
+            ? yield* Effect.forEach(
+                missing,
+                (pid) => readProcDetails(pid, HashMap.getUnsafe(stats, pid).exited),
+                { concurrency: 8 },
+              )
             : yield* readMacDetails(
                 missing,
                 HashSet.fromIterable(HashMap.keys(HashMap.filter(stats, (stat) => stat.exited))),

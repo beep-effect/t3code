@@ -271,12 +271,17 @@ effectIt.effect("notices what a process became through exec", () => {
       Effect.map(processes.read([300], options), (read) =>
         Option.getOrNull(Option.map(HashMap.get(read, 300), (process) => process.command)),
       );
+    const readable = (options: { readonly fresh: boolean }) =>
+      Effect.map(processes.read([300], options), (read) => HashMap.getUnsafe(read, 300).isReadable);
     expect(yield* command()).toBe("bash");
     current = { name: "claude", argv: ["claude"] };
     expect(yield* command()).toBe("claude");
     // A program can keep the name the system knows it by.
     current = { name: "claude", argv: ["codex"] };
     expect(yield* command({ fresh: true })).toBe("codex");
+    // Its arguments are gone for a moment while it becomes another program.
+    current = { name: "claude", argv: [""] };
+    expect(yield* readable({ fresh: true })).toBe(false);
   }).pipe(
     Effect.provide(
       processesLayer.pipe(
@@ -344,6 +349,7 @@ describe("commandLabel", () => {
     [["node", "-e", "connect('/secret.js')"], "node"],
     [["node", "--api-key", "secret", "https://host/secret"], "node"],
     [["postgres: writer secret"], "postgres"],
+    [["/Users/me/Application Support/bin/claude", "--token", "secret"], "claude"],
     [["bun", "dev", "--token", "abc/secret"], "bun"],
     [["deno", "run", "-r", "main.ts", "x/secret"], "main.ts"],
     [["perl", "-W", "app.pl", "x/secret"], "app.pl"],

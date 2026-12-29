@@ -724,5 +724,9 @@ describe("macOS launch marker", () => {
     const titled = Buffer.from("\0\0\0\0/usr/bin/job\0next-server (v\0UNIT=marked\0HOME=/\0");
     titled.writeInt32LE(2, 0);
     expect(parseMacProcessLaunch(titled, titled.byteLength, "UNIT").value).toBe("marked");
+    // One byte shorter than `job server.js -p` leaves a single NUL, for a count of three.
+    const shorter = Buffer.from("\0\0\0\0/usr/bin/job\0next-server (v1)\0\0UNIT=marked\0HOME=/\0");
+    shorter.writeInt32LE(3, 0);
+    expect(parseMacProcessLaunch(shorter, shorter.byteLength, "UNIT").value).toBe("marked");
   });
 });
