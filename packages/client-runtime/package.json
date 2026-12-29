@@ -180,6 +180,7 @@
     "./state/projects": "./src/state/projects.ts",
     "./state/provider-instance-display": "./src/state/providerInstanceDisplay.ts",
     "./state/issues": "./src/state/issues.ts",
+    "./state/local-servers": "./src/state/localServers.ts",
     "./state/pull-requests": "./src/state/pullRequests.ts",
     "./state/project-grouping": "./src/state/projectGrouping.ts",
     "./state/scratch-project-title": "./src/state/scratchProjectTitle.ts",

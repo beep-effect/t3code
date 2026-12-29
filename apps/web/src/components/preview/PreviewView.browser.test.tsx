@@ -15,8 +15,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 
-import type { PreviewableServer } from "./useDiscoveredLocalServers";
-
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
   rememberPreviewUrl: vi.fn(),
@@ -39,7 +37,6 @@ const mocks = vi.hoisted(() => ({
   nativeServerTab: false,
   streamedServerTab: false,
   serverEpoch: null as string | null,
-  servers: [] as PreviewableServer[],
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
   recordVisitForThread: vi.fn(),
@@ -189,9 +186,9 @@ vi.mock(import("~/browser/browserRecording"), async (original) => ({
   useActiveBrowserRecordingTabIds: () => mocks.recordingTabIds,
   stopBrowserRecording: mocks.stopBrowserRecording,
 }));
-vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
+vi.mock(import("~/portDiscoveryState"), async (original) => ({
   ...(await original()),
-  useDiscoveredLocalServers: () => mocks.servers,
+  useLocalServerGroups: () => ({ own: [], configured: [], otherThreads: [], leftRunning: [] }),
 }));
 vi.mock(import("./usePreviewSession"), async (original) => ({
   ...(await original()),
@@ -264,7 +261,6 @@ function setup() {
   mocks.nativeServerTab = false;
   mocks.streamedServerTab = false;
   mocks.serverEpoch = null;
-  mocks.servers = [];
   mocks.recordingTabIds = new Set();
   mocks.recordingRuntimeTabId = null;
   useComposerDraftStore.setState({

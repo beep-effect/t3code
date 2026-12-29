@@ -79,7 +79,6 @@ import {
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadLaunchError,
 } from "@t3tools/contracts/orchestrationV2";
-import type { DiscoveredLocalServerList } from "@t3tools/contracts/preview";
 import {
   type ProjectEntriesFailure,
   type ProjectFileFailure,
@@ -302,7 +301,7 @@ import {
 } from "./attachmentStore.ts";
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
-import * as PortScanner from "./preview/PortScanner.ts";
+import * as LocalServerApps from "./preview/LocalServerApps.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
@@ -3552,7 +3551,7 @@ const layerWsRpc = (
         const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
         const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
         const previewManager = yield* PreviewManager.PreviewManager;
-        const portDiscovery = yield* PortScanner.PortDiscovery;
+        const localServerApps = yield* LocalServerApps.LocalServerApps;
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
         const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
@@ -5147,33 +5146,9 @@ const layerWsRpc = (
           [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
           [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
           [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
-          [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
+          [WS_METHODS.previewStopLocalServer]: (input) => localServerApps.stop(input),
           [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
-            Stream.callback<DiscoveredLocalServerList>((queue) =>
-              Effect.gen(function* () {
-                const configuredUrls = input.configuredUrls ?? [];
-                yield* portDiscovery.retain;
-                const initial = yield* portDiscovery.scan(configuredUrls);
-                const initialScannedAt = DateTime.formatIso(yield* DateTime.now);
-                yield* Queue.offer(queue, {
-                  servers: initial,
-                  scannedAt: initialScannedAt,
-                  configuredUrlProbing: true,
-                });
-                yield* portDiscovery.subscribe(
-                  { configuredUrls, initialSnapshot: initial },
-                  (servers) =>
-                    Effect.gen(function* () {
-                      const scannedAt = DateTime.formatIso(yield* DateTime.now);
-                      yield* Queue.offer(queue, {
-                        servers,
-                        scannedAt,
-                        configuredUrlProbing: true,
-                      });
-                    }),
-                );
-              }),
-            ),
+            localServerApps.watch(input.configuredUrls ?? []),
         });
         const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
         const otherHandlers: Pick<typeof handlers, Exclude<RemainingWsRpc, SplitWsRpc>["_tag"]> =

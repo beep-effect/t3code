@@ -73,6 +73,15 @@ const reachesEnvironmentLoopback = (target: ConnectionTarget): boolean =>
 export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
   isElectron && !(target !== undefined && reachesEnvironmentLoopback(target));
 
+/** Whether `localhost`, and names only the environment's machine resolves, mean the same here. */
+export const sharesEnvironmentLoopback = (environmentId: EnvironmentId): boolean => {
+  const connection = readPreparedConnection(environmentId);
+  if (!connection) return false;
+  return isElectron
+    ? reachesEnvironmentLoopback(connection.target)
+    : isLocalLoopbackHost(new URL(connection.httpBaseUrl).hostname);
+};
+
 const resolveLoopbackUrlOrThrow = (
   environmentId: EnvironmentId,
   rawUrl: string,

@@ -351,6 +351,55 @@ export const DiscoveredLocalServer = Schema.Struct({
 });
 export type DiscoveredLocalServer = typeof DiscoveredLocalServer.Type;
 
+const LOCAL_SERVER_NAME_MAX_LENGTH = 200;
+
+/**
+ * One started app: every port its processes listen on. The server derives it on each scan and
+ * stores nothing.
+ */
+export const LocalServerApp = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(LOCAL_SERVER_NAME_MAX_LENGTH)),
+  /** `folder` is the fallback, which a client can replace with a `page-title` it knows. */
+  nameSource: Schema.Literals(["agent", "portless", "page-title", "folder"]),
+  /** Null when no port is known to be the main one; `otherPorts` then holds them all. */
+  mainPort: Schema.NullOr(LocalServerPort),
+  otherPorts: Schema.Array(LocalServerPort),
+  /** What opening the app loads: its Portless address or its main port. */
+  url: Schema.NullOr(Url),
+  /** Null for a project's configured preview URL that no thread's process answers. */
+  owner: Schema.NullOr(
+    Schema.Struct({
+      /** The listed thread: a subagent's app belongs to the thread that started the subagent. */
+      threadId: ThreadId,
+      /** Null when this server has no such thread, as when another T3 Code started it. */
+      threadTitle: Schema.NullOr(Schema.String),
+      projectTitle: Schema.NullOr(Schema.String),
+      /** False when there is no thread to go to: it was deleted or was never here. */
+      canOpenThread: Schema.Boolean,
+      /** The thread is settled, archived or deleted. */
+      leftRunning: Schema.Boolean,
+      /** The unlisted thread that started it. */
+      startedBy: Schema.NullOr(
+        Schema.Struct({
+          kind: Schema.Literals(["subagent", "side-chat", "workflow-step"]),
+          threadId: ThreadId,
+          title: Schema.String,
+        }),
+      ),
+    }),
+  ),
+  processName: Schema.NullOr(TrimmedNonEmptyString),
+  /** The working directory, relative to the project's folder where it lies inside. */
+  folder: Schema.NullOr(TrimmedNonEmptyString),
+  startedAt: Schema.NullOr(Schema.String),
+  /** Started seconds ago. Clients leave another thread's recent apps out. */
+  recent: Schema.Boolean,
+  /** Identifies the app to `previewStopLocalServer`; null when it cannot be stopped. */
+  stop: Schema.NullOr(Schema.Struct({ pid: PositiveInt, port: LocalServerPort })),
+});
+export type LocalServerApp = typeof LocalServerApp.Type;
+
+/** Any listener of an app. Stopping it stops the whole app. */
 export const PreviewStopLocalServerInput = Schema.Struct({
   pid: PositiveInt,
   port: LocalServerPort,
@@ -380,6 +429,8 @@ export class PreviewStopLocalServerError extends Schema.TaggedError<PreviewStopL
 
 export const DiscoveredLocalServerList = Schema.Struct({
   servers: Schema.Array(DiscoveredLocalServer),
+  /** `servers` grouped into started apps. Older servers omit it. */
+  apps: Schema.optionalKey(Schema.Array(LocalServerApp)),
   scannedAt: Schema.String,
   configuredUrlProbing: Schema.optional(Schema.Literal(true)),
 });

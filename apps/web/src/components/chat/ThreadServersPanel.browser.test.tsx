@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
+import type { LocalServerApp } from "@t3tools/contracts/preview";
 import * as Option from "effect/Option";
 import type * as Atom from "effect/reactivity/Atom";
 import { Profiler } from "react";
@@ -38,17 +38,26 @@ const mocks = vi.hoisted(() => ({
   presentationAtom: null as Atom.Writable<ReturnType<typeof makePresentation> | null> | null,
 }));
 
-const servers: ReadonlyArray<DiscoveredLocalServer> = Array.from(
-  { length: 10 },
-  (_, index) =>
-    ({
-      pid: index,
-      port: 3000 + index,
-      url: `http://localhost:${3000 + index}`,
-      terminal: null,
-      processName: "node",
-    }) as DiscoveredLocalServer,
-);
+const servers = Array.from({ length: 10 }, (_, index): LocalServerApp => ({
+  name: `app-${index}`,
+  nameSource: "folder",
+  mainPort: 3000 + index,
+  otherPorts: [],
+  url: `http://localhost:${3000 + index}`,
+  owner: {
+    threadId: ThreadId.make("a"),
+    threadTitle: "Thread",
+    projectTitle: "Project",
+    canOpenThread: true,
+    leftRunning: false,
+    startedBy: null,
+  },
+  processName: "node",
+  folder: null,
+  startedAt: null,
+  recent: false,
+  stop: { pid: index, port: 3000 + index },
+}));
 
 vi.mock("~/env", () => ({ isElectron: true }));
 vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
@@ -109,7 +118,12 @@ vi.mock(import("../../localApi"), async (importOriginal) => ({
 }));
 vi.mock(import("../../portDiscoveryState"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useThreadDiscoveredPorts: () => servers,
+  useLocalServerGroups: () => ({
+    own: servers,
+    configured: [],
+    otherThreads: [],
+    leftRunning: [],
+  }),
 }));
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -130,7 +144,7 @@ const panel = (threadId: string) => (
 it("opens a remote server in the system browser through the forward a modified click starts", async () => {
   setup();
   await using _screen = await render(panel("a"));
-  await page.getByText("localhost:3000", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
+  await page.getByRole("button", { name: "Open app-0" }).click({ modifiers: ["ControlOrMeta"] });
   await vi.waitFor(() =>
     expect(mocks.shell.openExternal).toHaveBeenCalledWith("http://localhost:45000/"),
   );
@@ -151,7 +165,7 @@ it("skips re-renders on unrelated environment config updates when servers are li
     </Profiler>,
   );
 
-  await expect.element(page.getByText("localhost:3000", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("app-0", { exact: true })).toBeVisible();
   updateCommits = 0;
 
   for (let revision = 1; revision <= 3; revision++) {
@@ -171,7 +185,5 @@ it("skips re-renders on unrelated environment config updates when servers are li
       makePresentation({ localServerStop: true, revision: 4 }),
     );
   });
-  await expect
-    .element(page.getByRole("button", { name: "Stop localhost:3000" }))
-    .toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Stop app-0" })).toBeInTheDocument();
 });

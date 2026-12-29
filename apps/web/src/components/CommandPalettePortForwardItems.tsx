@@ -1,3 +1,4 @@
+import { localServerPorts } from "@t3tools/client-runtime/state/local-servers";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopPortForward } from "@t3tools/contracts/ipc";
@@ -7,7 +8,7 @@ import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "luci
 
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
-import { useThreadDiscoveredPorts } from "../portDiscoveryState";
+import { useLocalServerGroups } from "../portDiscoveryState";
 import { useEnvironments } from "../state/environments";
 import {
   canForwardPorts,
@@ -66,7 +67,7 @@ export function useCommandPalettePortForwardItem(input: {
   )
     ? (input.activeThread?.environmentId ?? null)
     : null;
-  const threadServers = useThreadDiscoveredPorts({
+  const { own: threadServers } = useLocalServerGroups({
     environmentId: threadEnvironmentId,
     threadId: threadEnvironmentId === null ? null : (input.activeThread?.id ?? null),
   });
@@ -136,18 +137,21 @@ export function useCommandPalettePortForwardItem(input: {
   };
 
   const startItems: CommandPaletteActionItem[] = [];
-  for (const server of threadServers) {
+  const threadPorts = threadServers.flatMap((app) =>
+    localServerPorts(app).map((port) => ({ name: app.name, port })),
+  );
+  for (const { name, port } of threadPorts) {
     const environmentId = threadEnvironmentId;
     if (environmentId === null) break;
-    if (findPortForward(forwards, environmentId, server.port)) continue;
+    if (findPortForward(forwards, environmentId, port)) continue;
     startItems.push({
       kind: "action",
-      value: `port-forward:start:${environmentId}:${server.port}`,
-      title: gt`Forward localhost:${{ port: server.port }}`,
-      description: [labelOf(environmentId), server.processName].filter(Boolean).join(" · "),
-      searchTerms: [String(server.port), server.processName ?? "", "forward"],
+      value: `port-forward:start:${environmentId}:${port}`,
+      title: gt`Forward localhost:${{ port }}`,
+      description: `${name} · ${labelOf(environmentId)}`,
+      searchTerms: [String(port), name, "forward"],
       icon: <CableIcon className={ITEM_ICON_CLASS} />,
-      run: () => start(environmentId, server.port),
+      run: () => start(environmentId, port),
     });
   }
   const typedPort = parsePort(input.query);

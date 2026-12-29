@@ -143,6 +143,8 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
+import * as LocalServerApps from "./preview/LocalServerApps.ts";
+import * as LocalServerProcesses from "./preview/LocalServerProcesses.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -625,6 +627,13 @@ const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(layerPortScanner),
 );
 
+const layerLocalServerApps = LocalServerApps.layer.pipe(
+  Layer.provide(LocalServerProcesses.layer),
+  Layer.provide(layerPortScanner),
+  Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
+  Layer.provide(ProcessRunner.layer),
+);
+
 const layerDevice = DeviceService.layer.pipe(
   Layer.provide(layerServerSettings),
   Layer.provide(ProcessRunner.layer),
@@ -937,6 +946,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ThreadSearch.layer,
       PendingSettleScripts.layer,
       WrappedService.layer,
+      layerLocalServerApps,
     ),
   ),
   Layer.provideMerge(SecretCheck.layer),

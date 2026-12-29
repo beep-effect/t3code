@@ -1,0 +1,338 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Array from "effect/Array";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as HashMap from "effect/HashMap";
+import * as HashSet from "effect/HashSet";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+
+import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
+import * as ProcessLauncher from "../process/ProcessLauncher.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import { AGENT_THREAD_ENV } from "./PortScanner.ts";
+
+/** An agent sets this on a command it starts to name the server in the user's list. */
+const LOCAL_SERVER_NAME_ENV = "T3CODE_SERVER_NAME";
+
+const READ_VARIABLES = [AGENT_THREAD_ENV, LOCAL_SERVER_NAME_ENV, "PORTLESS_URL", "PORT"] as const;
+/** Describe the app they are set on, so a T3 Code started as one must not pass its own on. */
+const APP_VARIABLES = [LOCAL_SERVER_NAME_ENV, "PORTLESS_URL", "PORT"] as const;
+
+/** A process as far as the server list needs it. Never carries its arguments or environment. */
+export interface ServerProcess {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly pgid: number;
+  readonly startedAtMillis: number | null;
+  readonly threadId: string | null;
+  readonly serverName: string | null;
+  readonly portlessUrl: string | null;
+  readonly port: number | null;
+  readonly cwd: string | null;
+  /** What it runs, such as `vite` or `serve.py`. */
+  readonly command: string | null;
+  readonly isPortlessProxy: boolean;
+}
+
+export type ServerProcesses = HashMap.HashMap<number, ServerProcess>;
+
+export class LocalServerProcesses extends Context.Service<
+  LocalServerProcesses,
+  {
+    /** `pids` and their ancestors below this server. Processes that cannot be read are left out. */
+    readonly read: (pids: ReadonlyArray<number>) => Effect.Effect<ServerProcesses>;
+  }
+>()("t3/preview/LocalServerProcesses") {}
+
+type ProcessDetails = Omit<ServerProcess, "pid" | "ppid" | "pgid" | "startedAtMillis">;
+
+interface ProcessStat {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly pgid: number;
+  /** Tells a reused pid apart. */
+  readonly started: string;
+  readonly startedAtMillis: number | null;
+}
+
+const COMMAND_TIMEOUT = Duration.seconds(5);
+const COMMAND_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+/** `/proc` reports start times in USER_HZ, which Linux fixes at 100 for user space. */
+const PROC_TICK_MILLIS = 10;
+
+const NO_DETAILS: ProcessDetails = {
+  threadId: null,
+  serverName: null,
+  portlessUrl: null,
+  port: null,
+  cwd: null,
+  command: null,
+  isPortlessProxy: false,
+};
+
+const INTERPRETER = /^(?:node|nodejs|bun|bun\.native|deno|python[\d.]*|ruby|perl|java|tsx)$/;
+const INLINE_CODE_FLAGS = HashSet.make("-e", "-c", "-p", "--eval", "--print");
+const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?|py|rb|pl|php|jar|sh)$/;
+const SAFE_LABEL = /^[@\w][\w@.:+-]{0,63}$/;
+
+const basename = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+
+/**
+ * A short name for a command line. Arguments can hold secrets, so only a script's file name, a
+ * package's name or a package script's name is ever taken from them.
+ */
+export const commandLabel = (argv: ReadonlyArray<string>): string | null => {
+  // Setting a process title replaces the arguments with one free-form string.
+  const executable = basename((argv[0] ?? "").split(" ", 1)[0]!).replace(/:$/, "");
+  const safeExecutable = SAFE_LABEL.test(executable) ? executable : null;
+  if (safeExecutable === null || !INTERPRETER.test(safeExecutable)) return safeExecutable;
+  const program = safeExecutable.replace(/\.native$/, "");
+  for (let index = 1; index < argv.length; index += 1) {
+    const argument = argv[index]!;
+    if (INLINE_CODE_FLAGS.pipe(HashSet.has(argument))) return program;
+    if (argument === "-m") {
+      const module = argv[index + 1] ?? "";
+      return SAFE_LABEL.test(module) ? module : program;
+    }
+    if (argument === "run") {
+      const script = argv[index + 1] ?? "";
+      if (!script.includes("/") && !SCRIPT_FILE.test(script)) {
+        return SAFE_LABEL.test(script) ? `${program} run ${script}` : program;
+      }
+      continue;
+    }
+    if (argument.startsWith("-") || argument.includes("://")) continue;
+    if (!argument.includes("/") && !SCRIPT_FILE.test(argument)) continue;
+    const installed = /^.*\/node_modules\/(?:\.bin\/)?((?:@[^/]+\/)?[^/]+)/.exec(argument)?.[1];
+    if (installed !== undefined && /^(?:@[\w.-]+\/)?[\w.-]{1,64}$/.test(installed)) {
+      return installed;
+    }
+    const file = basename(argument);
+    return SAFE_LABEL.test(file) ? file : program;
+  }
+  return program;
+};
+
+const parseDetails = (
+  argv: ReadonlyArray<string>,
+  environment: ReadonlyArray<string>,
+  cwd: string | null,
+): ProcessDetails => {
+  const read = (name: (typeof READ_VARIABLES)[number]) =>
+    environment
+      .find((entry) => entry.startsWith(`${name}=`))
+      ?.slice(name.length + 1)
+      .trim() || null;
+  const port = Number(read("PORT"));
+  return {
+    threadId: read(AGENT_THREAD_ENV),
+    serverName: read(LOCAL_SERVER_NAME_ENV),
+    portlessUrl: read("PORTLESS_URL"),
+    port: Number.isInteger(port) && port > 0 && port < 65536 ? port : null,
+    cwd,
+    command: commandLabel(argv),
+    isPortlessProxy:
+      argv.includes("proxy") && argv.some((argument) => /(?:^|\/)portless/.test(argument)),
+  };
+};
+
+/** Splits a `KERN_PROCARGS2` buffer without its count: path, padding, arguments, environment. */
+const parseMacDetails = (raw: string, cwd: string | null): ProcessDetails => {
+  const fields = raw.split("\0").filter((field) => field !== "");
+  // The count is gone, so the environment starts at the first assignment-like field.
+  const environmentStart = fields.findIndex(
+    (field, index) => index > 1 && /^[A-Za-z_]\w*=/.test(field),
+  );
+  const end = environmentStart === -1 ? fields.length : environmentStart;
+  return parseDetails(fields.slice(1, end), fields.slice(end), cwd);
+};
+
+const parseProcStat = (pid: number, raw: string, bootMillis: number | null): ProcessStat | null => {
+  // The command field can hold spaces and parentheses.
+  const fields = raw
+    .slice(raw.lastIndexOf(")") + 1)
+    .trim()
+    .split(" ");
+  const ppid = Number(fields[1]);
+  const pgid = Number(fields[2]);
+  const started = fields[19];
+  if (!Number.isInteger(ppid) || !Number.isInteger(pgid) || started === undefined) return null;
+  return {
+    pid,
+    ppid,
+    pgid,
+    started,
+    startedAtMillis: bootMillis === null ? null : bootMillis + Number(started) * PROC_TICK_MILLIS,
+  };
+};
+
+const parsePsStats = (raw: string): HashMap.HashMap<number, ProcessStat> =>
+  HashMap.fromIterable(
+    raw.split("\n").flatMap((line) => {
+      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+      if (!match) return [];
+      const started = match[4]!;
+      const stat: ProcessStat = {
+        pid: Number(match[1]),
+        ppid: Number(match[2]),
+        pgid: Number(match[3]),
+        started,
+        startedAtMillis: Option.getOrNull(
+          Option.map(DateTime.make(started), DateTime.toEpochMillis),
+        ),
+      };
+      return [[stat.pid, stat] as const];
+    }),
+  );
+
+const parseLsofCwds = (raw: string): HashMap.HashMap<number, string> => {
+  let pid = 0;
+  return HashMap.fromIterable(
+    raw.split("\n").flatMap((line) => {
+      if (line.startsWith("p")) pid = Number(line.slice(1));
+      return line.startsWith("n/") ? [[pid, line.slice(1)] as const] : [];
+    }),
+  );
+};
+
+const make = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
+  const processLauncher = yield* ProcessLauncher.ProcessLauncher;
+  const platform = yield* HostProcess.Platform;
+  const hostEnvironment = yield* HostProcess.Environment;
+  // What a process was started with does not change, so it is read once per process.
+  const detailsRef = yield* Ref.make(
+    HashMap.empty<number, { readonly started: string; readonly details: ProcessDetails }>(),
+  );
+
+  const withoutOwnVariables = (details: ProcessDetails): ProcessDetails => {
+    const [serverName, portlessUrl, port] = APP_VARIABLES.map((name) => hostEnvironment[name]);
+    return {
+      ...details,
+      serverName: details.serverName === serverName ? null : details.serverName,
+      portlessUrl: details.portlessUrl === portlessUrl ? null : details.portlessUrl,
+      port: String(details.port) === port ? null : details.port,
+    };
+  };
+
+  const bootMillis = yield* Effect.cached(
+    fileSystem.readFileString("/proc/stat").pipe(
+      Effect.map((raw) => {
+        const seconds = /^btime (\d+)$/m.exec(raw)?.[1];
+        return seconds === undefined ? null : Number(seconds) * 1000;
+      }),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
+
+  const readProcStat = (pid: number) =>
+    Effect.zipWith(fileSystem.readFileString(`/proc/${pid}/stat`), bootMillis, (raw, boot) =>
+      parseProcStat(pid, raw, boot),
+    ).pipe(Effect.orElseSucceed(() => null));
+
+  const run = (command: string, args: ReadonlyArray<string>) =>
+    processRunner
+      .run({
+        command,
+        args,
+        env: { LC_ALL: "C" },
+        timeout: COMMAND_TIMEOUT,
+        maxOutputBytes: COMMAND_MAX_OUTPUT_BYTES,
+      })
+      .pipe(
+        Effect.map((result) => result.stdout),
+        Effect.orElseSucceed(() => ""),
+      );
+
+  const readProcDetails = (pid: number) => {
+    const readEntries = (file: string) =>
+      fileSystem.readFileString(`/proc/${pid}/${file}`).pipe(
+        Effect.map((raw) => raw.split("\0")),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
+    return Effect.zipWith(
+      Effect.zip(readEntries("cmdline"), readEntries("environ")),
+      fileSystem.readLink(`/proc/${pid}/cwd`).pipe(Effect.orElseSucceed(() => null)),
+      ([argv, environment], cwd) => [pid, parseDetails(argv, environment, cwd)] as const,
+    );
+  };
+
+  const readMacDetails = Effect.fnUntraced(function* (pids: ReadonlyArray<number>) {
+    const [processArguments, cwds] = yield* Effect.all([
+      MacProcessEnvironment.readMacProcessArguments(pids),
+      run("lsof", ["-a", "-d", "cwd", "-F", "pn", "-n", "-P", "-p", pids.join(",")]),
+    ]);
+    const cwdByPid = parseLsofCwds(cwds);
+    return pids.map((pid) => {
+      const cwd = Option.getOrNull(HashMap.get(cwdByPid, pid));
+      const raw = processArguments.get(pid);
+      return [pid, raw === undefined ? { ...NO_DETAILS, cwd } : parseMacDetails(raw, cwd)] as const;
+    });
+  });
+
+  // Runs on every poll, so it is not traced.
+  const read: LocalServerProcesses["Service"]["read"] = Effect.fnUntraced(function* (pids) {
+    // Windows has no process groups and only lists terminals' own servers.
+    if (platform === "win32" || pids.length === 0) return HashMap.empty();
+    const launcherPid = yield* processLauncher.currentPid;
+    const macStats =
+      platform === "linux"
+        ? null
+        : parsePsStats(yield* run("ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="]));
+    const readStat = (pid: number) =>
+      macStats === null
+        ? readProcStat(pid)
+        : Effect.succeed(Option.getOrNull(HashMap.get(macStats, pid)));
+
+    let stats = HashMap.empty<number, ProcessStat>();
+    let unread: ReadonlyArray<number> = pids;
+    while (unread.length > 0) {
+      const found = (yield* Effect.forEach(unread, readStat, { concurrency: 8 })).filter(
+        (stat) => stat !== null,
+      );
+      for (const stat of found) stats = HashMap.set(stats, stat.pid, stat);
+      unread = Array.dedupe(found.map((stat) => stat.ppid)).filter(
+        (pid) => pid > 1 && pid !== process.pid && pid !== launcherPid && !HashMap.has(stats, pid),
+      );
+    }
+
+    const known = HashMap.filter(yield* Ref.get(detailsRef), (entry, pid) =>
+      Option.exists(HashMap.get(stats, pid), (stat) => stat.started === entry.started),
+    );
+    const missing = globalThis.Array.from(HashMap.keys(stats)).filter(
+      (pid) => !HashMap.has(known, pid),
+    );
+    const details =
+      missing.length === 0
+        ? []
+        : macStats === null
+          ? yield* Effect.forEach(missing, readProcDetails, { concurrency: 8 })
+          : yield* readMacDetails(missing);
+    const current = details.reduce(
+      (entries, [pid, entry]) =>
+        HashMap.set(entries, pid, {
+          started: HashMap.getUnsafe(stats, pid).started,
+          details: withoutOwnVariables(entry),
+        }),
+      known,
+    );
+    yield* Ref.set(detailsRef, current);
+    return HashMap.map(stats, ({ pid, ppid, pgid, startedAtMillis }) => ({
+      pid,
+      ppid,
+      pgid,
+      startedAtMillis,
+      ...HashMap.getUnsafe(current, pid).details,
+    }));
+  });
+
+  return LocalServerProcesses.of({ read });
+});
+
+export const layer = Layer.effect(LocalServerProcesses, make);
