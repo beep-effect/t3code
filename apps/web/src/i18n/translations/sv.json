@@ -2004,6 +2004,8 @@
       { "completed": "Stängde en förhandsvisningsflik", "declined": "Avböjde att stänga en förhandsvisningsflik", "failed": "Kunde inte stänga en förhandsvisningsflik", "inProgress": "Stänger en förhandsvisningsflik", "other": "Stänger en förhandsvisningsflik", "stopped": "Slutade stänga en förhandsvisningsflik" }
     ]
   ],
+  "47811f342de43a46": [["status", "select", { "completed": "Listade lokala servrar", "declined": "Avböjde att lista lokala servrar", "failed": "Kunde inte lista lokala servrar", "inProgress": "Listar lokala servrar", "other": "Listar lokala servrar", "stopped": "Slutade lista lokala servrar" }]],
+  "ebe7aa035e24eaf4": [["status", "select", { "completed": "Stoppade en lokal server", "declined": "Avböjde att stoppa en lokal server", "failed": "Kunde inte stoppa en lokal server", "inProgress": "Stoppar en lokal server", "other": "Stoppar en lokal server", "stopped": "Avbröt stoppandet av en lokal server" }]],
   "b586099637c674fd": [["status", "select", { "completed": "Läste miljöinställningar", "declined": "Avböjde att läsa miljöinställningar", "failed": "Kunde inte läsa miljöinställningar", "inProgress": "Läser miljöinställningar", "other": "Läser miljöinställningar", "stopped": "Slutade läsa miljöinställningar" }]],
   "f235265e67e05d5f": [["status", "select", { "completed": "Listade länkade miljöer", "declined": "Avböjde att lista länkade miljöer", "failed": "Kunde inte lista länkade miljöer", "inProgress": "Listar länkade miljöer", "other": "Listar länkade miljöer", "stopped": "Slutade lista länkade miljöer" }]],
   "30b0370337d33f46": [["status", "select", { "completed": "Bad om att länka en miljö", "declined": "Avböjde att be om att länka en miljö", "failed": "Kunde inte be om att länka en miljö", "inProgress": "Ber om att länka en miljö", "other": "Ber om att länka en miljö", "stopped": "Slutade be om att länka en miljö" }]],
@@ -2270,6 +2272,8 @@
   "bfe15d7f26aa7012": "Lista arbetsytans grenar",
   "509b376752a0aaac": "Lista förhandsvisningsflikar",
   "289a225a6b746ff3": "Stäng en förhandsvisningsflik",
+  "23164bc362c065ef": "Lista lokala servrar",
+  "6dbd3c63217430ea": "Stoppa en lokal server",
   "71eba0368e8e3de1": "Läs miljöinställningar",
   "4feb18d51be76d7b": "Lista länkade miljöer",
   "5c45e4a749201072": "Be om att länka en miljö",

@@ -42,7 +42,7 @@ const ListedServer = Schema.Struct({
 const LocalServerListTool = Tool.make("t3_local_server_list", {
   ...shared,
   description:
-    "List the local servers running on this machine: name, address, ports, folder, start time and the thread that started each. `own:true` marks this thread's, its subagents' included.",
+    "List the local servers T3 Code threads started on this machine: name, address, ports, folder, start time and thread. Others may hold ports too. `own:true` marks this thread's: its subagents' and its T3 terminals' included.",
   success: Schema.Struct({ servers: Schema.Array(ListedServer) }),
 })
   .annotate(Tool.Readonly, true)
@@ -52,7 +52,7 @@ const LocalServerListTool = Tool.make("t3_local_server_list", {
 const LocalServerStopTool = Tool.make("t3_local_server_stop", {
   ...shared,
   description:
-    "Stop one of this thread's own local servers, or a subagent's, by any of its ports. Ends the whole app with all its ports. Use it, not kill by name or PID. Another thread's server is refused: use another port or ask the user.",
+    "Stop one of this thread's `own` local servers by any of its ports. Ends the whole app with all its ports. Use it, not kill by name or PID. Only for servers you or your subagents started, or the user asked to stop. Another thread's is refused: use another port or ask the user.",
   parameters: Schema.Struct({ port: PortSchema }),
   success: Schema.Struct({ name: Schema.String, ports: Schema.Array(PortSchema) }),
 })

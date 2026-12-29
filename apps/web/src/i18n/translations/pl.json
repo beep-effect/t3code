@@ -2581,6 +2581,27 @@
     ]
   ],
   "fd52e169100bb009": [["status", "select", { "completed": "Zamknięto kartę podglądu", "declined": "Odrzucono zamykanie karty podglądu", "failed": "Nie udało się zamknąć karty podglądu", "inProgress": "Zamykanie karty podglądu", "other": "Zamykanie karty podglądu", "stopped": "Zatrzymano zamykanie karty podglądu" }]],
+  "47811f342de43a46": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono listę serwerów lokalnych",
+        "declined": "Odrzucono wyświetlanie listy serwerów lokalnych",
+        "failed": "Nie udało się wyświetlić listy serwerów lokalnych",
+        "inProgress": "Wyświetlanie listy serwerów lokalnych",
+        "other": "Wyświetlanie listy serwerów lokalnych",
+        "stopped": "Zatrzymano wyświetlanie listy serwerów lokalnych"
+      }
+    ]
+  ],
+  "ebe7aa035e24eaf4": [
+    [
+      "status",
+      "select",
+      { "completed": "Zatrzymano serwer lokalny", "declined": "Odrzucono zatrzymanie serwera lokalnego", "failed": "Nie udało się zatrzymać serwera lokalnego", "inProgress": "Zatrzymywanie serwera lokalnego", "other": "Zatrzymywanie serwera lokalnego", "stopped": "Przerwano zatrzymywanie serwera lokalnego" }
+    ]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -2927,6 +2948,8 @@
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi workspace",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
+  "23164bc362c065ef": "Wyświetl listę serwerów lokalnych",
+  "6dbd3c63217430ea": "Zatrzymaj serwer lokalny",
   "71eba0368e8e3de1": "Przeczytaj preferencje środowiska",
   "4feb18d51be76d7b": "Wyświetl listę powiązanych środowisk",
   "5c45e4a749201072": "Poproś o powiązanie środowiska",

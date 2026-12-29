@@ -5242,6 +5242,12 @@
       }
     ]
   ],
+  "47811f342de43a46": [
+    ["status", "select", { "completed": "Listou os servidores locais", "declined": "Recusou-se a listar os servidores locais", "failed": "Falha ao listar os servidores locais", "inProgress": "Listando os servidores locais", "other": "Listando os servidores locais", "stopped": "Parou de listar os servidores locais" }]
+  ],
+  "ebe7aa035e24eaf4": [
+    ["status", "select", { "completed": "Parou um servidor local", "declined": "Recusou-se a parar um servidor local", "failed": "Falha ao parar um servidor local", "inProgress": "Parando um servidor local", "other": "Parando um servidor local", "stopped": "Não terminou de parar um servidor local" }]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -5605,6 +5611,8 @@
   "bfe15d7f26aa7012": "Listar os branches do workspace",
   "509b376752a0aaac": "Listar as abas de pré-visualização",
   "289a225a6b746ff3": "Fechar uma aba de pré-visualização",
+  "23164bc362c065ef": "Listar os servidores locais",
+  "6dbd3c63217430ea": "Parar um servidor local",
   "71eba0368e8e3de1": "Ler as preferências do ambiente",
   "4feb18d51be76d7b": "Listar os ambientes vinculados",
   "5c45e4a749201072": "Pedir para vincular um ambiente",

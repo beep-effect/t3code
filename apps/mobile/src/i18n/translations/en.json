@@ -4843,6 +4843,8 @@
   ],
   "6e111c855d823bcf": [["status", "select", { "completed": "Listed preview tabs", "declined": "Declined to list preview tabs", "failed": "Failed to list preview tabs", "inProgress": "Listing preview tabs", "other": "Listing preview tabs", "stopped": "Stopped listing preview tabs" }]],
   "fd52e169100bb009": [["status", "select", { "completed": "Closed a preview tab", "declined": "Declined to close a preview tab", "failed": "Failed to close a preview tab", "inProgress": "Closing a preview tab", "other": "Closing a preview tab", "stopped": "Stopped closing a preview tab" }]],
+  "47811f342de43a46": [["status", "select", { "completed": "Listed local servers", "declined": "Declined to list local servers", "failed": "Failed to list local servers", "inProgress": "Listing local servers", "other": "Listing local servers", "stopped": "Stopped listing local servers" }]],
+  "ebe7aa035e24eaf4": [["status", "select", { "completed": "Stopped a local server", "declined": "Declined to stop a local server", "failed": "Failed to stop a local server", "inProgress": "Stopping a local server", "other": "Stopping a local server", "stopped": "Did not finish stopping a local server" }]],
   "b586099637c674fd": [
     [
       "status",
@@ -5159,6 +5161,8 @@
   "bfe15d7f26aa7012": "List workspace branches",
   "509b376752a0aaac": "List preview tabs",
   "289a225a6b746ff3": "Close a preview tab",
+  "23164bc362c065ef": "List local servers",
+  "6dbd3c63217430ea": "Stop a local server",
   "71eba0368e8e3de1": "Read environment preferences",
   "4feb18d51be76d7b": "List linked environments",
   "5c45e4a749201072": "Ask to link an environment",

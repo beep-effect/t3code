@@ -30,6 +30,9 @@ import type { LocalServerActions } from "./useLocalServerActions";
 /** `panel` is the Browser panel's roomy list, `details` the narrow thread details card. */
 export type LocalServerDensity = "panel" | "details";
 
+/** Most ports a row lists unasked. A test suite can start dozens of servers at once. */
+const MAX_UNFOLDED_PORTS = 8;
+
 /** One started app: opens its main port, shows its other ports, and stops all of it. */
 export function LocalServerRow({
   app,
@@ -60,7 +63,7 @@ export function LocalServerRow({
   // A forward stays visible: it holds a port on this machine.
   const showsPorts =
     toggledPorts ??
-    ((mainPort === null && url === null) ||
+    ((mainPort === null && url === null && morePorts <= MAX_UNFOLDED_PORTS) ||
       app.otherPorts.some((port) => actions.forwardOf(port) !== undefined));
   const canStop = actions.canStop(app);
   const stopping = actions.isStopping(app);

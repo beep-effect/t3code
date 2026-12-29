@@ -5386,6 +5386,20 @@
       { "completed": "Vorschau-Tab geschlossen", "declined": "Schließen eines Vorschau-Tabs abgelehnt", "failed": "Vorschau-Tab konnte nicht geschlossen werden", "inProgress": "Vorschau-Tab wird geschlossen", "other": "Vorschau-Tab wird geschlossen", "stopped": "Schließen eines Vorschau-Tabs abgebrochen" }
     ]
   ],
+  "47811f342de43a46": [
+    [
+      "status",
+      "select",
+      { "completed": "Lokale Server aufgelistet", "declined": "Auflisten der lokalen Server abgelehnt", "failed": "Lokale Server konnten nicht aufgelistet werden", "inProgress": "Lokale Server werden aufgelistet", "other": "Lokale Server werden aufgelistet", "stopped": "Auflisten der lokalen Server abgebrochen" }
+    ]
+  ],
+  "ebe7aa035e24eaf4": [
+    [
+      "status",
+      "select",
+      { "completed": "Lokaler Server gestoppt", "declined": "Stoppen eines lokalen Servers abgelehnt", "failed": "Lokaler Server konnte nicht gestoppt werden", "inProgress": "Lokaler Server wird gestoppt", "other": "Lokaler Server wird gestoppt", "stopped": "Stoppen eines lokalen Servers abgebrochen" }
+    ]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -5781,6 +5795,8 @@
   "bfe15d7f26aa7012": "Branches des Arbeitsbereichs auflisten",
   "509b376752a0aaac": "Vorschau-Tabs auflisten",
   "289a225a6b746ff3": "Vorschau-Tab schließen",
+  "23164bc362c065ef": "Lokale Server auflisten",
+  "6dbd3c63217430ea": "Lokalen Server stoppen",
   "71eba0368e8e3de1": "Umgebungseinstellungen lesen",
   "4feb18d51be76d7b": "Verknüpfte Umgebungen auflisten",
   "5c45e4a749201072": "Verknüpfung einer Umgebung anfragen",

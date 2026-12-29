@@ -17,9 +17,11 @@ const access = Effect.gen(function* () {
   return { threadId: thread.threadId, localServers };
 });
 
-/** A subagent's server belongs to the thread that started the subagent, and to the subagent. */
+/** A subagent's server is its parent thread's too. A side chat's is only the side chat's. */
 const isOwn = ({ owner }: LocalServerApp, caller: ThreadId): boolean =>
-  owner !== null && (owner.threadId === caller || owner.startedBy?.threadId === caller);
+  owner !== null &&
+  (owner.startedBy?.threadId === caller ||
+    (owner.threadId === caller && owner.startedBy?.kind !== "side-chat"));
 
 const portsOf = ({ mainPort, otherPorts }: LocalServerApp): ReadonlyArray<number> =>
   mainPort === null ? otherPorts : [mainPort, ...otherPorts];
@@ -65,8 +67,12 @@ export const layer = McpToolAccess.toLayer(LocalServersToolkit, {
       const app = onPort.find((candidate) => isOwn(candidate, threadId));
       if (app === undefined) {
         const other = onPort[0];
-        if (other === undefined) return yield* refuse(`No local server uses port ${port}.`);
-        const title = other.owner?.threadTitle;
+        if (other === undefined) {
+          return yield* refuse(
+            `No server started by a T3 Code thread uses port ${port}. Something else may still hold it.`,
+          );
+        }
+        const title = other.owner?.startedBy?.title ?? other.owner?.threadTitle;
         return yield* refuse(
           `The server on port ${port} is not this thread's${title ? `. The thread "${title}" started it` : ""}. Leave it running, or ask the user to stop it.`,
         );

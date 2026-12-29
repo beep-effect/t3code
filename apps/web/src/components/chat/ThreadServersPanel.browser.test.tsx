@@ -38,6 +38,12 @@ const mocks = vi.hoisted(() => ({
   presentationAtom: null as Atom.Writable<ReturnType<typeof makePresentation> | null> | null,
 }));
 
+const withoutMainPort = (count: number, firstPort: number) => ({
+  mainPort: null,
+  url: null,
+  otherPorts: Array.from({ length: count }, (_, index) => firstPort + index),
+});
+
 const servers = Array.from({ length: 10 }, (_, index): LocalServerApp => ({
   name: `app-${index}`,
   nameSource: "folder",
@@ -57,6 +63,7 @@ const servers = Array.from({ length: 10 }, (_, index): LocalServerApp => ({
   startedAt: null,
   recent: false,
   stop: { pid: index, port: 3000 + index },
+  ...(index === 1 ? withoutMainPort(2, 47000) : index === 2 ? withoutMainPort(48, 48000) : {}),
 }));
 
 vi.mock("~/env", () => ({ isElectron: true }));
@@ -156,6 +163,16 @@ it("forwards an app's other ports too", async () => {
   await page.getByRole("button", { name: "1 more port" }).click();
   const forward = page.getByRole("button", { name: "Forward localhost:46000 to this machine" });
   await expect.element(forward).toBeVisible();
+});
+
+it("lists the ports of an app without a main port, but folds many", async () => {
+  setup();
+  await using _screen = await render(panel("d"));
+  await expect.element(page.getByRole("button", { name: "Open localhost:47001" })).toBeVisible();
+  const many = page.getByRole("button", { name: "Open localhost:48047" });
+  await expect.element(many).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "48 ports" }).click();
+  await expect.element(many).toBeVisible();
 });
 
 it("skips re-renders on unrelated environment config updates when servers are listed", async () => {

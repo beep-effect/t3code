@@ -15,6 +15,7 @@ import { LocalServersToolkit } from "./tools.ts";
 
 const parent = ThreadId.make("parent");
 const subagent = ThreadId.make("subagent");
+const sideChat = ThreadId.make("side-chat");
 const stranger = ThreadId.make("stranger");
 
 const app = (
@@ -22,6 +23,7 @@ const app = (
   mainPort: number,
   threadId: ThreadId,
   startedBy: ThreadId | null = null,
+  kind: "subagent" | "side-chat" = "subagent",
 ): LocalServerApp => ({
   name: `app ${pid}`,
   nameSource: "agent",
@@ -34,8 +36,7 @@ const app = (
     projectTitle: null,
     canOpenThread: true,
     leftRunning: false,
-    startedBy:
-      startedBy === null ? null : { kind: "subagent", threadId: startedBy, title: "Helper" },
+    startedBy: startedBy === null ? null : { kind, threadId: startedBy, title: "Helper" },
   },
   processName: "node",
   folder: null,
@@ -55,6 +56,7 @@ it.effect("stops only the servers of the calling thread and its subagents", () =
             app(1, 3000, stranger),
             app(2, 4000, parent),
             app(3, 5000, parent, subagent),
+            app(4, 6000, parent, sideChat, "side-chat"),
           ]),
           watch: () => Stream.empty,
           stop: (input) =>
@@ -101,10 +103,12 @@ it.effect("stops only the servers of the calling thread and its subagents", () =
         { mainPort: 4000, own: true, canStop: true },
         { mainPort: 5000, own: true, canStop: true, thread: { startedBy: { title: "Helper" } } },
         { mainPort: 3000, own: false, canStop: false, thread: { title: "Thread stranger" } },
+        { mainPort: 6000, own: false, canStop: false },
       ],
     });
     for (const [caller, port] of [
       [parent, 3000],
+      [parent, 6000],
       [subagent, 4000],
       [parent, 9999],
     ] as const) {
@@ -121,6 +125,7 @@ it.effect("stops only the servers of the calling thread and its subagents", () =
     });
     yield* call(parent, "t3_local_server_stop", { port: 5000 });
     yield* call(subagent, "t3_local_server_stop", { port: 5000 });
-    expect(stopped.map(({ pid }) => pid)).toEqual([2, 3, 3]);
+    yield* call(sideChat, "t3_local_server_stop", { port: 6000 });
+    expect(stopped.map(({ pid }) => pid)).toEqual([2, 3, 3, 4]);
   }),
 );
