@@ -9375,6 +9375,54 @@ describe("ClaudeAdapter rollback", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("leaves an earlier run's notice and goal alone when /compact sends them again", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const text = "A hook blocked the turn from ending 9 consecutive times";
+      const kept = F.informational(text, { uuid: "00000000-0000-4000-8000-000000000651" });
+      const goalLost = F.informational("Goal cleared after an unrecoverable error (billing).", {
+        uuid: "00000000-0000-4000-8000-000000000652",
+      });
+      const fresh = F.informational(text, { uuid: "00000000-0000-4000-8000-000000000653" });
+      const notices = () =>
+        h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "system_notice"
+              ? [[turnItem.nativeItemRef?.nativeId, turnItem.runId]]
+              : [],
+          );
+      const first = yield* h.startTurn("Plan the work.");
+      yield* h.claude.emitAll([kept, goalLost]);
+      yield* h.finishTurn("Planned.");
+      yield* h.startTurn("/goal Ship it");
+      yield* h.claude.emitAndWait(F.assistantText("Goal set: Ship it", { model: "<synthetic>" }));
+      yield* h.finishTurn("Goal set: Ship it");
+      assert.equal(h.lastProviderThread().goal?.objective, "Ship it");
+
+      const compact = yield* h.startTurn("/compact");
+      yield* h.claude.emitAll([
+        F.compactBoundary({
+          trigger: "manual",
+          pre_tokens: 1500,
+          post_tokens: 400,
+          preserved_messages: { anchor_uuid: kept.uuid, uuids: [kept.uuid, goalLost.uuid] },
+        }),
+        kept,
+        goalLost,
+        fresh,
+        F.result({ result: "", numTurns: 0, localCommand: "compact" }),
+      ]);
+      yield* h.awaitTerminal(3);
+      assert.deepEqual(notices(), [
+        [kept.uuid, first.runId],
+        [goalLost.uuid, first.runId],
+        [fresh.uuid, compact.runId],
+      ]);
+      assert.equal(h.lastProviderThread().goal?.objective, "Ship it");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("rollback and fork to a finished /compact keep the compaction", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({
