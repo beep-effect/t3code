@@ -1601,6 +1601,40 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "List\nListing\nListed\nlocal servers",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing local servers",
+            completed: "Listed local servers",
+            failed: "Failed to list local servers",
+            declined: "Declined to list local servers",
+            stopped: "Stopped listing local servers",
+            other: "Listing local servers",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Stop\nStopping\nStopped\na local server",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Stopping a local server",
+            completed: "Stopped a local server",
+            failed: "Failed to stop a local server",
+            declined: "Declined to stop a local server",
+            stopped: "Did not finish stopping a local server",
+            other: "Stopping a local server",
+          },
+        )}`,
+    },
+  ],
+  [
     "Read\nReading\nRead\nenvironment preferences",
     {
       detail: ({ status }: { status: string }) =>

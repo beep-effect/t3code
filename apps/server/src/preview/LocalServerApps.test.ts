@@ -11,7 +11,13 @@ import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupIntoApps, hasUnread, processesToStop, sharesGroup } from "./LocalServerApps.ts";
+import {
+  groupIntoApps,
+  hasUnread,
+  ownThreadIds,
+  processesToStop,
+  sharesGroup,
+} from "./LocalServerApps.ts";
 import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -271,12 +277,17 @@ effectIt.effect("notices what a process became through exec", () => {
       Effect.map(processes.read([300], options), (read) =>
         Option.getOrNull(Option.map(HashMap.get(read, 300), (process) => process.command)),
       );
+    const readable = (options: { readonly fresh: boolean }) =>
+      Effect.map(processes.read([300], options), (read) => HashMap.getUnsafe(read, 300).isReadable);
     expect(yield* command()).toBe("bash");
     current = { name: "claude", argv: ["claude"] };
     expect(yield* command()).toBe("claude");
     // A program can keep the name the system knows it by.
     current = { name: "claude", argv: ["codex"] };
     expect(yield* command({ fresh: true })).toBe("codex");
+    // Its arguments are gone for a moment while it becomes another program.
+    current = { name: "claude", argv: [""] };
+    expect(yield* readable({ fresh: true })).toBe(false);
   }).pipe(
     Effect.provide(
       processesLayer.pipe(
@@ -335,6 +346,29 @@ effectIt.effect("never takes a process it could not read for a harmless one", ()
   });
 });
 
+it.each([
+  [["main"], ["main"]],
+  [
+    ["inner", "outer", "main"],
+    ["inner", "outer", "main"],
+  ],
+  [
+    ["helper", "side chat", "main"],
+    ["helper", "side chat"],
+  ],
+])("an app started by the first of %j belongs to %j", (threads, own) => {
+  const starterAndParents = threads.map((id, index) => ({
+    id: ThreadId.make(id),
+    lineage: {
+      parentThreadId: threads[index + 1] === undefined ? null : ThreadId.make(threads[index + 1]!),
+      relationshipToParent: id === "main" ? null : ("subagent" as const),
+      rootThreadId: ThreadId.make("main"),
+      ...(id === "side chat" ? { sideChat: true } : {}),
+    },
+  }));
+  expect(ownThreadIds(starterAndParents)).toEqual(own);
+});
+
 describe("commandLabel", () => {
   it.each([
     [["/usr/bin/node", "/app/node_modules/vite/bin/vite.js", "--port", "3000"], "vite"],
@@ -344,6 +378,7 @@ describe("commandLabel", () => {
     [["node", "-e", "connect('/secret.js')"], "node"],
     [["node", "--api-key", "secret", "https://host/secret"], "node"],
     [["postgres: writer secret"], "postgres"],
+    [["/Users/me/Application Support/bin/claude", "--token", "secret"], "claude"],
     [["bun", "dev", "--token", "abc/secret"], "bun"],
     [["deno", "run", "-r", "main.ts", "x/secret"], "main.ts"],
     [["perl", "-W", "app.pl", "x/secret"], "app.pl"],

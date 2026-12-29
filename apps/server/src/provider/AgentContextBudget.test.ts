@@ -66,6 +66,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as LocalServerApps from "../preview/LocalServerApps.ts";
+import * as LocalServerProcesses from "../preview/LocalServerProcesses.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -232,6 +234,7 @@ const layerIdentityAndStores = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerSecrets));
 
 const layerVcs = Layer.mergeAll(
+  LocalServerApps.layer.pipe(Layer.provide(LocalServerProcesses.layer)),
   ServerBrowser.layer,
   GitVcsDriver.layer,
   VcsDriverRegistry.layer,

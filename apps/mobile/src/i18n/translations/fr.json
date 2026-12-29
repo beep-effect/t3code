@@ -5290,6 +5290,10 @@
   "fd52e169100bb009": [
     ["status", "select", { "completed": "Onglet d’aperçu fermé", "declined": "Refus de fermer un onglet d’aperçu", "failed": "Impossible de fermer un onglet d’aperçu", "inProgress": "Fermeture d’un onglet d’aperçu", "other": "Fermeture d’un onglet d’aperçu", "stopped": "Arrêt de la fermeture d’un onglet d’aperçu" }]
   ],
+  "47811f342de43a46": [
+    ["status", "select", { "completed": "Serveurs locaux listés", "declined": "Refus de lister les serveurs locaux", "failed": "Impossible de lister les serveurs locaux", "inProgress": "Liste des serveurs locaux", "other": "Liste des serveurs locaux", "stopped": "Arrêt de la liste des serveurs locaux" }]
+  ],
+  "ebe7aa035e24eaf4": [["status", "select", { "completed": "Serveur local arrêté", "declined": "Refus d’arrêter un serveur local", "failed": "Impossible d’arrêter un serveur local", "inProgress": "Arrêt d’un serveur local", "other": "Arrêt d’un serveur local", "stopped": "Arrêt d’un serveur local interrompu" }]],
   "b586099637c674fd": [
     [
       "status",
@@ -5667,6 +5671,8 @@
   "bfe15d7f26aa7012": "Lister les branches de l’espace de travail",
   "509b376752a0aaac": "Lister les onglets d’aperçu",
   "289a225a6b746ff3": "Fermer un onglet d’aperçu",
+  "23164bc362c065ef": "Lister les serveurs locaux",
+  "6dbd3c63217430ea": "Arrêter un serveur local",
   "71eba0368e8e3de1": "Lire les préférences de l’environnement",
   "4feb18d51be76d7b": "Lister les environnements associés",
   "5c45e4a749201072": "Demander l’association d’un environnement",

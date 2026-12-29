@@ -96,13 +96,13 @@ function splitProcessArguments(output: Buffer, length: number) {
   let firstArgument = 1;
   while (fields[firstArgument] === "") firstArgument++;
   const executable = fields[0] ?? "";
-  // A process title that fills the arguments' space leaves no NULs to stand in for them.
+  // A process title that fills the arguments' space leaves too few NULs to stand in for them.
   const isTitle =
     argumentCount > 1 &&
     fields[firstArgument]?.split("/").at(-1) !== executable.split("/").at(-1) &&
     fields
       .slice(firstArgument + 1, firstArgument + argumentCount)
-      .every((field) => /^[A-Za-z_]\w*=/.test(field));
+      .every((field) => field === "" || /^[A-Za-z_]\w*=/.test(field));
   const firstVariable = firstArgument + (isTitle ? 1 : Math.max(argumentCount, 0));
   return {
     executable,
