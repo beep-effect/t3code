@@ -25,6 +25,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as RcRef from "effect/RcRef";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -57,6 +58,8 @@ export class PortDiscovery extends Context.Service<
       input: {
         readonly configuredUrls: ReadonlyArray<string>;
         readonly initialSnapshot: ReadonlyArray<DiscoveredLocalServer>;
+        /** Calls the listener after each scan, not only when the servers changed. */
+        readonly everyScan?: boolean;
       },
       listener: (servers: ReadonlyArray<DiscoveredLocalServer>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
@@ -83,9 +86,17 @@ export class PortDiscovery extends Context.Service<
     readonly watchAgentCommandStops: (
       watcher: AgentCommandStopWatcher,
     ) => Effect.Effect<void, never, Scope.Scope>;
-    /** Stops a listed server's process group, never this server, an agent CLI, or a shell. */
+    /**
+     * Stops a listed server's process group, never this server, an agent CLI, or a shell.
+     * `selectProcesses` names the processes of the server's whole app, each stopped with its group,
+     * from the servers listed just before and every process on the machine.
+     */
     readonly stopServer: (
       input: PreviewStopLocalServerInput,
+      selectProcesses?: (
+        servers: ReadonlyArray<DiscoveredLocalServer>,
+        table: ReadonlyMap<number, ProcessTableRow>,
+      ) => Effect.Effect<ReadonlyArray<number>, PreviewStopLocalServerError>,
     ) => Effect.Effect<void, PreviewStopLocalServerError>;
     /**
      * Whether any of `threadIds` owns a listening local server started by an agent (not a terminal).
@@ -181,6 +192,7 @@ type Listener = (servers: ReadonlyArray<DiscoveredLocalServer>) => Effect.Effect
 interface ListenerSubscription {
   readonly configuredUrls: ReadonlyArray<string>;
   readonly lastSnapshot: ReadonlyArray<DiscoveredLocalServer>;
+  readonly everyScan: boolean;
 }
 
 interface ScannerState {
@@ -258,7 +270,7 @@ const webProbeCacheKey = (raw: string): string => {
   return url.href;
 };
 
-const normalizeConfiguredUrls = (urls: ReadonlyArray<string>): ReadonlyArray<string> => [
+export const normalizeConfiguredUrls = (urls: ReadonlyArray<string>): ReadonlyArray<string> => [
   ...new Set(
     urls
       .slice(0, CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS)
@@ -1502,7 +1514,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         const changed: Array<readonly [Listener, ReadonlyArray<DiscoveredLocalServer>]> = [];
         for (const [listener, subscription] of listeners) {
           const next = projectWebProbeSnapshot(snapshot, subscription.configuredUrls);
-          if (serversEqual(subscription.lastSnapshot, next)) continue;
+          if (!subscription.everyScan && serversEqual(subscription.lastSnapshot, next)) continue;
           listeners.set(listener, { ...subscription, lastSnapshot: next });
           changed.push([listener, next]);
         }
@@ -1561,6 +1573,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           listeners.set(listener, {
             configuredUrls: normalizeConfiguredUrls(input.configuredUrls),
             lastSnapshot: input.initialSnapshot,
+            everyScan: input.everyScan ?? false,
           });
           return { ...state, listeners };
         }),
@@ -1707,6 +1720,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
 
   const signalUntilStopped = Effect.fn("PortDiscovery.signalUntilStopped")(function* (
     input: PreviewStopLocalServerInput,
+    selectProcesses: Parameters<PortDiscovery["Service"]["stopServer"]>[1],
   ) {
     if (hostPlatform === "win32") {
       return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
@@ -1727,23 +1741,29 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       return next;
     });
     requestedAgentScan += 1;
-    const listed = (yield* scanOnce()).some(
-      (server) => server.pid === input.pid && server.port === input.port && isOwned(server),
-    );
-    if (!listed) return yield* new PreviewStopLocalServerError({ reason: "not-found" });
+    const servers = (yield* scanOnce()).filter(isOwned);
+    if (!servers.some((server) => server.pid === input.pid && server.port === input.port))
+      return yield* new PreviewStopLocalServerError({ reason: "not-found" });
     const table = yield* readProcessTable;
     // It exited after the scan, so there is nothing left to stop.
     if (!table.has(input.pid)) return;
-    const group = stoppableProcessGroup(
-      table,
-      input.pid,
-      process.pid,
-      yield* processLauncher.currentPid,
-    );
-    if (group === null) return yield* new PreviewStopLocalServerError({ reason: "shared-group" });
+    const pids =
+      selectProcesses === undefined ? [input.pid] : yield* selectProcesses(servers, table);
+    const launcherPid = yield* processLauncher.currentPid;
+    const listeningPids = new Set(servers.map((server) => server.pid));
+    const groups = new Set<number>();
+    for (const pid of new Set([...pids, input.pid])) {
+      if (!table.has(pid)) continue;
+      const group = stoppableProcessGroup(table, pid, process.pid, launcherPid);
+      if (group !== null) groups.add(group);
+      // Checked for every listener before the first signal, so an app is never half stopped.
+      else if (listeningPids.has(pid)) {
+        return yield* new PreviewStopLocalServerError({ reason: "shared-group" });
+      }
+    }
     const signalGroupFn = yield* ProcessGroupSignaler;
     // False when the whole group already exited.
-    const signalGroup = (signal: "SIGTERM" | "SIGKILL") =>
+    const signalGroup = (group: number, signal: "SIGTERM" | "SIGKILL") =>
       Effect.suspend(() => {
         try {
           signalGroupFn(group, signal);
@@ -1754,37 +1774,60 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
             : Effect.fail(new PreviewStopLocalServerError({ reason: "signal-failed", cause }));
         }
       });
-    // Told before the signal, since the CLI can report the exit before a later step runs.
-    const commandStops = yield* agentCommandStops(table.get(group));
-    yield* Effect.forEach(commandStops, ({ watcher, command }) => watcher.onStop(command), {
-      discard: true,
+    const terminateGroup = Effect.fnUntraced(function* (group: number) {
+      // Told before the signal, since the CLI can report the exit before a later step runs.
+      const commandStops = yield* agentCommandStops(table.get(group));
+      yield* Effect.forEach(commandStops, ({ watcher, command }) => watcher.onStop(command), {
+        discard: true,
+      });
+      const abandonCommandStops = Effect.forEach(
+        commandStops,
+        ({ watcher, command }) => watcher.onStopAbandoned(command),
+        { discard: true },
+      );
+      const signaled = yield* signalGroup(group, "SIGTERM").pipe(
+        Effect.tapError(() => abandonCommandStops),
+      );
+      if (!signaled) yield* abandonCommandStops;
+      return signaled;
     });
-    const abandonCommandStops = Effect.forEach(
-      commandStops,
-      ({ watcher, command }) => watcher.onStopAbandoned(command),
-      { discard: true },
+    // One group that cannot be signaled must not keep the app's other groups running.
+    const terminated = yield* Effect.forEach(groups, (group) =>
+      Effect.result(terminateGroup(group)).pipe(Effect.map((result) => ({ group, result }))),
     );
-    if (!(yield* signalGroup("SIGTERM").pipe(Effect.tapError(() => abandonCommandStops)))) {
-      return yield* abandonCommandStops;
-    }
-    // While one of the group's original members is still in it, the group has not been reused,
-    // so SIGKILL goes only to the job that ignored SIGTERM.
-    const members = [...table.values()].filter((row) => row.pgid === group).map((row) => row.pid);
-    const jobRunning = readProcessTable.pipe(
-      Effect.map((current) => members.some((pid) => current.get(pid)?.pgid === group)),
-      Effect.orElseSucceed(() => false),
+    // While one of a group's original members is still in it, the group has not been reused,
+    // so SIGKILL goes only to a job that ignored SIGTERM.
+    const members = [...table.values()].filter((row) =>
+      terminated.some(
+        ({ group, result }) => row.pgid === group && Result.isSuccess(result) && result.success,
+      ),
     );
+    const runningGroups = readProcessTable.pipe(
+      Effect.map((current) => [
+        ...new Set(
+          members
+            .filter(({ pid, pgid }) => current.get(pid)?.pgid === pgid)
+            .map(({ pgid }) => pgid),
+        ),
+      ]),
+      Effect.orElseSucceed((): ReadonlyArray<number> => []),
+    );
+    let running: ReadonlyArray<number> = members.map(({ pgid }) => pgid);
     const deadline = (yield* Clock.currentTimeMillis) + STOP_GRACE_MS;
-    while ((yield* Clock.currentTimeMillis) < deadline) {
+    while (running.length > 0 && (yield* Clock.currentTimeMillis) < deadline) {
       yield* Effect.sleep(STOP_POLL_INTERVAL);
-      if (!(yield* jobRunning)) return;
+      running = yield* runningGroups;
     }
-    yield* signalGroup("SIGKILL");
+    const killed = yield* Effect.forEach(new Set(running), (group) =>
+      Effect.result(signalGroup(group, "SIGKILL")),
+    );
+    const failure = [...terminated.map(({ result }) => result), ...killed].find(Result.isFailure);
+    if (failure !== undefined) return yield* failure.failure;
   });
 
-  const stopServer: PortDiscovery["Service"]["stopServer"] = (input) =>
+  const stopServer: PortDiscovery["Service"]["stopServer"] = (input, selectProcesses) =>
     // Subscribers see the server leave now rather than on the next poll.
-    signalUntilStopped(input).pipe(Effect.andThen(pollIfRetained));
+    signalUntilStopped(input, selectProcesses).pipe(Effect.andThen(pollIfRetained));
 
   return PortDiscovery.of({
     scan: scanOnce,

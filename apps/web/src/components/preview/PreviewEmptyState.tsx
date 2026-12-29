@@ -6,11 +6,12 @@ import { Globe, History, RadioTower } from "lucide-react";
 
 import type { BrowserHistoryEntry } from "~/browserHistoryStore";
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import { useLocalServerGroups } from "~/portDiscoveryState";
 import { DiscoveryList } from "../ui/discovery-list";
 
-import { PreviewLocalServerCard } from "./PreviewLocalServerCard";
+import { Group, LocalServerRows, OtherLocalServers } from "./LocalServerGroups";
 import { PreviewRecentUrlCard } from "./PreviewRecentUrlCard";
-import { useDiscoveredLocalServers } from "./useDiscoveredLocalServers";
+import { useLocalServerActions } from "./useLocalServerActions";
 
 interface Props {
   threadRef: ScopedThreadRef;
@@ -31,17 +32,21 @@ export function PreviewEmptyState({
   onOpenUrl,
   openDisabled,
 }: Props) {
-  const servers = useDiscoveredLocalServers({
+  const groups = useLocalServerGroups({
     environmentId,
+    threadId: threadRef.threadId,
     configuredUrls,
   });
+  const serverActions = useLocalServerActions({ threadRef, openInTab: onOpenUrl });
+  const actions = { ...serverActions, canOpen: serverActions.canOpen && !openDisabled };
+  const hasServers = Object.values(groups).some((group) => group.length > 0);
   const recents: BrowserHistoryEntry[] = [];
   for (const entry of recentEntries) {
     if (parseUrl(entry.url) !== null) recents.push(entry);
     if (recents.length === 8) break;
   }
 
-  if (servers.length === 0 && recents.length === 0) {
+  if (!hasServers && recents.length === 0) {
     return (
       <Empty>
         <EmptyMedia variant="icon">
@@ -85,7 +90,7 @@ export function PreviewEmptyState({
             </DiscoveryList>
           </div>
         ) : null}
-        {servers.length > 0 ? (
+        {hasServers ? (
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <RadioTower className="size-4 shrink-0" />
@@ -93,20 +98,28 @@ export function PreviewEmptyState({
                 <T>Local servers</T>
               </h2>
             </div>
-            <DiscoveryList>
-              {servers.map((server) => (
-                <PreviewLocalServerCard
-                  key={`${server.host}:${server.port}`}
-                  threadRef={threadRef}
-                  server={server}
-                  disabled={openDisabled}
-                  onOpen={() => onOpenUrl(server.requestedUrl)}
-                />
-              ))}
-            </DiscoveryList>
-            <p className="px-1 text-xs text-muted-foreground">
-              <T>Select a live local server to open it in this browser tab.</T>
-            </p>
+            <div className="flex flex-col gap-5">
+              <Group density="panel" title={<T>This thread</T>}>
+                {groups.own.length > 0 ? (
+                  <LocalServerRows
+                    apps={groups.own}
+                    threadRef={threadRef}
+                    actions={actions}
+                    density="panel"
+                  />
+                ) : (
+                  <p className="px-1 text-xs text-muted-foreground">
+                    <T>No servers running</T>
+                  </p>
+                )}
+              </Group>
+              <OtherLocalServers
+                groups={groups}
+                threadRef={threadRef}
+                actions={actions}
+                density="panel"
+              />
+            </div>
           </div>
         ) : null}
       </div>

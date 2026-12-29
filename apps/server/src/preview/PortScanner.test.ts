@@ -1159,6 +1159,57 @@ effectIt.effect("stops only a job's own process group", () =>
   }),
 );
 
+effectIt.effect("stops every group of an app, or none when one of its servers is guarded", () => {
+  const environ = `${PortScanner.AGENT_THREAD_ENV}=thread-a\0`;
+  const procFiles: Record<string, string> = {
+    "/proc/4242/environ": environ,
+    "/proc/4242/stat": "4242 (node) S 4200 4242 4242 0",
+    "/proc/4343/environ": environ,
+    "/proc/4343/stat": "4343 (node) S 4200 4343 4343 0",
+  };
+  const missing = FileSystem.makeNoop({});
+  let guardedGroup = 4343;
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        FileSystem.layerNoop({
+          readFileString: (path) => {
+            const content = procFiles[path];
+            return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+          },
+        }),
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.succeed(
+              processOutput(
+                isLsofProbe(input)
+                  ? "p4242\ncnode\nn127.0.0.1:43127\np4343\ncnode\nn127.0.0.1:43128\n"
+                  : `4242 4200 4242\n4343 4200 4343\n4200 ${process.pid} ${guardedGroup}\n`,
+              ),
+            ),
+        }),
+        Layer.succeed(HostProcess.Platform, "linux"),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+  const signal = makeMissingSignal();
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    const stop = scanner.stopServer({ pid: 4242, port: 43_127 }, () =>
+      Effect.succeed([4242, 4343]),
+    );
+    expect(yield* Effect.flip(stop)).toMatchObject({ reason: "shared-group" });
+    expect(signal).not.toHaveBeenCalled();
+    guardedGroup = 4200;
+    yield* stop;
+    expect(signal.mock.calls).toEqual([
+      [4242, "SIGTERM"],
+      [4343, "SIGTERM"],
+    ]);
+  }).pipe(Effect.provide(layer), Effect.provideService(PortScanner.ProcessGroupSignaler, signal));
+});
+
 effectIt.effect(
   "on macOS, a stop names the command in the leader's environment, not its parent's arguments",
   () => {

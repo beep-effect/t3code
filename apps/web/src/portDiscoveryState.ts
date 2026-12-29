@@ -1,20 +1,26 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  groupLocalServers,
+  type LocalServerGroups,
+} from "@t3tools/client-runtime/state/local-servers";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
   PREVIEW_URL_MAX_LENGTH,
-  type DiscoveredLocalServer,
 } from "@t3tools/contracts/preview";
 import { isLoopbackHost } from "@t3tools/shared/preview";
+import { useShallow } from "zustand/react/shallow";
 
+import { useBrowserHistoryStore } from "./browserHistoryStore";
 import { previewEnvironment } from "./state/preview";
 import { useEnvironmentQuery } from "./state/query";
 
-const EMPTY_PORTS: ReadonlyArray<DiscoveredLocalServer> = Object.freeze([]);
-
-interface DiscoveredPortsState {
-  readonly servers: ReadonlyArray<DiscoveredLocalServer>;
-  readonly configuredUrlProbing: boolean;
-}
+const EMPTY_GROUPS: LocalServerGroups = {
+  own: [],
+  configured: [],
+  otherThreads: [],
+  leftRunning: [],
+};
 
 export function boundConfiguredLocalServerUrls(
   urls: ReadonlyArray<string> | undefined,
@@ -39,41 +45,38 @@ export function boundConfiguredLocalServerUrls(
   return bounded;
 }
 
-function useDiscoveredPorts(
-  environmentId: EnvironmentId | null,
-  configuredUrls?: ReadonlyArray<string>,
-): ReadonlyArray<DiscoveredLocalServer> {
-  return useDiscoveredPortsState(environmentId, configuredUrls).servers;
-}
-
-export function useDiscoveredPortsState(
-  environmentId: EnvironmentId | null,
-  configuredUrls?: ReadonlyArray<string>,
-): DiscoveredPortsState {
-  const boundedConfiguredUrls = boundConfiguredLocalServerUrls(configuredUrls);
-  const query = useEnvironmentQuery(
+/** The environment's local servers as started apps, grouped as `threadId` sees them. */
+export function useLocalServerGroups(input: {
+  readonly environmentId: EnvironmentId | null;
+  readonly threadId: ThreadId | null;
+  readonly configuredUrls?: ReadonlyArray<string> | undefined;
+}): LocalServerGroups {
+  const { environmentId, threadId } = input;
+  const configuredUrls = boundConfiguredLocalServerUrls(input.configuredUrls);
+  const list = useEnvironmentQuery(
     environmentId === null
       ? null
       : previewEnvironment.discoveredServers({
           environmentId,
-          input: boundedConfiguredUrls.length ? { configuredUrls: boundedConfiguredUrls } : {},
+          input: configuredUrls.length ? { configuredUrls } : {},
         }),
+  ).data;
+  const { byProjectKey, projectKeyByThreadKey } = useBrowserHistoryStore(
+    useShallow((state) => ({
+      byProjectKey: state.byProjectKey,
+      projectKeyByThreadKey: state.projectKeyByThreadKey,
+    })),
   );
-  return {
-    servers: query.data?.servers ?? EMPTY_PORTS,
-    configuredUrlProbing: query.data?.configuredUrlProbing === true,
-  };
-}
-
-export function useThreadDiscoveredPorts(input: {
-  readonly environmentId: EnvironmentId | null;
-  readonly threadId: ThreadId | null;
-}): ReadonlyArray<DiscoveredLocalServer> {
-  const ports = useDiscoveredPorts(input.environmentId);
-  return input.threadId
-    ? ports.filter(
-        (port) =>
-          port.terminal?.threadId === input.threadId || port.agent?.threadId === input.threadId,
-      )
-    : EMPTY_PORTS;
+  if (environmentId === null || list === null) return EMPTY_GROUPS;
+  return groupLocalServers({
+    list,
+    threadId,
+    visitedPages: (ownerThreadId) => {
+      const visitingThreadId = ownerThreadId ?? threadId;
+      if (visitingThreadId === null) return undefined;
+      const projectKey =
+        projectKeyByThreadKey[scopedThreadKey(scopeThreadRef(environmentId, visitingThreadId))];
+      return projectKey === undefined ? undefined : byProjectKey[projectKey];
+    },
+  });
 }
