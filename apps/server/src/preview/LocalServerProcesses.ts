@@ -14,7 +14,7 @@ import * as Ref from "effect/Ref";
 import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { AGENT_THREAD_ENV } from "./PortScanner.ts";
+import { AGENT_MCP_SERVER_ENV, AGENT_THREAD_ENV } from "./PortScanner.ts";
 
 /** An agent sets this on a command it starts to name the server in the user's list. */
 const LOCAL_SERVER_NAME_ENV = "T3CODE_SERVER_NAME";
@@ -39,6 +39,8 @@ export interface ServerProcess {
   /** What it runs, such as `vite` or `serve.py`. */
   readonly command: string | null;
   readonly isPortlessProxy: boolean;
+  /** An agent's MCP server that a T3 Code configured, or anything it started. */
+  readonly isMarkedMcpServer: boolean;
   /** A shell reading commands from a person or an agent, not running one it was started with. */
   readonly isInteractiveShell: boolean;
 }
@@ -79,6 +81,7 @@ const NO_DETAILS: ProcessDetails = {
   cwd: null,
   command: null,
   isPortlessProxy: false,
+  isMarkedMcpServer: false,
   isInteractiveShell: false,
 };
 
@@ -201,6 +204,7 @@ const parseDetails = (
     command: commandLabel(argv),
     isPortlessProxy:
       argv.includes("proxy") && argv.some((argument) => /(?:^|\/)portless/.test(argument)),
+    isMarkedMcpServer: environment.some((entry) => entry.startsWith(`${AGENT_MCP_SERVER_ENV}=`)),
     isInteractiveShell: isInteractiveShell(argv),
   };
 };

@@ -81,6 +81,43 @@ const groupsOf = (
       .map((process) => process.pgid),
   );
 
+/**
+ * What runs an agent CLI or shell in its own process group is an app using it, so the group is the
+ * app's. A T3 Code's agents have groups of their own.
+ */
+const startedByListener = (
+  processes: LocalServerProcesses.ServerProcesses,
+  process: LocalServerProcesses.ServerProcess,
+  listenerPids: HashSet.HashSet<number>,
+): boolean => {
+  const seen = [process.pid];
+  let parent = processOf(processes, process.ppid);
+  while (parent?.pgid === process.pgid && !seen.includes(parent.pid)) {
+    if (HashSet.has(listenerPids, parent.pid)) return true;
+    seen.push(parent.pid);
+    parent = processOf(processes, parent.ppid);
+  }
+  return false;
+};
+
+/** An MCP server passes its mark on, so only a group the CLI itself started is one. */
+const isMcpServerGroup = (
+  processes: LocalServerProcesses.ServerProcesses,
+  pgid: number,
+): boolean => {
+  const leader = processOf(processes, pgid);
+  const parent = processOf(processes, leader?.ppid ?? null);
+  return (
+    leader?.isMarkedMcpServer === true &&
+    parent !== undefined &&
+    isAgentCli(parent) &&
+    !parent.isMarkedMcpServer
+  );
+};
+
+const listenerPidsOf = (servers: ReadonlyArray<DiscoveredLocalServer>): HashSet.HashSet<number> =>
+  HashSet.fromIterable(servers.flatMap(({ pid }) => (pid === null ? [] : [pid])));
+
 interface AppGroup {
   readonly servers: Array.NonEmptyReadonlyArray<DiscoveredLocalServer>;
   readonly threadId: ThreadId | null;
@@ -181,17 +218,25 @@ export const groupIntoApps = (
   processes: LocalServerProcesses.ServerProcesses,
   parentPids: HashSet.HashSet<number>,
 ): ReadonlyArray<AppGroup> => {
+  const listenerPids = listenerPidsOf(servers);
   const guardedGroups = groupsOf(
     processes,
-    (process) => HashSet.has(parentPids, process.ppid) || holdsOtherWork(process),
+    (process) =>
+      HashSet.has(parentPids, process.ppid) ||
+      (holdsOtherWork(process) && !startedByListener(processes, process, listenerPids)),
   );
-  const agentGroups = groupsOf(processes, isAgentCli);
-  // An agent's tool servers run in its own process group. `PortScanner` hides those of this T3
-  // Code's agents, and this those of another's. A terminal can run such a CLI as a server.
+  const agentGroups = groupsOf(
+    processes,
+    (process) => isAgentCli(process) && !startedByListener(processes, process, listenerPids),
+  );
+  // `PortScanner` hides the tool servers of this T3 Code's agents, and this those of another's.
+  // They run in the agent's process group or are marked. A terminal can run such a CLI as a server.
   const listed = servers.filter((server) => {
     const process = processOf(processes, server.pid);
     return (
-      process === undefined || server.terminal !== null || !HashSet.has(agentGroups, process.pgid)
+      process === undefined ||
+      server.terminal !== null ||
+      !(HashSet.has(agentGroups, process.pgid) || isMcpServerGroup(processes, process.pgid))
     );
   });
   const listeners = listed.map((server) => {
@@ -279,6 +324,25 @@ export const processesToStop = (
     );
   });
   return [...starters, ...listenerPids];
+};
+
+/**
+ * Whether one of `groups` also holds something Stop must not end. The list never looks at what runs
+ * beside a listener, so `processes` has to hold every member of `groups`.
+ */
+export const sharesGroup = (
+  groups: HashSet.HashSet<number>,
+  processes: LocalServerProcesses.ServerProcesses,
+  servers: ReadonlyArray<DiscoveredLocalServer>,
+): boolean => {
+  const listenerPids = listenerPidsOf(servers);
+  return HashMap.some(
+    processes,
+    (process) =>
+      HashSet.has(groups, process.pgid) &&
+      holdsOtherWork(process) &&
+      !startedByListener(processes, process, listenerPids),
+  );
 };
 
 interface AppOwner {
@@ -493,17 +557,26 @@ const make = Effect.gen(function* () {
     );
 
   const stop: LocalServerApps["Service"]["stop"] = Effect.fn("LocalServerApps.stop")((input) =>
-    portDiscovery.stopServer(input, (servers) =>
-      group(servers).pipe(
-        Effect.flatMap(({ processes, apps }) => {
-          const app = apps.find((candidate) =>
-            candidate.servers.some(({ pid }) => pid === input.pid),
-          );
-          return app?.canStop
-            ? Effect.succeed(processesToStop(app, apps, processes))
-            : Effect.fail(new PreviewStopLocalServerError({ reason: "shared-group" }));
-        }),
-      ),
+    portDiscovery.stopServer(
+      input,
+      Effect.fnUntraced(function* (servers, table) {
+        const { processes, apps } = yield* group(servers);
+        const app = apps.find((candidate) =>
+          candidate.servers.some(({ pid }) => pid === input.pid),
+        );
+        if (!app?.canStop)
+          return yield* new PreviewStopLocalServerError({ reason: "shared-group" });
+        const pids = processesToStop(app, apps, processes);
+        const groups = HashSet.fromIterable(pids.map((pid) => table.get(pid)?.pgid ?? pid));
+        const members = yield* serverProcesses.read(
+          Array.fromIterable(table.values()).flatMap(({ pid, pgid }) =>
+            HashSet.has(groups, pgid) ? [pid] : [],
+          ),
+        );
+        return sharesGroup(groups, members, servers)
+          ? yield* new PreviewStopLocalServerError({ reason: "shared-group" })
+          : pids;
+      }),
     ),
   );
 

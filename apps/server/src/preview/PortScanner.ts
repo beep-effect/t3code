@@ -89,12 +89,13 @@ export class PortDiscovery extends Context.Service<
     /**
      * Stops a listed server's process group, never this server, an agent CLI, or a shell.
      * `selectProcesses` names the processes of the server's whole app, each stopped with its group,
-     * from the servers listed just before.
+     * from the servers listed just before and every process on the machine.
      */
     readonly stopServer: (
       input: PreviewStopLocalServerInput,
       selectProcesses?: (
         servers: ReadonlyArray<DiscoveredLocalServer>,
+        table: ReadonlyMap<number, ProcessTableRow>,
       ) => Effect.Effect<ReadonlyArray<number>, PreviewStopLocalServerError>,
     ) => Effect.Effect<void, PreviewStopLocalServerError>;
     /**
@@ -1746,7 +1747,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const table = yield* readProcessTable;
     // It exited after the scan, so there is nothing left to stop.
     if (!table.has(input.pid)) return;
-    const pids = selectProcesses === undefined ? [input.pid] : yield* selectProcesses(servers);
+    const pids =
+      selectProcesses === undefined ? [input.pid] : yield* selectProcesses(servers, table);
     const launcherPid = yield* processLauncher.currentPid;
     const listeningPids = new Set(servers.map((server) => server.pid));
     const groups = new Set<number>();

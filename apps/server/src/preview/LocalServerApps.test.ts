@@ -4,7 +4,7 @@ import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupIntoApps, processesToStop } from "./LocalServerApps.ts";
+import { groupIntoApps, processesToStop, sharesGroup } from "./LocalServerApps.ts";
 import { commandLabel, isInteractiveShell, type ServerProcess } from "./LocalServerProcesses.ts";
 
 const SERVER_PID = 100;
@@ -26,6 +26,7 @@ const row = (
   cwd: null,
   command: "node",
   isPortlessProxy: false,
+  isMarkedMcpServer: false,
   isInteractiveShell: false,
   hasTerminal: false,
   ...fields,
@@ -185,6 +186,44 @@ describe("what can hold other work", () => {
     expect(group(rows, [tool])).toEqual([]);
     const terminal = { threadId: ThreadId.make("thread-a"), terminalId: "terminal" };
     expect(group(rows, [{ ...tool, terminal }])).toEqual([{ ports: [3000], stops: null }]);
+  });
+
+  it("hides another T3 Code's marked MCP servers but not what they or its agents start", () => {
+    const marked = { isMarkedMcpServer: true };
+    const rows = [
+      row(300, 1, 300, { command: "codex" }),
+      row(310, 300, 310, marked),
+      row(320, 310, 320, marked),
+      row(330, 300, 330),
+    ];
+    expect(group(rows, [listener(9000, 310), listener(3000, 320), listener(4000, 330)])).toEqual([
+      { ports: [3000], stops: [320] },
+      { ports: [4000], stops: [330] },
+    ]);
+  });
+
+  it("lists an app that runs an agent CLI itself, with that CLI's tool server", () => {
+    const rows = [cli, row(300, 200, 300), row(310, 300, 300, { command: "claude" })];
+    const servers = [listener(3000, 300), listener(9000, 320)];
+    const all = [...rows, row(320, 310, 300)];
+    expect(group(all, servers)).toEqual([{ ports: [3000, 9000], stops: [300, 320] }]);
+  });
+
+  it("finds an agent CLI running beside a listener, but not one the listener runs", () => {
+    const servers = [listener(3000, 310)];
+    const shares = (cliParent: number) =>
+      sharesGroup(
+        HashSet.make(300),
+        HashMap.fromIterable(
+          [
+            row(300, 200, 300, { command: "bash" }),
+            row(310, 300, 300),
+            row(320, cliParent, 300, { command: "claude" }),
+          ].map((process) => [process.pid, process] as const),
+        ),
+        servers,
+      );
+    expect([shares(300), shares(310)]).toEqual([true, false]);
   });
 
   it.each([
