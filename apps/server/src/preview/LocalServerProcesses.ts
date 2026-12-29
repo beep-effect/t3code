@@ -43,6 +43,8 @@ export interface ServerProcess {
   readonly isMarkedMcpServer: boolean;
   /** A shell reading commands from a person or an agent, not running one it was started with. */
   readonly isInteractiveShell: boolean;
+  /** False when its command line could not be read, so it can be anything. */
+  readonly isReadable: boolean;
 }
 
 export type ServerProcesses = HashMap.HashMap<number, ServerProcess>;
@@ -61,7 +63,7 @@ export class LocalServerProcesses extends Context.Service<
   }
 >()("t3/preview/LocalServerProcesses") {}
 
-type ProcessDetails = Omit<ServerProcess, keyof Omit<ProcessStat, "identity">>;
+type ProcessDetails = Omit<ServerProcess, keyof Omit<ProcessStat, "identity" | "exited">>;
 
 interface ProcessStat {
   readonly pid: number;
@@ -71,6 +73,8 @@ interface ProcessStat {
   readonly identity: string;
   readonly startedAtMillis: number | null;
   readonly hasTerminal: boolean;
+  /** Waits for its parent to collect it, with no command line left. */
+  readonly exited: boolean;
 }
 
 const COMMAND_TIMEOUT = Duration.seconds(5);
@@ -89,6 +93,7 @@ const NO_DETAILS: ProcessDetails = {
   isPortlessProxy: false,
   isMarkedMcpServer: false,
   isInteractiveShell: false,
+  isReadable: false,
 };
 
 const INTERPRETER = /^(?:node|nodejs|bun|bun\.native|deno|python[\d.]*|ruby|perl|java|tsx)$/;
@@ -212,6 +217,7 @@ const parseDetails = (
       argv.includes("proxy") && argv.some((argument) => /(?:^|\/)portless/.test(argument)),
     isMarkedMcpServer: environment.some((entry) => entry.startsWith(`${AGENT_MCP_SERVER_ENV}=`)),
     isInteractiveShell: isInteractiveShell(argv),
+    isReadable: true,
   };
 };
 
@@ -232,24 +238,28 @@ const parseProcStat = (pid: number, raw: string, bootMillis: number | null): Pro
     identity: `${started} ${raw.slice(raw.indexOf("(") + 1, raw.lastIndexOf(")"))}`,
     startedAtMillis: bootMillis === null ? null : bootMillis + Number(started) * PROC_TICK_MILLIS,
     hasTerminal: fields[4] !== "0",
+    exited: fields[0] === "Z",
   };
 };
 
 const parsePsStats = (raw: string): HashMap.HashMap<number, ProcessStat> =>
   HashMap.fromIterable(
     raw.split("\n").flatMap((line) => {
-      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+((?:\S+\s+){4}\S+)\s*(.*)$/.exec(line);
+      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+((?:\S+\s+){4}\S+)\s*(.*)$/.exec(
+        line,
+      );
       if (!match) return [];
-      const started = match[5]!;
+      const started = match[6]!;
       const stat: ProcessStat = {
         pid: Number(match[1]),
         ppid: Number(match[2]),
         pgid: Number(match[3]),
-        identity: `${started} ${match[6]}`,
+        identity: `${started} ${match[7]}`,
         startedAtMillis: Option.getOrNull(
           Option.map(DateTime.make(started), DateTime.toEpochMillis),
         ),
         hasTerminal: !match[4]!.startsWith("?"),
+        exited: match[5]!.startsWith("Z"),
       };
       return [[stat.pid, stat] as const];
     }),
@@ -317,25 +327,34 @@ const make = Effect.gen(function* () {
       );
 
   // Each connected client asks once per scan, all at nearly the same time.
-  const readMacStats = run("ps", ["-A", "-o", "pid=,ppid=,pgid=,tty=,lstart=,ucomm="]).pipe(
+  const readMacStats = run("ps", ["-A", "-o", "pid=,ppid=,pgid=,tty=,stat=,lstart=,ucomm="]).pipe(
     Effect.map(parsePsStats),
   );
   const macStats = yield* Effect.cachedWithTTL(readMacStats, MAC_PROCESS_TABLE_TTL);
 
   const readProcDetails = (pid: number) => {
     const readEntries = (file: string) =>
-      fileSystem.readFileString(`/proc/${pid}/${file}`).pipe(
-        Effect.map((raw) => raw.split("\0")),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      );
+      fileSystem
+        .readFileString(`/proc/${pid}/${file}`)
+        .pipe(Effect.map((raw): ReadonlyArray<string> => raw.split("\0")));
     return Effect.zipWith(
-      Effect.zip(readEntries("cmdline"), readEntries("environ")),
+      Effect.zip(
+        readEntries("cmdline").pipe(Effect.orElseSucceed(() => null)),
+        readEntries("environ").pipe(Effect.orElseSucceed((): ReadonlyArray<string> => [])),
+      ),
       fileSystem.readLink(`/proc/${pid}/cwd`).pipe(Effect.orElseSucceed(() => null)),
-      ([argv, environment], cwd) => [pid, parseDetails(argv, environment, cwd)] as const,
+      ([argv, environment], cwd) =>
+        [
+          pid,
+          argv === null ? { ...NO_DETAILS, cwd } : parseDetails(argv, environment, cwd),
+        ] as const,
     );
   };
 
-  const readMacDetails = Effect.fnUntraced(function* (pids: ReadonlyArray<number>) {
+  const readMacDetails = Effect.fnUntraced(function* (
+    pids: ReadonlyArray<number>,
+    exited: HashSet.HashSet<number>,
+  ) {
     const [processArguments, cwds] = yield* Effect.all([
       MacProcessEnvironment.readMacProcessVectors(pids),
       run("lsof", ["-a", "-d", "cwd", "-F", "pn", "-n", "-P", "-p", pids.join(",")]),
@@ -347,7 +366,7 @@ const make = Effect.gen(function* () {
       return [
         pid,
         read === undefined
-          ? { ...NO_DETAILS, cwd }
+          ? { ...NO_DETAILS, cwd, isReadable: HashSet.has(exited, pid) }
           : parseDetails(read.arguments, read.environment, cwd),
       ] as const;
     });
@@ -382,6 +401,7 @@ const make = Effect.gen(function* () {
         yield* Ref.get(detailsRef),
         (entry, pid) =>
           !options?.fresh &&
+          entry.details.isReadable &&
           Option.exists(HashMap.get(stats, pid), (stat) => stat.identity === entry.identity),
       );
       const missing = globalThis.Array.from(HashMap.keys(stats)).filter(
@@ -392,7 +412,10 @@ const make = Effect.gen(function* () {
           ? []
           : table === null
             ? yield* Effect.forEach(missing, readProcDetails, { concurrency: 8 })
-            : yield* readMacDetails(missing);
+            : yield* readMacDetails(
+                missing,
+                HashSet.fromIterable(HashMap.keys(HashMap.filter(stats, (stat) => stat.exited))),
+              );
       const current = details.reduce(
         (entries, [pid, entry]) =>
           HashMap.set(entries, pid, {

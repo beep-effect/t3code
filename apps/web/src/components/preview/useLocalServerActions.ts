@@ -106,7 +106,7 @@ export function useLocalServerActions(input: {
   const openExternal = async (app: LocalServerApp, port: number | undefined) => {
     const target =
       port === undefined
-        ? appUrl(app, () => sharesEnvironmentLoopback(environmentId))
+        ? appUrl(app, () => locality === "local" || sharesEnvironmentLoopback(environmentId))
         : `http://localhost:${port}`;
     const remotePort = port ?? app.mainPort;
     if (target === null) return reportUnreachable(gt`Unable to open in browser`);

@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
+import { isProcessAlive } from "../serverRuntimeState.ts";
 import * as LocalServerProcesses from "./LocalServerProcesses.ts";
 import * as PortScanner from "./PortScanner.ts";
 
@@ -125,7 +126,7 @@ interface AppGroup {
   readonly portlessUrl: string | null;
   /** Its listeners and what started them, nearest first. */
   readonly processIds: HashSet.HashSet<number>;
-  /** False when a listener shares its process group with something Stop must not end. */
+  /** False when a listener shares its process group with something Stop must not end, or may. */
   readonly canStop: boolean;
 }
 
@@ -249,7 +250,7 @@ export const groupIntoApps = (
     const shared = process !== undefined && !process.isPortlessProxy && !guarded;
     return {
       server,
-      guarded,
+      canStop: !guarded && process?.isReadable !== false,
       process: process?.isPortlessProxy ? undefined : process,
       chain: chain ?? [],
       thread,
@@ -288,7 +289,7 @@ export const groupIntoApps = (
         name: single(members.map(({ process }) => cleanName(process?.serverName ?? null))),
         portlessUrl: single(members.map(({ process }) => process?.portlessUrl)),
         processIds: HashSet.fromIterable(members.flatMap(({ chain }) => chain)),
-        canStop: members.every(({ guarded }) => !guarded),
+        canStop: members.every((member) => member.canStop),
       },
     ];
   });
@@ -344,6 +345,18 @@ export const sharesGroup = (
       !startedByListener(processes, process, listenerPids),
   );
 };
+
+/**
+ * Whether one of `pids` still runs but could not be read. What it is stays unknown, so nothing may
+ * be decided from its absence in `processes`.
+ */
+export const hasUnread = (
+  pids: Iterable<number>,
+  processes: LocalServerProcesses.ServerProcesses,
+): boolean =>
+  Array.fromIterable(pids).some(
+    (pid) => processOf(processes, pid)?.isReadable !== true && isProcessAlive(pid),
+  );
 
 interface AppOwner {
   readonly owner: NonNullable<LocalServerApp["owner"]>;
@@ -565,6 +578,8 @@ const make = Effect.gen(function* () {
       input,
       Effect.fnUntraced(function* (servers, table) {
         const { processes, apps } = yield* group(servers, { fresh: true });
+        if (hasUnread([input.pid], processes))
+          return yield* new PreviewStopLocalServerError({ reason: "signal-failed" });
         const app = apps.find((candidate) =>
           candidate.servers.some(({ pid }) => pid === input.pid),
         );
@@ -572,12 +587,12 @@ const make = Effect.gen(function* () {
           return yield* new PreviewStopLocalServerError({ reason: "shared-group" });
         const pids = processesToStop(app, apps, processes);
         const groups = HashSet.fromIterable(pids.map((pid) => table.get(pid)?.pgid ?? pid));
-        const members = yield* serverProcesses.read(
-          Array.fromIterable(table.values()).flatMap(({ pid, pgid }) =>
-            HashSet.has(groups, pgid) ? [pid] : [],
-          ),
-          { fresh: true },
+        const memberPids = Array.fromIterable(table.values()).flatMap(({ pid, pgid }) =>
+          HashSet.has(groups, pgid) ? [pid] : [],
         );
+        const members = yield* serverProcesses.read(memberPids, { fresh: true });
+        if (hasUnread(memberPids, members))
+          return yield* new PreviewStopLocalServerError({ reason: "signal-failed" });
         return sharesGroup(groups, members, servers)
           ? yield* new PreviewStopLocalServerError({ reason: "shared-group" })
           : pids;

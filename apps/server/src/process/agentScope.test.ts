@@ -720,5 +720,9 @@ describe("macOS launch marker", () => {
       value: "marked",
     });
     expect(launch(["job", "UNIT=argument"], ["HOME=/"]).value).toBeUndefined();
+    // A title that fills the space of `job server.js` still leaves the count at two.
+    const titled = Buffer.from("\0\0\0\0/usr/bin/job\0next-server (v\0UNIT=marked\0HOME=/\0");
+    titled.writeInt32LE(2, 0);
+    expect(parseMacProcessLaunch(titled, titled.byteLength, "UNIT").value).toBe("marked");
   });
 });

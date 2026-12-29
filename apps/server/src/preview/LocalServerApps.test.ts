@@ -8,9 +8,11 @@ import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupIntoApps, processesToStop, sharesGroup } from "./LocalServerApps.ts";
+import { groupIntoApps, hasUnread, processesToStop, sharesGroup } from "./LocalServerApps.ts";
+import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   commandLabel,
@@ -41,6 +43,7 @@ const row = (
   isPortlessProxy: false,
   isMarkedMcpServer: false,
   isInteractiveShell: false,
+  isReadable: true,
   hasTerminal: false,
   ...fields,
 });
@@ -288,6 +291,48 @@ effectIt.effect("notices what a process became through exec", () => {
       ),
     ),
   );
+});
+
+effectIt.effect("never takes a process it could not read for a harmless one", () => {
+  const alive = process.pid;
+  const line = (state: string) => `${alive} 1 ${alive} ?? ${state} Mon Dec 28 10:00:00 2026 node\n`;
+  const unreadWhen = (ps: string) =>
+    Effect.gen(function* () {
+      const processes = yield* LocalServerProcesses;
+      return hasUnread([alive], yield* processes.read([alive], { fresh: true }));
+    }).pipe(
+      Effect.provide(
+        processesLayer.pipe(
+          Layer.provide([
+            FileSystem.layerNoop({}),
+            Layer.succeed(
+              ProcessRunner.ProcessRunner,
+              ProcessRunner.ProcessRunner.of({
+                run: ({ command }) =>
+                  Effect.succeed({
+                    stdout: command === "ps" ? ps : "",
+                    stderr: "",
+                    code: ChildProcessSpawner.ExitCode(0),
+                    timedOut: false,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  }),
+              }),
+            ),
+            Layer.succeed(HostProcess.Platform, "darwin"),
+          ]),
+        ),
+      ),
+      Effect.provideService(MacProcessEnvironment.NativeBinding, null),
+    );
+  return Effect.gen(function* () {
+    expect(yield* unreadWhen("")).toBe(true);
+    expect(yield* unreadWhen(line("S"))).toBe(true);
+    // An exited process its parent has not collected has nothing left to read.
+    expect(yield* unreadWhen(line("Z"))).toBe(false);
+  });
 });
 
 describe("commandLabel", () => {
