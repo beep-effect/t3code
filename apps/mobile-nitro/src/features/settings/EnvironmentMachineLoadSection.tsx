@@ -42,6 +42,7 @@ import { type MessageResolver, useFormattingLocale, useMessages } from "../../i1
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -58,6 +59,13 @@ const NO_SUMMARY = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("nitro:environment-machine-load:none"),
 );
 const NO_THREAD = Atom.make(null).pipe(Atom.withLabel("nitro:environment-machine-load:no-thread"));
+/** An atom, because on iOS the page's list reuses this section's cell once it is scrolled away. */
+const windowAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<number>(WORKLOAD_WINDOW_MAX_MS).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`nitro:environment-machine-load:window:${environmentId}`),
+  ),
+);
 const FIRST_ROWS = 5;
 const STALLS: ReadonlyArray<WorkloadCause> = ["memory", "agentsMemory", "cpu", "io"];
 
@@ -87,7 +95,7 @@ export function EnvironmentMachineLoadSection({
     ),
     m,
   );
-  const [windowMs, setWindowMs] = useState(WORKLOAD_WINDOW_MAX_MS);
+  const windowMs = useAtomValue(windowAtom(environmentId));
   const summaryAtom = access.canRead
     ? serverEnvironment.workloadSummary({
         environmentId,
@@ -125,7 +133,7 @@ export function EnvironmentMachineLoadSection({
                 label: workloadWindowLabel(value, m),
               }))}
               selected={windowMs}
-              onSelect={setWindowMs}
+              onSelect={(value) => appAtomRegistry.set(windowAtom(environmentId), value)}
             />
           </View>
         )}
