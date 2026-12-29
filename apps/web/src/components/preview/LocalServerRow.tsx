@@ -94,9 +94,21 @@ export function LocalServerRow({
     const { kind, title } = owner.startedBy;
     meta.push([
       "startedBy",
-      kind === "side-chat"
-        ? gt`started by side chat ${{ title }}`
-        : gt`started by subagent ${{ title }}`,
+      kind === "side-chat" ? (
+        <T key="startedBy">
+          started by side chat{" "}
+          <bdi>
+            <Var>{title}</Var>
+          </bdi>
+        </T>
+      ) : (
+        <T key="startedBy">
+          started by subagent{" "}
+          <bdi>
+            <Var>{title}</Var>
+          </bdi>
+        </T>
+      ),
     ]);
   }
   if (showThread && owner?.threadTitle) {

@@ -88,7 +88,7 @@ Browser tabs belong to the host environment so you and your agents share them fr
 - **Open on this device (mobile)**: Tap **Open on this device** on a streamed `localhost` tab or long-press a `localhost` link in chat for native touch scrolling.
 - **Disable preview tunnel**: Turn off **Settings → Sharing & access → Preview tunnel** on the host (or via [managed policy](./managed-policy.md#other-capabilities)) to disable port forwarding and **Open on this device** (streamed tabs continue working).
 - **Take control**: Click **Take control** before typing into an agent's tab, and release control when done.
-- **Local servers**: T3 Code lists the servers your terminals and agents started, this thread's first and other threads' below under their titles. All ports of one server share a row. To give a server its own name, start it with `T3CODE_SERVER_NAME="Checkout page"` (without it, T3 Code uses the [Portless](https://portless.sh) name, page title, or folder). Set a script's **Preview URL** for HTTPS or subpaths. Disable discovery with `T3CODE_PORT_DISCOVERY=0`.
+- **Local servers**: T3 Code lists the servers your terminals and agents started, this thread's first and other threads' below under their titles. All ports of one server share a row (on Windows, each port keeps its own row and its plain name). To give a server its own name, start it with `T3CODE_SERVER_NAME="Checkout page"` (without it, T3 Code uses the [Portless](https://portless.sh) name, page title, or folder). Set a script's **Preview URL** for HTTPS or subpaths. Disable discovery with `T3CODE_PORT_DISCOVERY=0`.
 
 ### Browser host setup
 

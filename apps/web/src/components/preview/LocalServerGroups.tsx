@@ -78,13 +78,8 @@ function ThreadGroup({ owner, apps, ...props }: ListProps & Groups["otherThreads
   return (
     <Group
       density={props.density}
-      title={
-        title === null ? (
-          <T>Another T3 Code on this machine</T>
-        ) : (
-          <span dir={textDirection(title)}>{title}</span>
-        )
-      }
+      title={title === null ? <T>Another T3 Code on this machine</T> : title}
+      titleDirection={title === null ? undefined : textDirection(title)}
       subtitle={owner.projectTitle}
       action={
         owner.canOpenThread ? (
@@ -102,12 +97,14 @@ function ThreadGroup({ owner, apps, ...props }: ListProps & Groups["otherThreads
 export function Group({
   density,
   title,
+  titleDirection,
   subtitle,
   action,
   children,
 }: {
   readonly density: LocalServerDensity;
   readonly title: ReactNode;
+  readonly titleDirection?: ReturnType<typeof textDirection>;
   readonly subtitle?: ReactNode;
   readonly action?: ReactNode;
   readonly children: ReactNode;
@@ -121,7 +118,9 @@ export function Group({
         )}
       >
         <div className="flex min-w-0 flex-col">
-          <h3 className="truncate text-xs font-medium text-foreground">{title}</h3>
+          <h3 dir={titleDirection} className="truncate text-xs font-medium text-foreground">
+            {title}
+          </h3>
           {subtitle ? (
             <span dir="auto" className="truncate text-xs text-muted-foreground">
               {subtitle}

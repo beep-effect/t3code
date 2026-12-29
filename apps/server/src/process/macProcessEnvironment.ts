@@ -86,22 +86,40 @@ export const readMacProcessArguments = Effect.fn("process.readMacProcessArgument
 });
 
 /**
- * The executable path and one launch-environment variable of a `KERN_PROCARGS2` buffer. The
- * argument count separates the arguments from the environment, so an argument spelled like the
- * variable is not taken for it.
+ * Splits a `KERN_PROCARGS2` buffer. The argument count separates the arguments from the
+ * environment, so an argument spelled like a variable is not taken for one.
  */
-export function parseMacProcessLaunch(output: Buffer, length: number, variable: string) {
+function splitProcessArguments(output: Buffer, length: number) {
   const argumentCount = output.readInt32LE(0);
   const fields = output.toString("utf8", 4, length).split("\0");
   // NULs pad the executable path up to the first argument.
   let firstArgument = 1;
   while (fields[firstArgument] === "") firstArgument++;
+  const firstVariable = firstArgument + Math.max(argumentCount, 0);
+  return {
+    executable: fields[0] ?? "",
+    arguments: fields.slice(firstArgument, firstVariable),
+    environment: argumentCount < 0 ? [] : fields.slice(firstVariable),
+  };
+}
+
+/** Each process's arguments and launch environment. Processes that cannot be read are left out. */
+export const readMacProcessVectors = Effect.fn("process.readMacProcessVectors")(function* (
+  pids: ReadonlyArray<number>,
+) {
+  const binding = yield* NativeBinding;
+  if (binding === null || pids.length === 0) {
+    return new Map<number, ReturnType<typeof splitProcessArguments>>();
+  }
+  return readProcessArguments(binding, pids, splitProcessArguments);
+});
+
+/** The executable path and one launch-environment variable of a `KERN_PROCARGS2` buffer. */
+export function parseMacProcessLaunch(output: Buffer, length: number, variable: string) {
+  const { executable, environment } = splitProcessArguments(output, length);
   const prefix = `${variable}=`;
-  const entry =
-    argumentCount < 0
-      ? undefined
-      : fields.slice(firstArgument + argumentCount).find((field) => field.startsWith(prefix));
-  return { executable: fields[0] ?? "", value: entry?.slice(prefix.length) };
+  const entry = environment.find((field) => field.startsWith(prefix));
+  return { executable, value: entry?.slice(prefix.length) };
 }
 
 /** What each process was launched as; SIP hides the environment of Apple's own executables. */

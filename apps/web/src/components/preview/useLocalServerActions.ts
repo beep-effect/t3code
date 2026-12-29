@@ -42,13 +42,15 @@ export type LocalServerActions = ReturnType<typeof useLocalServerActions>;
 
 const NO_KEYS: ReadonlyArray<string> = [];
 
-/** A named address, such as a Portless one, can mean nothing outside the environment's machine. */
+/**
+ * A named address, such as a Portless one, can mean nothing outside the environment's machine. Null
+ * when no main port can stand in for it.
+ */
 function appUrl(app: LocalServerApp, reachesName: (host: string) => boolean): string | null {
   if (app.url === null) return null;
   const host = new URL(app.url).hostname;
-  return isLoopbackHost(host) || app.mainPort === null || reachesName(host)
-    ? app.url
-    : `http://localhost:${app.mainPort}`;
+  if (isLoopbackHost(host) || reachesName(host)) return app.url;
+  return app.mainPort === null ? null : `http://localhost:${app.mainPort}`;
 }
 
 /** Opening, stopping and forwarding the environment's local servers from the open thread. */
@@ -93,13 +95,21 @@ export function useLocalServerActions(input: {
     );
   };
 
+  const reportUnreachable = (title: string) =>
+    reportFailure(
+      title,
+      new Error(
+        gt`Its address only works on the machine it runs on. Open one of its ports instead.`,
+      ),
+    );
+
   const openExternal = async (app: LocalServerApp, port: number | undefined) => {
     const target =
       port === undefined
         ? appUrl(app, () => sharesEnvironmentLoopback(environmentId))
         : `http://localhost:${port}`;
     const remotePort = port ?? app.mainPort;
-    if (target === null) return;
+    if (target === null) return reportUnreachable(gt`Unable to open in browser`);
     // This machine's browser reaches another environment's loopback only through a forward.
     // Starting a forward runs the probe; only a confirmed local environment opens directly.
     const forwarding = forwardable && locality !== "local" && remotePort !== null;
@@ -150,7 +160,7 @@ export function useLocalServerActions(input: {
               (isElectron && host.endsWith(".localhost")),
           )
         : `http://localhost:${port}`;
-    if (url === null) return;
+    if (url === null) return reportUnreachable(gt`Unable to open preview`);
     if (openInTab) return openInTab(url);
     const result = await openLocalServer({ threadRef, url, openPreview });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

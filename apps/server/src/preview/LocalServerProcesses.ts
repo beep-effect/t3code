@@ -209,17 +209,6 @@ const parseDetails = (
   };
 };
 
-/** Splits a `KERN_PROCARGS2` buffer without its count: path, padding, arguments, environment. */
-const parseMacDetails = (raw: string, cwd: string | null): ProcessDetails => {
-  const fields = raw.split("\0").filter((field) => field !== "");
-  // The count is gone, so the environment starts at the first assignment-like field.
-  const environmentStart = fields.findIndex(
-    (field, index) => index > 1 && /^[A-Za-z_]\w*=/.test(field),
-  );
-  const end = environmentStart === -1 ? fields.length : environmentStart;
-  return parseDetails(fields.slice(1, end), fields.slice(end), cwd);
-};
-
 const parseProcStat = (pid: number, raw: string, bootMillis: number | null): ProcessStat | null => {
   // The command field can hold spaces and parentheses.
   const fields = raw
@@ -342,14 +331,19 @@ const make = Effect.gen(function* () {
 
   const readMacDetails = Effect.fnUntraced(function* (pids: ReadonlyArray<number>) {
     const [processArguments, cwds] = yield* Effect.all([
-      MacProcessEnvironment.readMacProcessArguments(pids),
+      MacProcessEnvironment.readMacProcessVectors(pids),
       run("lsof", ["-a", "-d", "cwd", "-F", "pn", "-n", "-P", "-p", pids.join(",")]),
     ]);
     const cwdByPid = parseLsofCwds(cwds);
     return pids.map((pid) => {
       const cwd = Option.getOrNull(HashMap.get(cwdByPid, pid));
-      const raw = processArguments.get(pid);
-      return [pid, raw === undefined ? { ...NO_DETAILS, cwd } : parseMacDetails(raw, cwd)] as const;
+      const read = processArguments.get(pid);
+      return [
+        pid,
+        read === undefined
+          ? { ...NO_DETAILS, cwd }
+          : parseDetails(read.arguments, read.environment, cwd),
+      ] as const;
     });
   });
 
