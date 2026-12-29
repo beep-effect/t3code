@@ -72,10 +72,13 @@ export function ModelPickerQuotaDetails({
 }
 
 export function ModelPickerQuotaActions({
+  preparing,
   environmentId,
   entries,
   onRequestClose,
 }: {
+  /** Mounted ahead of opening, which must not ask providers for their limits. */
+  preparing: boolean;
   environmentId: EnvironmentId;
   entries: readonly { snapshot: ServerProvider }[];
   onRequestClose: (() => void) | undefined;
@@ -100,8 +103,8 @@ export function ModelPickerQuotaActions({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh the environment once when the picker opens or read access arrives
   useEffect(() => {
-    if (canRefresh) refreshStale();
-  }, [canRefresh]);
+    if (canRefresh && !preparing) refreshStale();
+  }, [canRefresh, preparing]);
   return (
     <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 px-3 py-1.5 text-xs">
       <InlineButton
