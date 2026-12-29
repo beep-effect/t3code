@@ -6768,6 +6768,8 @@ interface ClaudeLiveQueryContext {
   readonly fallbackTaskOutputRoots: Effect.Effect<ReadonlyArray<string>>;
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
+  // Entries the last compaction kept. A manual one sends kept notices and command output again, unmarked.
+  compactionPreservedUuids: ReadonlySet<string>;
   transcriptPath: string | undefined;
   // Set once this process runs a skill with hooks of its own; they last until it exits.
   hasSkillHooks: boolean;
@@ -14367,6 +14369,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               },
             });
           }
+          // The run that first got this entry already shows it, and its goal change is history.
+          if (message.uuid !== undefined && liveQuery.compactionPreservedUuids.has(message.uuid)) {
+            return;
+          }
           if (message.type !== "stream_event") {
             yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
             if (
@@ -14840,6 +14846,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
               return;
             }
+            liveQuery.compactionPreservedUuids = new Set(
+              message.compact_metadata.preserved_messages?.uuids,
+            );
             // A failed or interrupted attempt leaves the retained context in place.
             adoptedCompactions.delete(context.nativeThreadId);
             const budget = pdfBudgets.get(context.nativeThreadId);
@@ -17735,6 +17744,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
             fallbackTaskOutputRoots: settingsTaskOutputRoots(resolvedTurnCwd, launchArgSettings),
             emittedMessageUuids: new Set(),
+            compactionPreservedUuids: new Set(),
             transcriptPath: undefined,
             hasSkillHooks: false,
           };
