@@ -3675,17 +3675,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const load = mcpStartupLoads.get(nativeThreadId);
           for (const [codexName, failure] of failures) {
             const name = mcpAliases.get(nativeThreadId)?.get(codexName) ?? codexName;
-            const options = { userLevel: userLevelMcpServers.get(nativeThreadId)?.has(codexName) };
+            const everyProject = userLevelMcpServers.get(nativeThreadId)?.has(codexName);
             if (failure === null) {
-              yield* mcpSessions.reportStartup(
-                threadId,
-                adapterOptions.instanceId,
-                name,
-                null,
-                undefined,
+              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null, {
                 load,
-                options,
-              );
+                everyProject,
+              });
               continue;
             }
             const signIn = failure.needsAuth || (yield* gatewaySignInRequired(threadId, name));
@@ -3702,9 +3697,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 error: failure.error,
                 ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
               },
-              yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined)),
-              load,
-              options,
+              {
+                settings: yield* serverSettings.getSettings.pipe(
+                  Effect.orElseSucceed(() => undefined),
+                ),
+                load,
+                everyProject,
+              },
             );
           }
         });

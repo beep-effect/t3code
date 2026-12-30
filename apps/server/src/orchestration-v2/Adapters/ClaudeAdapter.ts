@@ -11433,6 +11433,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return liveQuery;
         });
 
+        // CLIs without `source` say the same in `scope`, but only in the status, not in init.
+        const isEveryProjectMcpSource = (source: string | undefined) =>
+          source === "user" || source === "managed" || source === "enterprise";
+
         /** Claude reports a server that needs a sign-in only in its status, which settles after start. */
         const reportMcpStartupFailures = Effect.fn("ClaudeAdapter.reportMcpStartupFailures")(
           function* (liveQuery: ClaudeLiveQueryContext, context: ActiveClaudeTurnContext) {
@@ -11476,16 +11480,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               )
                 stalledMcpServers.set(key, (yield* Clock.currentTimeMillis) + 15 * 60_000);
             }
-            const options = { userLevel: status.scope === "user" };
+            const everyProject = isEveryProjectMcpSource(status.source ?? status.scope);
             if (status.status === "connected")
               yield* mcpSessions.reportStartup(
                 context.input.threadId,
                 adapterOptions.instanceId,
                 status.name,
                 null,
-                undefined,
-                undefined,
-                options,
+                { everyProject },
               );
             if (status.status !== "needs-auth" && status.status !== "failed") continue;
             const threadId = context.input.threadId;
@@ -11518,9 +11520,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
                   : {}),
               },
-              yield* currentSettings,
-              undefined,
-              options,
+              { settings: yield* currentSettings, everyProject },
             );
           }
           if (retry.length > 0) {
@@ -17816,7 +17816,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               {
                 canDisable: true,
               },
-              yield* currentSettings,
+              { settings: yield* currentSettings },
             );
           }
           yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
@@ -17965,6 +17965,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                           adapterOptions.instanceId,
                           server.name,
                           null,
+                          { everyProject: isEveryProjectMcpSource(server.source) },
                         );
                       }
                     }
@@ -17982,7 +17983,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     // Recorded frames from older CLIs can omit the list.
                     context.checkMcpStartup = (message.mcp_servers ?? []).some(
                       (server) =>
-                        // Only the status says a server is user-level, so clears every project's row.
+                        // Without `source`, only the status says a server is every project's, so clears that row.
                         (server.status === "connected" &&
                           failures.some(
                             (failure) =>

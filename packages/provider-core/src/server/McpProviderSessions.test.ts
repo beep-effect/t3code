@@ -36,8 +36,10 @@ it.effect(
           },
         });
       }
-      yield* sessions.reportStartup(a, instance, name, { canDisable: true });
-      yield* sessions.reportStartup(b, instance, name, null);
+      // T3 defines this server, so what the agent says of its scope doesn't count.
+      const everyProject = true;
+      yield* sessions.reportStartup(a, instance, name, { canDisable: true }, { everyProject });
+      yield* sessions.reportStartup(b, instance, name, null, { everyProject });
       assert.deepEqual(
         (yield* sessions.startupFailures).map(({ definedBy, projectId }) => [definedBy, projectId]),
         [["project", ProjectId.make("project-a")]],
@@ -56,19 +58,11 @@ it.effect(
       assert.deepEqual(yield* sessions.startupFailures, []);
 
       // The agent's user config gives every project the same server, so any project clears it.
-      const shared = { userLevel: true };
+      const shared = { everyProject: true };
       for (const threadId of [a, b])
-        yield* sessions.reportStartup(
-          threadId,
-          instance,
-          "own",
-          { canDisable: true },
-          undefined,
-          undefined,
-          shared,
-        );
+        yield* sessions.reportStartup(threadId, instance, "own", { canDisable: true }, shared);
       yield* sessions.reportStartup(a, instance, "repo", { canDisable: true });
-      yield* sessions.reportStartup(b, instance, "own", null, undefined, undefined, shared);
+      yield* sessions.reportStartup(b, instance, "own", null, shared);
       yield* sessions.reportStartup(b, instance, "repo", null);
       assert.deepEqual(
         (yield* sessions.startupFailures).map((failure) => [failure.name, failure.projectId]),
@@ -79,15 +73,7 @@ it.effect(
       const rows = sessions.startupFailures.pipe(
         Effect.map((failures) => failures.map(({ name, definedBy }) => `${definedBy}:${name}`)),
       );
-      yield* sessions.reportStartup(
-        a,
-        instance,
-        "own",
-        { canDisable: true },
-        undefined,
-        undefined,
-        shared,
-      );
+      yield* sessions.reportStartup(a, instance, "own", { canDisable: true }, shared);
       yield* sessions.reportStartup(a, instance, name, { canDisable: true });
       yield* sessions.reportServerList(a, instance, []);
       yield* sessions.reportServerList(b, instance, ["own"]);
@@ -101,24 +87,8 @@ it.effect(
 
       // Another project's plain failure leaves the sign-in a session still waits on.
       const signIn = { threadId: a, providerThreadId: ProviderThreadId.make("provider-a") };
-      yield* sessions.reportStartup(
-        a,
-        instance,
-        "own",
-        { canDisable: true, signIn },
-        undefined,
-        undefined,
-        shared,
-      );
-      yield* sessions.reportStartup(
-        b,
-        instance,
-        "own",
-        { canDisable: true },
-        undefined,
-        undefined,
-        shared,
-      );
+      yield* sessions.reportStartup(a, instance, "own", { canDisable: true, signIn }, shared);
+      yield* sessions.reportStartup(b, instance, "own", { canDisable: true }, shared);
       const ownSignIns = sessions.startupFailures.pipe(
         Effect.map((failures) =>
           failures.filter((failure) => failure.name === "own").map((failure) => failure.signIn),
@@ -127,17 +97,71 @@ it.effect(
       assert.deepEqual(yield* ownSignIns, [signIn]);
       // Once that session is gone, the row says what the next one ran into.
       yield* sessions.clear(a);
-      yield* sessions.reportStartup(
-        b,
-        instance,
-        "own",
-        { canDisable: true },
-        undefined,
-        undefined,
-        shared,
-      );
+      yield* sessions.reportStartup(b, instance, "own", { canDisable: true }, shared);
       assert.deepEqual(yield* ownSignIns, [undefined]);
     }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("a server the agent loads in every project shares one failure across projects", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instance = ProviderInstanceId.make("claude");
+    const [a, a2, b, c] = ["a", "a2", "b", "c"].map((id) => ThreadId.make(id)) as [
+      ThreadId,
+      ThreadId,
+      ThreadId,
+      ThreadId,
+    ];
+    const projectA = ProjectId.make("project-a");
+    const open = (threadId: ThreadId) =>
+      sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: threadId,
+        providerInstanceId: instance,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+        mcpProject: { id: ProjectId.make(`project-${threadId[0]}`), servers: new Set() },
+      });
+    const report = (threadId: ThreadId, scope: "user" | "local", healthy = false) =>
+      sessions.reportStartup(threadId, instance, "docs", healthy ? null : { canDisable: true }, {
+        everyProject: scope === "user",
+      });
+    const projects = sessions.startupFailures.pipe(
+      Effect.map((failures) => failures.map(({ projectId }) => projectId)),
+    );
+    yield* Effect.forEach([a, a2, b, c], open);
+
+    yield* report(a, "user");
+    yield* report(b, "user");
+    assert.deepEqual(yield* projects, [null]);
+    // Another project's own server of that name is a different one.
+    yield* report(c, "local", true);
+    assert.deepEqual(yield* projects, [null]);
+    // One healthy thread clears it for the others that share the server.
+    yield* report(c, "user", true);
+    assert.deepEqual(yield* projects, []);
+
+    // Moving the server from the project's config to the user's replaces the project's row.
+    yield* open(a);
+    yield* report(a, "local");
+    yield* report(c, "user", true);
+    assert.deepEqual(yield* projects, [projectA]);
+    yield* sessions.clear(a);
+    yield* report(a2, "user");
+    assert.deepEqual(yield* projects, [null]);
+
+    // Moving it back takes only that project's threads off the shared row.
+    yield* open(b);
+    yield* report(b, "user");
+    yield* sessions.clear(b);
+    yield* report(a2, "local", true);
+    assert.deepEqual(yield* projects, [null]);
+    yield* open(b);
+    yield* report(b, "local", true);
+    assert.deepEqual(yield* projects, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 
 it.effect("a thread's MCP sign-in stays until that thread recovers or is unloaded", () =>
@@ -213,7 +237,7 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
     // A shared process unloads a thread but keeps its session cached.
     yield* open(a);
     const load = { ended: false };
-    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, load);
+    yield* sessions.reportStartup(a, instance, name, signIn(a), { load });
     yield* sessions.reportStartup(b, instance, name, null);
     assert.deepEqual(yield* signInThreads, [a]);
     load.ended = true;
@@ -222,9 +246,9 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
 
     // The same failure from the next load holds the row again.
     const earlier = { ended: false };
-    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, earlier);
+    yield* sessions.reportStartup(a, instance, name, signIn(a), { load: earlier });
     earlier.ended = true;
-    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, { ended: false });
+    yield* sessions.reportStartup(a, instance, name, signIn(a), { load: { ended: false } });
     yield* sessions.reportStartup(b, instance, name, null);
     assert.deepEqual(yield* signInThreads, [a]);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
