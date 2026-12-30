@@ -91,25 +91,32 @@ function catalogFailureMessage(error: CursorSdkCatalogError, credential: CursorC
 }
 
 /**
- * Cursor can list models while it refuses the account lookup, which says nothing about whose key
- * it is. So a check that names no account keeps the one last read for the same key.
+ * Cursor can refuse the account lookup while it lists models, or fail the whole check, and neither
+ * says whose key it is. So a check that names no account keeps the one last read for the same
+ * key, and under another key names none, which the server takes over what it held. A missing key
+ * and the first check under one say nothing either way.
  */
 export function makeCursorCloudAccountMemory() {
-  let known:
+  let last:
     | {
         readonly apiKey: string;
-        readonly cloudAccounts: NonNullable<ServerProviderDraft["cloudAccounts"]>;
+        readonly cloudAccounts?: NonNullable<ServerProviderDraft["cloudAccounts"]>;
       }
     | undefined;
   return (apiKey: string | undefined, provider: ServerProviderDraft): ServerProviderDraft => {
-    if (apiKey === undefined || provider.auth.status !== "authenticated") return provider;
+    if (apiKey === undefined) return provider;
     if (provider.cloudAccounts !== undefined) {
-      known = { apiKey, cloudAccounts: provider.cloudAccounts };
+      last = { apiKey, cloudAccounts: provider.cloudAccounts };
       return provider;
     }
-    return known?.apiKey === apiKey
-      ? { ...provider, cloudAccounts: known.cloudAccounts }
-      : provider;
+    if (last === undefined) {
+      last = { apiKey };
+      return provider;
+    }
+    if (last.apiKey !== apiKey) last = { apiKey, cloudAccounts: [] };
+    return last.cloudAccounts === undefined
+      ? provider
+      : { ...provider, cloudAccounts: last.cloudAccounts };
   };
 }
 

@@ -139,7 +139,11 @@ function CloudServers({
 /** Says whose status it is, where the agent does not tell its accounts apart. */
 function SharedStatusNote({ cloud }: { readonly cloud: ProviderCloud }) {
   const note = providerCloudSharedStatusNote(cloud, useMessages());
-  return note === undefined ? null : <p className="text-xs text-muted-foreground">{note}</p>;
+  return note === undefined ? null : (
+    <p className="text-xs text-muted-foreground" dir={textDirection(note)}>
+      {note}
+    </p>
+  );
 }
 
 /** What the map shows of a selected cloud. Nothing connects, links or forgets it. */
@@ -164,7 +168,9 @@ export function CloudDetails({
           {cloud.label}
         </h3>
         {cloud.label === cloud.providerName ? null : (
-          <span className="min-w-0 truncate text-muted-foreground">{cloud.providerName}</span>
+          <span className="min-w-0 truncate text-muted-foreground" dir="auto">
+            {cloud.providerName}
+          </span>
         )}
       </div>
       <CloudServers cloud={{ ...cloud, reach }} labelOf={labelOf} />
@@ -186,6 +192,7 @@ export function AgentCloudsSection() {
     <SettingsSection title={gt`Agent clouds`}>
       {clouds.map((cloud) => {
         const [only, ...others] = cloud.reach;
+        const rowText = providerCloudRowText(cloud, labelOf, m);
         return (
           <div key={cloud.id} className="space-y-2 px-3 py-2.5 sm:px-4">
             {/* In a narrow column the button drops below the text and leaves it its width. */}
@@ -198,8 +205,8 @@ export function AgentCloudsSection() {
                 >
                   {cloud.label}
                 </p>
-                <p className="text-xs text-muted-foreground" dir="auto">
-                  {providerCloudRowText(cloud, labelOf, m)}
+                <p className="text-xs text-muted-foreground" dir={textDirection(rowText)}>
+                  {rowText}
                 </p>
               </div>
               {only !== undefined && others.length === 0 ? (

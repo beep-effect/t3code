@@ -84,12 +84,14 @@ function accountsOf(
 ): ReadonlyArray<
   { readonly key: string } & Pick<ServerProviderCloudAccount, "label" | "signedIn">
 > {
-  if (provider.cloudAccounts !== undefined) {
-    return provider.cloudAccounts.map(({ id, ...account }) => ({ key: id, ...account }));
+  const { cloudAccounts } = provider;
+  if (cloudAccounts !== undefined && (cloudAccounts.length > 0 || !provider.remoteWorkspace)) {
+    return cloudAccounts.map(({ id, ...account }) => ({ key: id, ...account }));
   }
   if (provider.remoteWorkspace !== true) return [];
-  // A server that predates `cloudAccounts`. Its email is the id newer ones report for the same
-  // sign-in; without one, nothing says two servers mean the same subscription.
+  // Its agents run in a cloud, so it is one even when it names no account, or its server predates
+  // `cloudAccounts`. Its email is the id newer ones report for the same sign-in; without one,
+  // nothing says two servers mean the same subscription.
   const email = provider.auth.email?.trim();
   return email
     ? [{ key: email.toLowerCase(), label: email }]
