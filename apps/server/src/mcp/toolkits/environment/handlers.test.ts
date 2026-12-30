@@ -543,3 +543,100 @@ it.live(
       ),
     ),
 );
+
+it.live(
+  "t3_environment_preferences_update keeps built-in models overlapping customModels when activating from stale empty shownModels",
+  () =>
+    Effect.gen(function* () {
+      const acp = ProviderInstanceId.make("acp-overlap");
+      const toolkit = yield* EnvironmentToolkit;
+      const updated = yield* toolkit
+        .handle("t3_environment_preferences_update", { hideNewModelsByDefault: true })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(updated.at(-1)?.result).toMatchObject({ hideNewModelsByDefault: true });
+
+      const saved = yield* (yield* Settings.ServerSettingsService).getSettings;
+      expect(saved.hideNewModelsByDefault).toBe(true);
+      expect(new Set(saved.providerModelPreferences?.[acp]?.shownModels)).toEqual(
+        new Set(["overlap-starred", "ws-overlap"]),
+      );
+      expect(saved.providerModelPreferences?.[acp]?.hiddenModels).toEqual(["overlap-hidden"]);
+      expect(saved.favorites).toEqual([
+        { provider: acp, model: "overlap-starred" },
+        { provider: acp, model: "unreported-custom" },
+      ]);
+    }).pipe(
+      Effect.provide(
+        layerEnvironment({
+          settings: {
+            hideNewModelsByDefault: false,
+            favorites: [
+              { provider: ProviderInstanceId.make("acp-overlap"), model: "overlap-starred" },
+              { provider: ProviderInstanceId.make("acp-overlap"), model: "unreported-custom" },
+            ],
+            providerModelPreferences: {
+              [ProviderInstanceId.make("acp-overlap")]: {
+                hiddenModels: ["overlap-hidden"],
+                shownModels: [],
+                modelOrder: [],
+              },
+            },
+            providerInstances: {
+              [ProviderInstanceId.make("acp-overlap")]: {
+                driver: ProviderDriverKind.make("acpRegistry"),
+                config: {
+                  customModels: [
+                    "overlap-starred",
+                    "overlap-hidden",
+                    "ws-overlap",
+                    "real-custom",
+                    "unreported-custom",
+                  ],
+                },
+              },
+            },
+          },
+          providers: [
+            {
+              instanceId: ProviderInstanceId.make("acp-overlap"),
+              driver: ProviderDriverKind.make("acpRegistry"),
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "authenticated" },
+              checkedAt: "2026-10-18T00:00:00.000Z",
+              models: [
+                {
+                  slug: "overlap-starred",
+                  name: "Overlap Starred",
+                  isCustom: false,
+                  capabilities: null,
+                },
+                {
+                  slug: "overlap-hidden",
+                  name: "Overlap Hidden",
+                  isCustom: false,
+                  capabilities: null,
+                },
+                { slug: "real-custom", name: "Real Custom", isCustom: true, capabilities: null },
+              ],
+              workspaceSnapshots: [
+                {
+                  cwd: "/workspace/acp",
+                  checkedAt: "2026-10-18T00:00:00.000Z",
+                  models: [
+                    { slug: "ws-overlap", name: "WS Overlap", isCustom: false, capabilities: null },
+                  ],
+                  slashCommands: [],
+                  skills: [],
+                },
+              ],
+              slashCommands: [],
+              skills: [],
+            },
+          ],
+        }),
+      ),
+    ),
+);

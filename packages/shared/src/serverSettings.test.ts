@@ -15,6 +15,7 @@ import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
 } from "./backgroundActivitySettings.ts";
+import { isModelHidden } from "./listedModels.ts";
 import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
@@ -816,6 +817,151 @@ describe("synchronized model preferences", () => {
     expect(disabled.hideNewModelsByDefault).toBe(false);
     expect(disabled.providerModelPreferences?.[provider]?.hiddenModels).toContain("unstarred");
     expect(disabled.favorites).toEqual(base.favorites);
+  });
+
+  it("preserves built-in models overlapping customModels (including workspace catalogs) across off -> on -> off -> on", () => {
+    const acp = ProviderInstanceId.make("acp_agent");
+    const makeProvider = (extraModels: ServerProvider["models"] = []): ServerProvider =>
+      ({
+        instanceId: acp,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [
+          { slug: "overlap-starred", name: "Overlap Starred", isCustom: false, capabilities: null },
+          {
+            slug: "overlap-unstarred",
+            name: "Overlap Unstarred",
+            isCustom: false,
+            capabilities: null,
+          },
+          { slug: "overlap-hidden", name: "Overlap Hidden", isCustom: false, capabilities: null },
+          { slug: "ws-builtin-top-custom", name: "Custom Top", isCustom: true, capabilities: null },
+          { slug: "real-custom", name: "Real Custom", isCustom: true, capabilities: null },
+          ...extraModels,
+        ],
+        workspaceSnapshots: [
+          {
+            cwd: "/workspace/demo",
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [
+              {
+                slug: "ws-overlap",
+                name: "WS Overlap",
+                isCustom: false,
+                aliases: ["ws-overlap-alias"],
+                capabilities: null,
+              },
+              {
+                slug: "ws-builtin-top-custom",
+                name: "WS Built-in",
+                isCustom: false,
+                capabilities: null,
+              },
+              { slug: "real-custom", name: "Real Custom", isCustom: true, capabilities: null },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      }) as ServerProvider;
+
+    const initialProvider = makeProvider();
+    const wsProvider: ServerProvider = {
+      ...initialProvider,
+      models: initialProvider.workspaceSnapshots![0]!.models!,
+    };
+    const base = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      hideNewModelsByDefault: false,
+      favorites: [
+        { provider: acp, model: "overlap-starred" },
+        { provider: acp, model: "ws-overlap-alias" },
+        { provider: acp, model: "ws-builtin-top-custom" },
+        { provider: acp, model: "unreported-custom" },
+        { provider: acp, model: "offline-builtin-fav" },
+        { provider: acp, model: "overlap-hidden" },
+      ],
+      providerModelPreferences: {
+        [acp]: {
+          hiddenModels: ["overlap-hidden"],
+          // Simulates an earlier rollback leaving stale empty shownModels.
+          shownModels: [],
+          modelOrder: [],
+        },
+      },
+      providerInstances: {
+        [acp]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          config: {
+            customModels: [
+              "overlap-starred",
+              { slug: "overlap-unstarred", name: "Renamed Overlap" },
+              "overlap-hidden",
+              "ws-overlap",
+              "ws-builtin-top-custom",
+              "real-custom",
+              "unreported-custom",
+            ],
+          },
+        },
+      },
+    });
+
+    const activated = applyServerSettingsPatch(
+      base,
+      { hideNewModelsByDefault: true },
+      { activationProviders: [initialProvider] },
+    );
+    const shown = new Set(activated.providerModelPreferences?.[acp]?.shownModels);
+    expect(shown).toEqual(
+      new Set([
+        "overlap-starred",
+        "overlap-unstarred",
+        "ws-overlap",
+        "ws-builtin-top-custom",
+        "offline-builtin-fav",
+      ]),
+    );
+    expect(activated.providerModelPreferences?.[acp]?.hiddenModels).toEqual(["overlap-hidden"]);
+    expect(activated.favorites).toEqual(base.favorites);
+
+    expect(isModelHidden(activated, initialProvider, "overlap-starred")).toBe(false);
+    expect(isModelHidden(activated, initialProvider, "overlap-unstarred")).toBe(false);
+    expect(isModelHidden(activated, initialProvider, "overlap-hidden")).toBe(true);
+    expect(isModelHidden(activated, initialProvider, "real-custom")).toBe(false);
+    expect(isModelHidden(activated, initialProvider, "unreported-custom")).toBe(false);
+    expect(isModelHidden(activated, wsProvider, "ws-overlap")).toBe(false);
+    expect(isModelHidden(activated, wsProvider, "ws-builtin-top-custom")).toBe(false);
+
+    const expandedProvider = makeProvider([
+      { slug: "new-top", name: "New Top", isCustom: false, capabilities: null },
+    ]);
+    const expandedWsProvider: ServerProvider = {
+      ...expandedProvider,
+      models: [
+        ...expandedProvider.workspaceSnapshots![0]!.models!,
+        { slug: "new-ws", name: "New WS", isCustom: false, capabilities: null },
+      ],
+    };
+    expect(isModelHidden(activated, expandedProvider, "new-top")).toBe(true);
+    expect(isModelHidden(activated, expandedWsProvider, "new-ws")).toBe(true);
+
+    const rolledBack = applyServerSettingsPatch(activated, { hideNewModelsByDefault: false });
+    const reactivated = applyServerSettingsPatch(
+      rolledBack,
+      { hideNewModelsByDefault: true },
+      { activationProviders: [initialProvider] },
+    );
+    expect(new Set(reactivated.providerModelPreferences?.[acp]?.shownModels)).toEqual(shown);
+    expect(reactivated.favorites).toEqual(base.favorites);
+    expect(isModelHidden(reactivated, expandedProvider, "new-top")).toBe(true);
+    expect(isModelHidden(reactivated, expandedWsProvider, "new-ws")).toBe(true);
   });
 
   it("does not emit shownModels on legacy hidden edits when opt-in is off", () => {

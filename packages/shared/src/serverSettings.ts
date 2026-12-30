@@ -38,7 +38,6 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
-import { findProviderModel } from "./listedModels.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
   getBackgroundActivityBaseProfile,
@@ -448,6 +447,36 @@ function customModelSlugsForInstance(
   return new Set(readCustomModelEntries(config?.customModels).map((entry) => entry.slug));
 }
 
+function findActivationProviderModel(
+  provider: ActivationProvider,
+  rawSlug: string,
+  resolveAlias: boolean,
+): ActivationProvider["models"][number] | undefined {
+  const catalogs: ReadonlyArray<ActivationProvider["models"]> = [
+    provider.models,
+    ...(provider.workspaceSnapshots ?? []).flatMap((snapshot) =>
+      snapshot.models ? [snapshot.models] : [],
+    ),
+  ];
+  let customMatch: ActivationProvider["models"][number] | undefined;
+  for (const models of catalogs) {
+    for (const candidate of models) {
+      if (candidate.slug !== rawSlug) continue;
+      if (!candidate.isCustom) return candidate;
+      customMatch ??= candidate;
+    }
+  }
+  if (customMatch || !resolveAlias) return customMatch;
+  for (const models of catalogs) {
+    for (const candidate of models) {
+      if (!candidate.aliases?.includes(rawSlug)) continue;
+      if (!candidate.isCustom) return candidate;
+      customMatch ??= candidate;
+    }
+  }
+  return customMatch;
+}
+
 function snapshotShownModelsForHideNewByDefault(input: {
   readonly settings: Pick<
     ServerSettings,
@@ -475,16 +504,24 @@ function snapshotShownModelsForHideNewByDefault(input: {
     instanceIds.add(provider.instanceId);
   }
 
+  const customSlugsByInstance = new Map<ProviderInstanceId, Set<string>>();
+  const customSlugsFor = (instanceId: ProviderInstanceId): Set<string> => {
+    let slugs = customSlugsByInstance.get(instanceId);
+    if (!slugs) {
+      slugs = customModelSlugsForInstance(settings.providerInstances, instanceId);
+      customSlugsByInstance.set(instanceId, slugs);
+    }
+    return slugs;
+  };
   const shownByInstance = new Map<ProviderInstanceId, Set<string>>();
   const addVisible = (instanceId: ProviderInstanceId, rawSlug: string, resolveAlias: boolean) => {
     const provider = providersById.get(instanceId);
-    const known =
-      resolveAlias && provider
-        ? findProviderModel(provider as ServerProvider, rawSlug)
-        : provider?.models.find((candidate) => candidate.slug === rawSlug);
+    const known = provider
+      ? findActivationProviderModel(provider, rawSlug, resolveAlias)
+      : undefined;
     if (known?.isCustom) return;
     const slug = known?.slug ?? rawSlug;
-    if (customModelSlugsForInstance(settings.providerInstances, instanceId).has(slug)) return;
+    if (!known && customSlugsFor(instanceId).has(slug)) return;
     const preferences = Object.hasOwn(existing, instanceId) ? existing[instanceId] : undefined;
     if (preferences?.hiddenModels?.includes(slug)) return;
     instanceIds.add(instanceId);
@@ -509,7 +546,7 @@ function snapshotShownModelsForHideNewByDefault(input: {
 
   for (const favorite of settings.favorites ?? []) {
     const slug = resolveModelFavoriteSlug(providers, favorite);
-    addVisible(favorite.provider, slug, false);
+    addVisible(favorite.provider, slug, true);
   }
 
   const savedSelections: ReadonlyArray<ModelSelection | null | undefined> = [

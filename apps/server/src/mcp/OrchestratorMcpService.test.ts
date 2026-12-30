@@ -45,8 +45,10 @@ import type { Project } from "@t3tools/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -2540,6 +2542,120 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             }),
           ),
         ),
+    );
+
+    it.effect(
+      "keeps built-in models overlapping customModels listed after activation from stale empty shownModels",
+      () => {
+        const acpInstanceId = ProviderInstanceId.make("acp-overlap");
+        const baseProvider: ServerProvider = {
+          ...providerSnapshot({
+            instanceId: acpInstanceId,
+            driver: ProviderDriverKind.make("acpRegistry"),
+          }),
+          models: [
+            model("overlap-starred"),
+            model("overlap-unstarred"),
+            model("overlap-hidden"),
+            model("real-custom", { isCustom: true }),
+          ],
+          workspaceSnapshots: [
+            {
+              cwd: "/workspace/acp",
+              checkedAt: "2026-01-01T00:00:00.000Z",
+              models: [model("ws-overlap"), model("real-custom", { isCustom: true })],
+              slashCommands: [],
+              skills: [],
+            },
+          ],
+        };
+        const rolledBack = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+          hideNewModelsByDefault: false,
+          favorites: [{ provider: acpInstanceId, model: "overlap-starred" }],
+          providerModelPreferences: {
+            [acpInstanceId]: {
+              hiddenModels: ["overlap-hidden"],
+              shownModels: [],
+              modelOrder: [],
+            },
+          },
+          providerInstances: {
+            [acpInstanceId]: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              config: {
+                customModels: [
+                  "overlap-starred",
+                  "overlap-unstarred",
+                  "overlap-hidden",
+                  "ws-overlap",
+                  "real-custom",
+                ],
+              },
+            },
+          },
+        });
+        const activated = applyServerSettingsPatch(
+          rolledBack,
+          { hideNewModelsByDefault: true },
+          { activationProviders: [baseProvider] },
+        );
+        const withNewModel: ServerProvider = {
+          ...baseProvider,
+          models: [...baseProvider.models, model("newly-discovered")],
+          workspaceSnapshots: [
+            {
+              ...baseProvider.workspaceSnapshots![0]!,
+              models: [
+                ...baseProvider.workspaceSnapshots![0]!.models!,
+                model("newly-discovered-ws"),
+              ],
+            },
+          ],
+        };
+        let currentWorktreePath: string | null = null;
+        return Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const topLevel = yield* service.capabilities(scope, {});
+          assert.deepEqual(listing(topLevel), [
+            {
+              id: acpInstanceId,
+              models: ["overlap-starred", "overlap-unstarred", "real-custom"],
+              omitted: 0,
+            },
+          ]);
+          currentWorktreePath = "/workspace/acp";
+          const workspace = yield* service.capabilities(scope, {});
+          assert.deepEqual(listing(workspace), [
+            {
+              id: acpInstanceId,
+              models: ["ws-overlap", "real-custom"],
+              omitted: 0,
+            },
+          ]);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              settings: activated,
+              providers: [withNewModel],
+              adapterInstanceIds: [acpInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  getThreadRecords: () => {
+                    const projection = parentProjection([], {
+                      instanceId: acpInstanceId,
+                      model: "overlap-starred",
+                    });
+                    return Effect.succeed({
+                      ...projection,
+                      thread: { ...projection.thread, worktreePath: currentWorktreePath },
+                    });
+                  },
+                }),
+            }),
+          ),
+        );
+      },
     );
 
     it.effect("search matches every word and caps each provider's matches", () =>
