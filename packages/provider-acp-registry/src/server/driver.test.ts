@@ -825,6 +825,18 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       expect((yield* instance.snapshot.getSnapshot).cloudAccounts).toEqual([
         { id: "acct-1", label: "Work" },
       ]);
+
+      // A changed sign-in owes nothing to a list read under the last one.
+      const signedOut = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter(
+          (snapshot) => snapshot.status === "ready" && snapshot.nativeSessions !== undefined,
+        ),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* instance.auth?.invalidate ?? Effect.void;
+      const after = yield* Fiber.join(signedOut);
+      expect(Option.getOrThrow(after).cloudAccounts).toBeUndefined();
     }),
   );
 

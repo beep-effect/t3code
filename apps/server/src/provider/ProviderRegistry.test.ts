@@ -1409,6 +1409,11 @@ it.layer(
           merge(reported, { ...unprobed, nativeSessions }).cloudAccounts,
           undefined,
         );
+        // Another Cursor sign-in, whose check finished with no models and no account name.
+        assert.deepStrictEqual(
+          merge(reported, { ...unprobed, status: "warning" }).cloudAccounts,
+          driver === "cursorCloud" ? undefined : cloudAccounts,
+        );
       },
     );
 

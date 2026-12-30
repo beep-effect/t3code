@@ -875,18 +875,27 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         learned: yield* learnedModelOptions.get,
       });
     });
-    // A list that cannot be read says nothing new, so the last one that could be stays.
+    // A list that cannot be read says nothing new, so the last one that could be stays, for as
+    // long as the sign-in that reported it. A probe begun under an earlier sign-in touches nothing.
     let lastCloudAccounts: AcpRegistryConfigurationProbeResult["cloudAccounts"];
-    const withReadableCloudAccounts = (
-      probe: AcpRegistryConfigurationProbeResult,
-    ): AcpRegistryConfigurationProbeResult => {
-      if (probe.cloudAccounts !== "unreadable") {
-        lastCloudAccounts = probe.cloudAccounts;
-        return probe;
-      }
-      const { cloudAccounts: _unreadable, ...rest } = probe;
-      return lastCloudAccounts === undefined ? rest : { ...rest, cloudAccounts: lastCloudAccounts };
-    };
+    let signIn = 0;
+    const forgetCloudAccounts = Effect.sync(() => {
+      signIn += 1;
+      lastCloudAccounts = undefined;
+    });
+    const withReadableCloudAccounts =
+      (startedUnder: number) =>
+      (probe: AcpRegistryConfigurationProbeResult): AcpRegistryConfigurationProbeResult => {
+        const current = startedUnder === signIn;
+        if (probe.cloudAccounts !== "unreadable") {
+          if (current) lastCloudAccounts = probe.cloudAccounts;
+          return probe;
+        }
+        const { cloudAccounts: _unreadable, ...rest } = probe;
+        return !current || lastCloudAccounts === undefined
+          ? rest
+          : { ...rest, cloudAccounts: lastCloudAccounts };
+      };
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
       publishProbed: (
         provider: ServerProvider,
@@ -894,6 +903,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ) => Effect.Effect<void>,
     ) {
       const modelsFromSelectRef = yield* Ref.make(false);
+      const readableCloudAccounts = withReadableCloudAccounts(signIn);
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
@@ -928,13 +938,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   : {
                       modelDiscovery: {
                         ...modelDiscovery,
-                        onProbed: (probe) =>
-                          modelDiscovery.onProbed(withReadableCloudAccounts(probe)),
+                        onProbed: (probe) => modelDiscovery.onProbed(readableCloudAccounts(probe)),
                       },
                     }),
               }),
             ),
-            Effect.map(withReadableCloudAccounts),
+            Effect.map(readableCloudAccounts),
             Effect.tap((result) =>
               Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
             ),
@@ -1323,6 +1332,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         confirmedAuthentication
           .set(authenticated)
           .pipe(
+            Effect.andThen(forgetCloudAccounts),
             Effect.andThen(authenticated ? Effect.void : clearLiveState),
             Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
             Effect.andThen(snapshot.refresh),
@@ -1337,6 +1347,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ...controller,
       invalidate: (controller.invalidate ?? Effect.void).pipe(
         Effect.andThen(confirmedAuthentication.set(false)),
+        Effect.andThen(forgetCloudAccounts),
         Effect.andThen(clearLiveState),
         Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
         Effect.andThen(snapshot.refresh),

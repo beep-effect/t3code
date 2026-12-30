@@ -333,6 +333,18 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
   return isPendingAntigravityAuthentication || isPendingInitialProbe || isIncompleteInstalledProbe;
 };
 
+/**
+ * Whether a check that names no cloud accounts left them unread. Cursor Cloud signs in only at the
+ * end of a check, so one that did has read them even when it warns of no models.
+ */
+const shouldRetainMissingCloudAccounts = (provider: ServerProvider): boolean =>
+  shouldRetainMissingProviderModels(provider) &&
+  !(
+    provider.driver === ProviderDriverKind.make("cursorCloud") &&
+    provider.installed &&
+    provider.auth.status === "authenticated"
+  );
+
 const shouldRetainMissingOpenCodeMetadata = (provider: ServerProvider): boolean =>
   provider.driver === ProviderDriverKind.make("opencode") &&
   shouldRetainMissingProviderModels(provider);
@@ -496,7 +508,7 @@ export const mergeProviderSnapshot = (
     // A check that did not finish says nothing about them, and dropping them would read as "none".
     ...(nextProvider.cloudAccounts === undefined &&
     previousProvider.cloudAccounts !== undefined &&
-    shouldRetainMissingProviderModels(nextProvider)
+    shouldRetainMissingCloudAccounts(nextProvider)
       ? { cloudAccounts: previousProvider.cloudAccounts }
       : {}),
     ...(shouldRetainMissingOpenCodeMetadata(nextProvider)
