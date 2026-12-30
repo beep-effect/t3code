@@ -3165,7 +3165,7 @@
   "c794d113122e861b": "Ostatni znany stan",
   "880e93e3d0c17466": [["state"], " · przez ", ["server"]],
   "413cf42eeb810444": [["count", "plural", { "one": [["count"], " serwer"], "few": [["count"], " serwery"], "many": [["count"], " serwerów"], "other": [["count"], " serwera"] }]],
-  "27c6fca0bf37da9d": [["server"], ": ", ["state"], " · ", ["servers"]],
+  "c4da7417853c4d44": [["state"], ": ", ["server"], " · ", ["servers"]],
   "8eacea665a81477b": "Nieskonfigurowany",
   "c48010c7d9c100a0": [["count", "plural", { "few": [["count"], " wymagają logowania"], "many": [["count"], " wymaga logowania"], "one": [["count"], " wymaga logowania"], "other": [["count"], " wymaga logowania"] }]],
   "fe670bac1732e300": ["Ta sesja może wyświetlać dostawców, ale nie może zmieniać ich ustawień w: ", ["environments"]],

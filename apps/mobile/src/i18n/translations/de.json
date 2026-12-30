@@ -3190,7 +3190,7 @@
   "c794d113122e861b": "Zuletzt bekannt",
   "880e93e3d0c17466": [["state"], " · über ", ["server"]],
   "413cf42eeb810444": [["count", "plural", { "one": [["count"], " Server"], "other": [["count"], " Server"] }]],
-  "27c6fca0bf37da9d": [["server"], ": ", ["state"], " · ", ["servers"]],
+  "c4da7417853c4d44": [["state"], ": ", ["server"], " · ", ["servers"]],
   "8eacea665a81477b": "Nicht eingerichtet",
   "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " erfordert eine Anmeldung"], "other": [["count"], " erfordern eine Anmeldung"] }]],
   "fe670bac1732e300": ["Diese Sitzung kann Anbieter anzeigen, aber ihre Einstellungen hier nicht ändern: ", ["environments"]],

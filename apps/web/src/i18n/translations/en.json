@@ -5669,7 +5669,7 @@
   "c794d113122e861b": "Last known",
   "880e93e3d0c17466": [["state"], " · via ", ["server"]],
   "413cf42eeb810444": [["count", "plural", { "one": [["count"], " server"], "other": [["count"], " servers"] }]],
-  "27c6fca0bf37da9d": [["server"], ": ", ["state"], " · ", ["servers"]],
+  "c4da7417853c4d44": [["state"], ": ", ["server"], " · ", ["servers"]],
   "43958d41c4759e96": "Version unknown",
   "5ed9495418623c58": "Not running",
   "277c54422507ab47": "None",

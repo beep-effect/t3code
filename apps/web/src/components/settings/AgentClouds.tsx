@@ -101,7 +101,7 @@ function CloudSettingsButton({
 }
 
 /** Each server that offers a cloud, how that is going, and the way to its provider's settings. */
-export function CloudServers({
+function CloudServers({
   cloud,
   labelOf,
 }: {
@@ -192,7 +192,7 @@ export function AgentCloudsSection() {
                 >
                   {cloud.label}
                 </p>
-                <p className="truncate text-xs text-muted-foreground" dir="auto">
+                <p className="text-xs text-muted-foreground" dir="auto">
                   {cloud.label === cloud.providerName
                     ? summary
                     : `${cloud.providerName} · ${summary}`}

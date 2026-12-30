@@ -206,7 +206,7 @@ export function providerCloudSummary(
     : m(
         msg({
           context: "a cloud's state on one named server, then how many servers offer it",
-        })`${{ server }}: ${{ state }} · ${{ servers }}`,
+        })`${{ state }}: ${{ server }} · ${{ servers }}`,
       );
 }
 

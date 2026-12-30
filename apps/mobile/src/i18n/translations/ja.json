@@ -3175,7 +3175,7 @@
   "c794d113122e861b": "最後に確認した状態",
   "880e93e3d0c17466": [["state"], " · ", ["server"], " 経由"],
   "413cf42eeb810444": [["count", "plural", { "other": [["count"], " 台のサーバー"] }]],
-  "27c6fca0bf37da9d": [["server"], ": ", ["state"], " · ", ["servers"]],
+  "c4da7417853c4d44": [["state"], ": ", ["server"], " · ", ["servers"]],
   "8eacea665a81477b": "未設定",
   "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " 件でサインインが必要"], "other": [["count"], " 件でサインインが必要"] }]],
   "fe670bac1732e300": ["このセッションではプロバイダーを表示できますが、次の環境では設定を変更できません: ", ["environments"]],

@@ -6181,7 +6181,7 @@
   "c794d113122e861b": "Último estado conocido",
   "880e93e3d0c17466": [["state"], " · a través de ", ["server"]],
   "413cf42eeb810444": [["count", "plural", { "one": [["count"], " servidor"], "other": [["count"], " servidores"] }]],
-  "27c6fca0bf37da9d": [["server"], ": ", ["state"], " · ", ["servers"]],
+  "c4da7417853c4d44": [["state"], ": ", ["server"], " · ", ["servers"]],
   "43958d41c4759e96": "Versión desconocida",
   "5ed9495418623c58": "No se está ejecutando",
   "277c54422507ab47": "Ninguna",
