@@ -3157,6 +3157,7 @@
   "880e93e3d0c17466": [["state"], " · via ", ["server"]],
   "413cf42eeb810444": [["count", "plural", { "one": [["count"], " server"], "other": [["count"], " servers"] }]],
   "4d092242b327445f": [["state"], " · ", ["server"], " · ", ["servers"]],
+  "e71b12dfadeb6c56": ["The status is that of ", ["provider"], ", not of this subscription alone."],
   "8eacea665a81477b": "Not set up",
   "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " needs sign-in"], "other": [["count"], " need sign-in"] }]],
   "fe670bac1732e300": ["This session can view providers but can't change their settings on: ", ["environments"]],

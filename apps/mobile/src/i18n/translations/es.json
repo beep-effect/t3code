@@ -3163,6 +3163,7 @@
   "880e93e3d0c17466": [["state"], " · a través de ", ["server"]],
   "413cf42eeb810444": [["count", "plural", { "one": [["count"], " servidor"], "other": [["count"], " servidores"] }]],
   "4d092242b327445f": [["state"], " · ", ["server"], " · ", ["servers"]],
+  "e71b12dfadeb6c56": ["El estado es el de ", ["provider"], ", no solo el de esta suscripción."],
   "8eacea665a81477b": "Sin configurar",
   "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " requiere inicio de sesión"], "other": [["count"], " requieren inicio de sesión"] }]],
   "fe670bac1732e300": ["Esta sesión puede ver los proveedores, pero no cambiar sus ajustes en: ", ["environments"]],

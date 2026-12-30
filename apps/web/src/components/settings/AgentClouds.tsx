@@ -3,6 +3,7 @@ import {
   type ProviderCloud,
   type ProviderCloudReach,
   type ProviderCloudState,
+  providerCloudSharedStatusNote,
   providerCloudStateText,
   providerCloudRowText,
 } from "@t3tools/client-runtime/provider-clouds";
@@ -137,12 +138,8 @@ function CloudServers({
 
 /** Says whose status it is, where the agent does not tell its accounts apart. */
 function SharedStatusNote({ cloud }: { readonly cloud: ProviderCloud }) {
-  const gt = useGT();
-  return cloud.statusShared ? (
-    <p className="text-xs text-muted-foreground">
-      {gt`The status is that of ${{ provider: cloud.providerName }}, not of this subscription alone.`}
-    </p>
-  ) : null;
+  const note = providerCloudSharedStatusNote(cloud, useMessages());
+  return note === undefined ? null : <p className="text-xs text-muted-foreground">{note}</p>;
 }
 
 /** What the map shows of a selected cloud. Nothing connects, links or forgets it. */
@@ -191,9 +188,10 @@ export function AgentCloudsSection() {
         const [only, ...others] = cloud.reach;
         return (
           <div key={cloud.id} className="space-y-2 px-3 py-2.5 sm:px-4">
-            <div className="flex items-center gap-3">
+            {/* In a narrow column the button drops below the text and leaves it its width. */}
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
               <CloudIcon cloud={cloud} className="size-4" />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-40 flex-1">
                 <p
                   className="truncate text-sm font-medium text-foreground"
                   dir={textDirection(cloud.label)}

@@ -2102,8 +2102,12 @@ const FleetScene = memo(function FleetScene({
           const focused = offered.filter((edge) => lit?.edges.has(edge.id));
           const shown = focused.length > 0 ? focused : offered;
           const serverLabel = (id: EnvironmentId) => labelOf(fleetEnvironmentNodeId(id));
-          const summary = providerCloudSummary(shown, serverLabel, m);
           const worst = worstCloudReach(shown);
+          // The line names the one server, so the card spends no words on "via".
+          const summary =
+            worst !== undefined && shown.length === 1
+              ? `${providerCloudStateText(worst.state, m)} · ${serverLabel(worst.environmentId)}`
+              : providerCloudSummary(shown, serverLabel, m);
           return (
             <button
               key={node.id}
@@ -2125,11 +2129,18 @@ const FleetScene = memo(function FleetScene({
             >
               <ProviderCloudIcon cloud={node.cloud} className="size-4" />
               <span className="min-w-0 flex-1">
-                <span
-                  className="block truncate text-xs leading-4 font-medium"
-                  dir={textDirection(node.label)}
-                >
-                  {node.label}
+                <span className="flex items-baseline gap-1.5 leading-4">
+                  <span
+                    className="max-w-full shrink-0 truncate text-xs font-medium"
+                    dir={textDirection(node.label)}
+                  >
+                    {node.label}
+                  </span>
+                  {node.label === node.cloud.providerName ? null : (
+                    <span className="min-w-0 truncate text-2xs text-muted-foreground">
+                      {node.cloud.providerName}
+                    </span>
+                  )}
                 </span>
                 <span
                   dir="auto"

@@ -234,14 +234,30 @@ export function providerCloudRowText(
   return label === providerName ? summary : `${providerName} · ${summary}`;
 }
 
-/** The row's text where nothing else names the servers: several get a line of their own. */
+/** Says whose status it is, where the agent does not tell its accounts apart. */
+export const providerCloudSharedStatusNote = (
+  { statusShared, providerName }: ProviderCloud,
+  m: M,
+): string | undefined =>
+  statusShared
+    ? m(msg`The status is that of ${{ provider: providerName }}, not of this subscription alone.`)
+    : undefined;
+
+/**
+ * The row's text where nothing else names the servers or says whose status it is: several
+ * servers get a line of their own, and so does a status the subscriptions share.
+ */
 export function providerCloudRowDetail(
   cloud: ProviderCloud,
   environmentLabel: EnvironmentLabel,
   m: M,
 ): string {
-  const text = providerCloudRowText(cloud, environmentLabel, m);
-  return cloud.reach.length < 2
-    ? text
-    : `${text}\n${cloud.reach.map(({ environmentId }) => environmentLabel(environmentId)).join(", ")}`;
+  const note = providerCloudSharedStatusNote(cloud, m);
+  return [
+    providerCloudRowText(cloud, environmentLabel, m),
+    ...(cloud.reach.length < 2
+      ? []
+      : [cloud.reach.map(({ environmentId }) => environmentLabel(environmentId)).join(", ")]),
+    ...(note === undefined ? [] : [note]),
+  ].join("\n");
 }
