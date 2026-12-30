@@ -1,5 +1,6 @@
 import type { ConnectionRouteKind, EnvironmentConnectionPhase } from "./connection/index.ts";
 import { linkBackOffer } from "./linkBatch.ts";
+import type { ProviderCloud, ProviderCloudState } from "./providerClouds.ts";
 import { peerLinkHealth, type PeerLinkHealth } from "./state/peerLinks.ts";
 import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -110,6 +111,13 @@ export type FleetNode =
       readonly label: string;
       /** Where the first environment linking to it reaches it. */
       readonly address: string | null;
+    }
+  /** A subscription's agents in the vendor's cloud. Not a machine: nothing connects or links to it. */
+  | {
+      readonly id: string;
+      readonly kind: "cloud";
+      readonly label: string;
+      readonly cloud: ProviderCloud;
     };
 
 export type FleetEnvironmentNode = Extract<FleetNode, { kind: "environment" }>;
@@ -133,10 +141,20 @@ export type FleetEdge =
       readonly sourceEnvironmentId: EnvironmentId;
       readonly link: PeerLinkSummary;
       readonly health: PeerLinkHealth;
+    }
+  /** An environment that offers a cloud. */
+  | {
+      readonly id: string;
+      readonly kind: "reach";
+      readonly from: string;
+      readonly to: string;
+      readonly environmentId: EnvironmentId;
+      readonly state: ProviderCloudState;
     };
 
 export type FleetRouteEdge = Extract<FleetEdge, { kind: "route" }>;
 export type FleetLinkEdge = Extract<FleetEdge, { kind: "link" }>;
+export type FleetReachEdge = Extract<FleetEdge, { kind: "reach" }>;
 
 export interface FleetGraph {
   readonly nodes: ReadonlyArray<FleetNode>;
@@ -178,6 +196,7 @@ export function buildFleetGraph(input: {
   readonly clientLabel: string;
   readonly environments: ReadonlyArray<FleetEnvironmentInput>;
   readonly connectMachines?: ReadonlyArray<FleetConnectMachineInput>;
+  readonly clouds?: ReadonlyArray<ProviderCloud>;
   readonly now: DateTime.Utc;
 }): FleetGraph {
   const nodes = new Map<string, FleetNode>([
@@ -272,10 +291,21 @@ export function buildFleetGraph(input: {
       });
     }
   }
+  for (const cloud of input.clouds ?? []) {
+    for (const reach of cloud.reach) {
+      const from = fleetEnvironmentNodeId(reach.environmentId);
+      if (nodes.get(from)?.kind !== "environment") continue;
+      nodes.set(cloud.id, { id: cloud.id, kind: "cloud", label: cloud.label, cloud });
+      const id = `reach:${from}>${cloud.id}`;
+      const { environmentId, state } = reach;
+      edges.set(id, { id, kind: "reach", from, to: cloud.id, environmentId, state });
+    }
+  }
   return { nodes: [...nodes.values()], edges: [...edges.values()] };
 }
 
 export const isLinkEdge = (edge: FleetEdge): edge is FleetLinkEdge => edge.kind === "link";
+export const isReachEdge = (edge: FleetEdge): edge is FleetReachEdge => edge.kind === "reach";
 export const isRouteEdge = (edge: FleetEdge): edge is FleetRouteEdge => edge.kind === "route";
 
 /** Two machines linked to each other at the same access: two links the map draws as one line. */
@@ -372,7 +402,7 @@ export function fleetSummary(graph: FleetGraph): {
     connected.some((node) => node.outgoing === "loaded") &&
     !connected.some((node) => node.outgoing === "error");
   return {
-    machines: graph.nodes.length - 1,
+    machines: graph.nodes.filter((node) => node.kind !== "client" && node.kind !== "cloud").length,
     links: known ? graph.edges.filter(isLinkEdge).length : null,
     loading,
   };
@@ -512,7 +542,10 @@ export function fleetStacks(graph: FleetGraph, expanded: ReadonlySet<string>): F
     (node) => node.kind === "environment" || node.kind === "connect",
   );
   if (hosts.length <= FLEET_FOLD_ENVIRONMENTS_OVER) return stacks;
-  const linked = new Set(links.flatMap((link) => [link.from, link.to]));
+  // One that offers a cloud stays a card too: folding it as it goes offline would drop its line.
+  const linked = new Set(
+    graph.edges.flatMap((edge) => (edge.kind === "route" ? [] : [edge.from, edge.to])),
+  );
   const routesOf = new Map<string, string[]>();
   for (const edge of graph.edges) {
     if (edge.kind !== "route") continue;
@@ -576,11 +609,11 @@ export function fleetNeighborhood(
     if (!touches) continue;
     edges.add(edge.id);
     nodes.add(edge.from).add(edge.to);
-    if (edge.kind === "link" && (focus.kind !== "node" || edge.to === focus.id)) {
+    if (edge.kind !== "route" && (focus.kind !== "node" || edge.to === focus.id)) {
       sources.add(edge.from);
     }
   }
-  // The client reaches the focus through whichever environment holds the link to it.
+  // The client reaches the focus through whichever environment links to it or offers it.
   for (const edge of graph.edges) {
     if (edge.kind !== "route" || !sources.has(edge.to)) continue;
     edges.add(edge.id);
@@ -644,7 +677,12 @@ export function fleetLinkOffer(
 ): FleetLinkOffer {
   const source = graph.nodes.find((node) => node.id === sourceId);
   const target = graph.nodes.find((node) => node.id === targetId);
-  if (source?.kind !== "environment" || target === undefined || target.kind === "client") {
+  if (
+    source?.kind !== "environment" ||
+    target === undefined ||
+    target.kind === "client" ||
+    target.kind === "cloud"
+  ) {
     return { kind: "unavailable", reason: "not-an-environment" };
   }
   if (source.id === target.id) return { kind: "unavailable", reason: "same-machine" };
@@ -800,7 +838,7 @@ export interface FleetStackGeometry {
   readonly more: FleetRect | null;
 }
 
-export type FleetColumn = "client" | "environments" | "targets";
+export type FleetColumn = "client" | "environments" | "targets" | "clouds";
 
 export interface FleetLayout {
   /** Every machine drawn on its own. Members of a closed stack are not here. */
@@ -809,9 +847,16 @@ export interface FleetLayout {
   readonly routes: ReadonlyMap<string, FleetRouteGeometry>;
   /** Links drawn one by one. A stack's links are drawn by the stack. */
   readonly links: ReadonlyMap<string, FleetLinkGeometry>;
+  /** The line from an environment to each cloud it offers, by edge. */
+  readonly reaches: ReadonlyMap<string, string>;
   /** Where an environment's links leave it and its link handle sits, on its right edge. */
   readonly handles: ReadonlyMap<string, FleetPoint>;
-  readonly columns: ReadonlyArray<{ readonly id: FleetColumn; readonly x: number }>;
+  /** Where each group is titled. The clouds share the targets' column, below them. */
+  readonly columns: ReadonlyArray<{
+    readonly id: FleetColumn;
+    readonly x: number;
+    readonly y: number;
+  }>;
   readonly width: number;
   readonly height: number;
 }
@@ -1025,6 +1070,13 @@ type BayItem =
       readonly entries: ReadonlyArray<BayEntry>;
     };
 
+/** Placed after every row and outside the ranking of links: a cloud grants no access level. */
+interface CloudItem {
+  readonly kind: "cloud";
+  readonly cloudId: string;
+  readonly entries: ReadonlyArray<BayEntry>;
+}
+
 type ColumnEntry =
   | { readonly kind: "host"; readonly id: string; readonly host: FleetNode }
   | { readonly kind: "fold"; readonly id: string; readonly stack: FleetStack };
@@ -1043,6 +1095,10 @@ interface FleetLane {
   readonly branches: ReadonlyArray<number>;
   index: number;
 }
+
+/** The right-hand column, whichever of its two groups comes first. */
+const bayColumnX = (layout: FleetLayout) =>
+  layout.columns.find((column) => column.id === "targets" || column.id === "clouds")?.x ?? null;
 
 const stackLineKey = (stackId: string, sourceId: string) => `${stackId}<${sourceId}`;
 
@@ -1067,10 +1123,10 @@ export function layoutFleetGraph(
   const { metrics, layout } = fitFleetMetrics(graph, closed, canvasWidth);
   if (closed === stacks) return layout;
   if (canvasWidth === undefined) {
-    const bayX = layout.columns.find((column) => column.id === "targets")?.x ?? null;
+    const bayX = bayColumnX(layout);
     return layoutFleetGraphAt(graph, stacks, metrics, { width: Infinity, bayX });
   }
-  const bayX = layout.columns.find((column) => column.id === "targets")?.x ?? null;
+  const bayX = bayColumnX(layout);
   // How much of the map the closed fit shows across: the room a tray has at that same scale.
   const room = canvasWidth - fleetFitPadding(canvasWidth) * 2;
   const shown = room / Math.min(FLEET_FIT_MAX_SCALE, room / layout.width);
@@ -1115,6 +1171,7 @@ function layoutFleetGraphAt(
   const stackGeometry = new Map<string, FleetStackGeometry>();
   const routes = new Map<string, FleetRouteGeometry>();
   const linkGeometry = new Map<string, FleetLinkGeometry>();
+  const reaches = new Map<string, string>();
   const handles = new Map<string, FleetPoint>();
   const links = graph.edges.filter(isLinkEdge);
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -1163,6 +1220,18 @@ function layoutFleetGraphAt(
       entries: incoming.map((link) => ({ key: link.id, from: link.from })),
     });
   }
+  const reachesOf = new Map<string, FleetReachEdge[]>();
+  for (const edge of graph.edges) {
+    if (edge.kind === "reach" && hostIndex.has(edge.from)) pushTo(reachesOf, edge.to, edge);
+  }
+  const clouds = [...reachesOf].map(([cloudId, edges]): CloudItem => ({
+    kind: "cloud",
+    cloudId,
+    entries: edges
+      .slice()
+      .sort((left, right) => indexOf(left.from) - indexOf(right.from))
+      .map((edge) => ({ key: edge.id, from: edge.from })),
+  }));
   const itemId = (item: BayItem) => (item.kind === "stack" ? item.stack.id : item.targetId);
   const byName = (left: BayItem, right: BayItem) =>
     labelOrder.compare(left.label, right.label) || (itemId(left) < itemId(right) ? -1 : 1);
@@ -1310,10 +1379,10 @@ function layoutFleetGraphAt(
           ? trayHeight(entry.stack, trayShape(entry.stack).columns)
           : 0);
   /** Tall enough that each line in keeps its own entry. */
-  const faceHeight = (item: BayItem, least: number) =>
+  const faceHeight = (item: BayItem | CloudItem, least: number) =>
     Math.max(least, 20 + (item.entries.length - 1) * ENTRY_PITCH);
-  const itemSize = (item: BayItem, open: boolean) => {
-    if (item.kind === "target") {
+  const itemSize = (item: BayItem | CloudItem, open: boolean) => {
+    if (item.kind !== "stack") {
       return { width: metrics.target, height: faceHeight(item, TARGET.height) };
     }
     const closed = {
@@ -1376,7 +1445,7 @@ function layoutFleetGraphAt(
   // Rows are spaced as if every stack were closed, so an open one grows down from where its
   // card was and moves only what its tray would otherwise cover.
   const placed: Array<{
-    readonly item: BayItem;
+    readonly item: BayItem | CloudItem;
     readonly y: number;
     readonly size: { readonly width: number; readonly height: number };
     /** The item's height with its stack closed: where its card ends. */
@@ -1434,6 +1503,20 @@ function layoutFleetGraphAt(
     });
     y += rowHeight + GROUP_GAP;
   }
+  // The clouds' own group: under the link targets and a title, or beside the cards with none.
+  const cloudSizes = clouds.map((item) => itemSize(item, false));
+  const cloudsHeight = cloudSizes.reduce((sum, size) => sum + size.height + BAY_GAP, -BAY_GAP);
+  let cloudY =
+    placed.length > 0
+      ? bayFloor - BAY_GAP + GROUP_GAP + HEADER
+      : Math.max(HEADER, HEADER + (y - GROUP_GAP - HEADER - cloudsHeight) / 2);
+  const cloudsTitleY = cloudY - HEADER;
+  clouds.forEach((item, index) => {
+    const size = cloudSizes[index]!;
+    placed.push({ item, y: cloudY, size, closedHeight: size.height });
+    cloudY += size.height + BAY_GAP;
+    bayFloor = cloudY;
+  });
   let height = Math.max(
     HEADER + CLIENT.height,
     y - GROUP_GAP,
@@ -1444,8 +1527,8 @@ function layoutFleetGraphAt(
   const centerOf = (id: string) => anchors.get(id)!;
 
   /** What a line into the item points at: the machine, or the stack's card, open or closed. */
-  const faceOf = (item: BayItem, itemY: number, closedHeight: number) =>
-    item.kind === "target"
+  const faceOf = (item: BayItem | CloudItem, itemY: number, closedHeight: number) =>
+    item.kind !== "stack"
       ? { top: itemY, height: closedHeight }
       : { top: itemY + STACK.lift, height: closedHeight - STACK.lift };
   /** Where each line into the item arrives. */
@@ -1476,7 +1559,11 @@ function layoutFleetGraphAt(
   // One lane per host for each shared row it reaches.
   const trunkOf = new Map<string, FleetLane>();
   const lanes: FleetLane[] = [];
-  for (const [anchor, band] of bandOf) {
+  const bands: ReadonlyArray<readonly [string, ReadonlyArray<BayItem | CloudItem>]> = [
+    ...bandOf,
+    ["clouds", clouds],
+  ];
+  for (const [anchor, band] of bands) {
     const byHost = new Map<string, BayEntry[]>();
     for (const item of band) for (const entry of item.entries) pushTo(byHost, entry.from, entry);
     for (const [hostId, mine] of byHost) {
@@ -1546,6 +1633,12 @@ function layoutFleetGraphAt(
   let width = fanX;
   for (const { item, y: itemY, size, closedHeight } of placed) {
     width = Math.max(width, bayX + size.width);
+    if (item.kind === "cloud") {
+      nodes.set(item.cloudId, { x: bayX, y: itemY, ...size });
+      // No arrowhead, so the line runs on to the card.
+      for (const entry of item.entries) reaches.set(entry.key, `${lineInto(entry).d}H${bayX}`);
+      continue;
+    }
     if (item.kind === "target") {
       nodes.set(item.targetId, { x: bayX, y: itemY, ...size });
       for (const entry of item.entries) {
@@ -1713,11 +1806,13 @@ function layoutFleetGraphAt(
     stacks: stackGeometry,
     routes,
     links: linkGeometry,
+    reaches,
     handles,
     columns: [
-      { id: "client", x: 0 },
-      ...(column.length > 0 ? [{ id: "environments" as const, x: cardX }] : []),
-      ...(placed.length > 0 ? [{ id: "targets" as const, x: bayX }] : []),
+      { id: "client", x: 0, y: 0 },
+      ...(column.length > 0 ? [{ id: "environments" as const, x: cardX, y: 0 }] : []),
+      ...(placed.length > clouds.length ? [{ id: "targets" as const, x: bayX, y: 0 }] : []),
+      ...(clouds.length > 0 ? [{ id: "clouds" as const, x: bayX, y: cloudsTitleY }] : []),
     ],
     width,
     height,
@@ -1735,11 +1830,13 @@ export function fleetFocusRects(layout: FleetLayout): ReadonlyMap<string, FleetR
 }
 
 /** The machines drawn on their own that a selection box touches. */
-export function fleetNodesInBox(layout: FleetLayout, box: FleetRect): string[] {
+export function fleetNodesInBox(graph: FleetGraph, layout: FleetLayout, box: FleetRect): string[] {
   const inside: string[] = [];
+  const clouds = new Set(graph.nodes.flatMap((node) => (node.kind === "cloud" ? node.id : [])));
   for (const [id, rect] of layout.nodes) {
     if (
       id !== FLEET_CLIENT_NODE_ID &&
+      !clouds.has(id) &&
       rect.x < box.x + box.width &&
       box.x < rect.x + rect.width &&
       rect.y < box.y + box.height &&
@@ -1797,7 +1894,8 @@ export function fleetLinkAction(
     let known = false;
     for (const id of picked) {
       const node = byId.get(id);
-      if (node === undefined || node.kind === "client" || node.id === source.id) continue;
+      if (node === undefined || node.kind === "client" || node.kind === "cloud") continue;
+      if (node.id === source.id) continue;
       if (!environmentIds.has(node.environmentId)) machineIds.push(node.id);
       environmentIds.add(node.environmentId);
       known ||= node.kind !== "target";

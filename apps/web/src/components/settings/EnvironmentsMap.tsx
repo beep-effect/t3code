@@ -13,6 +13,12 @@ import {
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  cloudNeedsAttention,
+  providerCloudStateText,
+  providerCloudSummary,
+  worstCloudReach,
+} from "@t3tools/client-runtime/provider-clouds";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -65,6 +71,7 @@ import {
 } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
+import { providerCloudsAtom } from "~/state/providerClouds";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { preparedConnectionsAtom, useEnvironmentsWithScope } from "~/state/session";
@@ -116,6 +123,7 @@ import {
   type FleetStack,
   type FleetViewTransform,
   isLinkEdge,
+  isReachEdge,
   isRouteEdge,
   layoutFleetGraph,
   linkNeedsAttention,
@@ -124,6 +132,7 @@ import {
   zoomFleetView,
   nextFleetNode,
 } from "@t3tools/client-runtime/environments-map";
+import { CLOUD_LINE, CloudIcon as ProviderCloudIcon, cloudStateTone } from "./AgentClouds";
 import {
   AccessMeter,
   accessLevel,
@@ -297,6 +306,7 @@ function useFleetGraph() {
   );
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
   const { machines: connect, problem: connectProblem } = useConnectMachines();
+  const clouds = useAtomValue(providerCloudsAtom);
   const machines = linkableMachines({
     environments,
     threadEnvironmentId: null,
@@ -350,6 +360,7 @@ function useFleetGraph() {
         machine: machine.machine,
         availability: connect.get(machine.environmentId)?.availability ?? "checking",
       })),
+    clouds,
     now: DateTime.makeUnsafe(nowMinute),
   });
   return { graph, environments, connectProblem };
@@ -859,7 +870,7 @@ function FleetCanvas({
     // The box is in screen space: a zoom made mid-drag moved the map under it.
     const origin = view ?? current.origin;
     onTick(
-      fleetNodesInBox(layout, {
+      fleetNodesInBox(graph, layout, {
         x: (drawn.x - origin.x) / origin.scale,
         y: (drawn.y - origin.y) / origin.scale,
         width: drawn.width / origin.scale,
@@ -1074,7 +1085,10 @@ function FleetCanvas({
       </div>
       {/* Below the canvas, not over it: nothing on the map can end up under the controls. */}
       <div className="flex items-center justify-between gap-3 bg-background/50 px-3 py-1">
-        <FleetLegend twoWay={fleetTwoWayLinks(graph).size > 0} />
+        <FleetLegend
+          twoWay={fleetTwoWayLinks(graph).size > 0}
+          clouds={graph.edges.some(isReachEdge)}
+        />
         <div className="flex shrink-0 items-center gap-1 rounded-lg border border-border/60 bg-popover/90 p-0.5 shadow-xs/5">
           <Button
             size="icon-xs"
@@ -1108,7 +1122,7 @@ function FleetCanvas({
 }
 
 /** How the two families of line are read: routes by state, links by weight. */
-function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
+function FleetLegend({ twoWay, clouds }: { readonly twoWay: boolean; readonly clouds: boolean }) {
   const gt = useGT();
   const sample = (state: FleetRouteState) => (
     <svg aria-hidden viewBox="0 0 18 4" className={cn("h-1 w-4.5", ROUTE_STYLES[state].wire)}>
@@ -1150,6 +1164,16 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
             <path d="M0 4L6 0.5V7.5ZM22 4L16 0.5V7.5Z" fill="currentColor" />
           </svg>
           {gt({ context: "in a map legend: a link that goes both ways" })`Two-way`}
+        </li>
+      ) : null}
+      {clouds ? (
+        <li className="flex items-center gap-1.5">
+          <svg aria-hidden viewBox="0 0 18 4" className={cn("h-1 w-4.5", CLOUD_LINE.ready.tone)}>
+            <path d="M0 2H18" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+          {gt({
+            context: "in a map legend: a line from a server to a cloud its agents can run in",
+          })`Agent cloud`}
         </li>
       ) : null}
     </ul>
@@ -1356,6 +1380,7 @@ const COLUMN_TITLES = (gt: GT): Record<FleetColumn, string> => ({
   client: gt`This app`,
   environments: gt`Environments`,
   targets: gt`Linked machines`,
+  clouds: gt`Agent clouds`,
 });
 
 interface LinkDrag {
@@ -1407,6 +1432,7 @@ const FleetScene = memo(function FleetScene({
     ]),
   );
   const links = graph.edges.filter(isLinkEdge);
+  const reaches = graph.edges.filter(isReachEdge);
   const pairs = fleetTwoWayLinks(graph);
   const labelOf = (id: string) => nodeById.get(id)?.label ?? "";
   /** The other link of the two-way link `edge` is drawn for. */
@@ -1462,8 +1488,9 @@ const FleetScene = memo(function FleetScene({
     linkDrag !== null
       ? false
       : !stackLit(stack) || (matches !== null && !stack.memberIds.some((id) => matches.has(id)));
-  // A machine drawn on its own can be ticked for a batch link; the client and stacks cannot.
-  const tickable = (id: string) => id !== FLEET_CLIENT_NODE_ID && layout.nodes.has(id);
+  // A machine drawn on its own can be ticked for a batch link; the client, stacks and clouds cannot.
+  const tickable = (id: string) =>
+    id !== FLEET_CLIENT_NODE_ID && layout.nodes.has(id) && nodeById.get(id)?.kind !== "cloud";
   // A machine shown in the details but folded into a stack marks the stack it is in.
   const holdsSelection = (stack: FleetStack) =>
     selection?.kind === "node" &&
@@ -1609,8 +1636,8 @@ const FleetScene = memo(function FleetScene({
         <p
           key={column.id}
           aria-hidden
-          style={{ left: column.x }}
-          className="absolute top-0 text-2xs font-medium whitespace-nowrap text-muted-foreground"
+          style={{ left: column.x, top: column.y }}
+          className="absolute text-2xs font-medium whitespace-nowrap text-muted-foreground"
         >
           {titles[column.id]}
         </p>
@@ -1634,6 +1661,19 @@ const FleetScene = memo(function FleetScene({
               strokeWidth={style.width}
               strokeDasharray={style.dash}
               className={cn(style.wire, fadeLine(!routeLit(edge)))}
+            />
+          );
+        })}
+        {reaches.map((edge) => {
+          const line = CLOUD_LINE[edge.state];
+          return (
+            <path
+              key={edge.id}
+              d={layout.reaches.get(edge.id)}
+              stroke="currentColor"
+              strokeWidth="1.25"
+              strokeDasharray={line.dash}
+              className={cn(line.tone, fadeLine(lit !== null && !lit.edges.has(edge.id)))}
             />
           );
         })}
@@ -1722,6 +1762,22 @@ const FleetScene = memo(function FleetScene({
             </g>
           );
         })}
+        {/* Pointer shortcut only: each cloud's details list its servers and their states. */}
+        {reaches.map((edge) => (
+          <path
+            key={edge.id}
+            aria-hidden
+            data-fleet-item=""
+            d={layout.reaches.get(edge.id)}
+            stroke="transparent"
+            strokeWidth="10"
+            className="cursor-pointer"
+            onClick={() => onSelect({ kind: "node", id: edge.to })}
+            {...hoverProps({ kind: "edge", id: edge.id })}
+          >
+            <title>{`${labelOf(edge.from)} → ${labelOf(edge.to)}: ${providerCloudStateText(edge.state, m)}`}</title>
+          </path>
+        ))}
         {/* Pointer shortcut only: each link is also a row in its machines' details. Kept in a
             fixed order apart from the painted lines, so focus never moves one under the pointer. */}
         {links.map((edge) => {
@@ -2036,6 +2092,56 @@ const FleetScene = memo(function FleetScene({
               <ClientIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               <span className="truncate text-xs font-semibold" dir={textDirection(node.label)}>
                 {node.label}
+              </span>
+            </button>
+          );
+        }
+        if (node.kind === "cloud") {
+          const offered = reaches.filter((edge) => edge.to === node.id);
+          // Hovering or selecting a server shows how that server's way in is doing.
+          const focused = offered.filter((edge) => lit?.edges.has(edge.id));
+          const shown = focused.length > 0 ? focused : offered;
+          const serverLabel = (id: EnvironmentId) => labelOf(fleetEnvironmentNodeId(id));
+          const summary = providerCloudSummary(shown, serverLabel, m);
+          const worst = worstCloudReach(shown);
+          return (
+            <button
+              key={node.id}
+              {...focusProps(
+                target,
+                rect,
+                [
+                  node.label,
+                  gt`agent cloud of ${{ provider: node.cloud.providerName }}`,
+                  ...offered.map(
+                    (edge) => `${labelOf(edge.from)}: ${providerCloudStateText(edge.state, m)}`,
+                  ),
+                ].join(", "),
+              )}
+              className={cn(
+                nodeClass(node.id),
+                "gap-2 rounded-2xl border border-border bg-card px-2.5 text-foreground/90 hover:border-foreground/50 hover:text-foreground",
+              )}
+            >
+              <ProviderCloudIcon cloud={node.cloud} className="size-4" />
+              <span className="min-w-0 flex-1">
+                <span
+                  className="block truncate text-xs leading-4 font-medium"
+                  dir={textDirection(node.label)}
+                >
+                  {node.label}
+                </span>
+                <span
+                  dir="auto"
+                  className={cn(
+                    "block truncate text-2xs leading-4",
+                    worst !== undefined && cloudNeedsAttention(worst.state)
+                      ? cloudStateTone(worst.state)
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {summary}
+                </span>
               </span>
             </button>
           );

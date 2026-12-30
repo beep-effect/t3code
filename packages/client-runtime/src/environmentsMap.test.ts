@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,8 +12,12 @@ import {
   fleetLinkAction,
   fleetLinkOffer,
   fleetNameMatches,
+  fleetNodesInBox,
   fleetSearch,
+  fleetShapeKey,
   fleetStacks,
+  fleetSummary,
+  isReachEdge,
   isRouteEdge,
   layoutFleetGraph,
   type FleetConnectMachineInput,
@@ -20,6 +25,7 @@ import {
   type FleetLayout,
   type FleetRect,
 } from "./environmentsMap.ts";
+import type { ProviderCloud, ProviderCloudState } from "./providerClouds.ts";
 
 const now = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
 const id = (value: string) => EnvironmentId.make(value);
@@ -145,6 +151,9 @@ function expectNoOverlap(layout: FleetLayout, members: ReadonlyMap<string, strin
     expect(left.rect.y + left.rect.height).toBeLessThanOrEqual(layout.height);
   }
 }
+
+const membersOf = (stacks: ReturnType<typeof fleetStacks>) =>
+  new Map(stacks.flatMap((stack) => stack.memberIds.map((member) => [member, stack.id])));
 
 describe("buildFleetGraph", () => {
   it("draws each saved route as its own edge and reads its state from what the client knows", () => {
@@ -387,9 +396,6 @@ describe("selecting and finding machines", () => {
 });
 
 describe("layoutFleetGraph", () => {
-  const membersOf = (stacks: ReturnType<typeof fleetStacks>) =>
-    new Map(stacks.flatMap((stack) => stack.memberIds.map((member) => [member, stack.id])));
-
   it("places one environment, and a large setup, with nothing overlapping or out of bounds", () => {
     const one = build([environment("cups")]);
     expectNoOverlap(layoutFleetGraph(one), new Map());
@@ -406,5 +412,125 @@ describe("layoutFleetGraph", () => {
       "environments",
       "targets",
     ]);
+  });
+});
+
+describe("provider clouds", () => {
+  const servers = ["dank", "beep", "tbk", "tom"];
+  const cloud = (
+    name: string,
+    from: ReadonlyArray<string>,
+    states: Readonly<Record<string, ProviderCloudState>>,
+  ): ProviderCloud => ({
+    id: `cloud:acpRegistry:claude_cloud:${name}`,
+    label: name,
+    driver: ProviderDriverKind.make("acpRegistry"),
+    instanceId: ProviderInstanceId.make("claude_cloud"),
+    providerName: "Claude Cloud",
+    severalAccounts: true,
+    reach: from.map((server) => ({ environmentId: id(server), state: states[server] ?? "ready" })),
+  });
+  /** Four servers, three link targets, five clouds on one server and one on all four. */
+  const setup = (
+    states: Readonly<Record<string, ProviderCloudState>> = {},
+    offline: ReadonlyArray<string> = [],
+    targets: ReadonlyArray<PeerLinkSummary> = vms(3),
+    more: ReadonlyArray<FleetEnvironmentInput> = [],
+  ) =>
+    buildFleetGraph({
+      clientLabel: "This browser",
+      environments: [
+        ...servers.map((name, index) =>
+          environment(
+            name,
+            index === 0 ? targets : [],
+            offline.includes(name) ? { phase: "offline" } : {},
+          ),
+        ),
+        ...more,
+      ],
+      clouds: [
+        ...Array.from({ length: 5 }, (_, index) => cloud(`claude-${index + 1}`, ["dank"], states)),
+        cloud("cursor", servers, states),
+      ],
+      now,
+    });
+
+  it("places clouds in the targets' column, below them, each with a line from its servers", () => {
+    for (const targets of [vms(3), [], vms(9)]) {
+      const graph = setup({}, [], targets);
+      for (const open of [false, true]) {
+        const closed = fleetStacks(graph, new Set());
+        const stacks = open ? fleetStacks(graph, new Set(closed.map((stack) => stack.id))) : closed;
+        for (const width of [undefined, 560, 900, 1600]) {
+          const layout = layoutFleetGraph(graph, stacks, width);
+          expectNoOverlap(layout, membersOf(stacks));
+          const clouds = graph.nodes.filter((entry) => entry.kind === "cloud");
+          expect(clouds).toHaveLength(6);
+          for (const target of graph.nodes.filter((entry) => entry.kind === "target")) {
+            const rect = layout.nodes.get(target.id);
+            if (rect === undefined || stacks.some((stack) => stack.memberIds.includes(target.id))) {
+              continue;
+            }
+            for (const entry of clouds) {
+              const below = layout.nodes.get(entry.id)!;
+              expect(below.x).toBe(rect.x);
+              expect(below.y).toBeGreaterThan(rect.y + rect.height);
+            }
+          }
+          const reaches = graph.edges.filter(isReachEdge);
+          expect(reaches).toHaveLength(9);
+          const ends = new Set<string>();
+          for (const edge of reaches) {
+            const from = layout.handles.get(edge.from)!;
+            const to = layout.nodes.get(edge.to)!;
+            const line = layout.reaches.get(edge.id)!;
+            expect(line.startsWith(`M${from.x} ${from.y}`)).toBe(true);
+            expect(line.endsWith(`H${to.x}`)).toBe(true);
+            expect(line).not.toContain("NaN");
+            ends.add(line);
+          }
+          expect(ends.size).toBe(9);
+        }
+      }
+    }
+  });
+
+  it("keeps the map's shape when a server goes offline or a sign-in expires", () => {
+    const shape = (graph: ReturnType<typeof setup>) =>
+      fleetShapeKey(graph, fleetStacks(graph, new Set()));
+    expect(shape(setup({ dank: "needs-sign-in" }))).toBe(shape(setup()));
+    // One with no links of its own: the client forgets those as their server goes offline.
+    expect(shape(setup({ tom: "last-known" }, ["tom"]))).toBe(shape(setup()));
+    // Enough environments that unlinked offline ones fold.
+    const many = Array.from({ length: 12 }, (_, index) =>
+      environment(`spare-${index}`, [], index < 3 ? { phase: "offline" } : {}),
+    );
+    const offline = setup({ tom: "last-known" }, ["tom"], [], many);
+    expect(fleetStacks(offline, new Set())).toHaveLength(1);
+    expect(shape(offline)).toBe(shape(setup({}, [], [], many)));
+  });
+
+  it("is never a machine: not counted, linked, selected for linking or dropped on", () => {
+    const graph = setup();
+    const cloudId = "cloud:acpRegistry:claude_cloud:cursor";
+    expect(fleetSummary(graph)).toEqual({ machines: 7, links: 3, loading: false });
+    for (const [source, target] of [
+      [node("dank"), cloudId],
+      [cloudId, node("dank")],
+    ] as const) {
+      expect(fleetLinkOffer(graph, source, target)).toEqual({
+        kind: "unavailable",
+        reason: "not-an-environment",
+      });
+      expect(fleetLinkAction(graph, [], new Set(), source, target)).toBeNull();
+    }
+    expect(fleetLinkAction(graph, [], new Set([cloudId]), node("dank"), null)).toMatchObject({
+      kind: "single",
+      offer: null,
+    });
+    const layout = layoutFleetGraph(graph);
+    const everything = { x: 0, y: 0, width: layout.width, height: layout.height };
+    expect(fleetNodesInBox(graph, layout, everything)).toHaveLength(7);
   });
 });
