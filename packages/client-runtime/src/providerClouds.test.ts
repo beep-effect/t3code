@@ -75,7 +75,7 @@ describe("deriveProviderClouds", () => {
     expect(
       derive(
         server("off", [cursor({ enabled: false }), claude({ status: "disabled" })]),
-        server("none", [cursor({ cloudAccounts: [] })]),
+        server("none", [claude({ cloudAccounts: [] })]),
         server("silent", [claude({ cloudAccounts: undefined })]),
       ),
     ).toEqual([]);
@@ -126,13 +126,14 @@ describe("deriveProviderClouds", () => {
     expect(cloud?.statusShared).toBe(false);
   });
 
-  it("reads servers that predate cloud accounts, merging them only by email", () => {
+  it("reads servers that predate cloud accounts or name none, merging them only by email", () => {
     const old = { cloudAccounts: undefined };
     const clouds = derive(
       server("new", [cursor()]),
       server("old", [cursor(old)]),
       server("nameless-1", [cursor({ ...old, auth: { status: "unauthenticated" } })]),
-      server("nameless-2", [cursor({ ...old, auth: { status: "unauthenticated" } })]),
+      // Another key than the one whose account it read, with a check that has not named its own.
+      server("nameless-2", [cursor({ cloudAccounts: [], auth: { status: "unauthenticated" } })]),
     );
     expect(clouds.map(({ label, reach }) => [label, reach.length])).toEqual([
       ["Cursor Cloud", 1],

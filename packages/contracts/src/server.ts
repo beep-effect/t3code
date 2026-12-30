@@ -333,7 +333,7 @@ export const ServerProvider = Schema.Struct({
   remoteWorkspace: Schema.optional(Schema.Boolean),
   /**
    * Subscriptions whose hosted agents this instance can start. Absent means not reported, which an
-   * unreadable list also decodes to; empty means it has none.
+   * unreadable list also decodes to; empty means it names none, whatever an earlier check named.
    */
   cloudAccounts: ForwardCompatibleOptional(
     Schema.Array(ServerProviderCloudAccount).check(Schema.isMaxLength(PROVIDER_CLOUD_ACCOUNTS_MAX)),

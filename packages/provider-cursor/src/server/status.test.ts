@@ -339,6 +339,18 @@ it.effect("Cursor Cloud reports its sign-in as one cloud account, and none it co
     const named = yield* check({ ...user, userEmail: "me@example.com" });
     remember("key", named);
     expect(remember("key", unnamed).cloudAccounts).toEqual(named.cloudAccounts);
-    expect(remember("other-key", unnamed)).not.toHaveProperty("cloudAccounts");
+    // A failed check says no more about whose key it is.
+    const failed = { ...unnamed, status: "error", auth: { status: "unknown" } } as const;
+    expect(remember("key", failed).cloudAccounts).toEqual(named.cloudAccounts);
+    // Signed out, the account is still the last one known. Under another key it is not.
+    expect(remember(undefined, failed)).not.toHaveProperty("cloudAccounts");
+    expect(remember("other-key", failed).cloudAccounts).toEqual([]);
+    expect(remember("other-key", unnamed).cloudAccounts).toEqual([]);
+    // A restarted server holds the account from before, and a first check cannot tell whose key
+    // it runs under, so it leaves that alone.
+    const restarted = makeCursorCloudAccountMemory();
+    expect(restarted("key", failed)).not.toHaveProperty("cloudAccounts");
+    expect(restarted("key", failed)).not.toHaveProperty("cloudAccounts");
+    expect(restarted("other-key", failed).cloudAccounts).toEqual([]);
   }),
 );
