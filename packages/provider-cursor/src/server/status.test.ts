@@ -10,11 +10,14 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
 
 import { buildCursorCapabilitiesFromSdkModel, checkCursorProviderStatus } from "./status.ts";
+import { CursorCloudSettings } from "../cloudSettings.ts";
+import { checkCursorCloudStatus, makeCursorCloudAccountMemory } from "./cloud/status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 import { loadCursorSdk } from "./sdk.ts";
 
 const { CursorSdkError } = loadCursorSdk();
 
+const decodeCursorCloudSettings = Schema.decodeSync(CursorCloudSettings);
 const decodeCursorSettings = Schema.decodeSync(CursorSettingsSchema);
 
 function selectDescriptor(
@@ -312,3 +315,30 @@ describe("checkCursorProviderStatus", () => {
     }),
   );
 });
+
+it.effect("Cursor Cloud reports its sign-in as one cloud account, and none it could not read", () =>
+  Effect.gen(function* () {
+    const check = (user: CursorSdkCatalog.CursorSdkCatalogSnapshot["user"]) =>
+      checkCursorCloudStatus({
+        settings: { ...decodeCursorCloudSettings({}), enabled: true },
+        apiKey: "key",
+        credential: "api-key",
+        environment: {},
+        readCatalog: () => Effect.succeed({ user, models: [sdkParameterizedModel] }),
+      });
+    const user = { apiKeyName: "key", createdAt: "2026-01-01T00:00:00.000Z" };
+    // Two servers must agree on the id however each account was typed.
+    expect((yield* check({ ...user, userEmail: "Me@Example.com" })).cloudAccounts).toEqual([
+      { id: "me@example.com", label: "Me@Example.com" },
+    ]);
+    const unnamed = yield* check(undefined);
+    expect(unnamed).not.toHaveProperty("cloudAccounts");
+
+    // Cursor refused the account lookup but listed models.
+    const remember = makeCursorCloudAccountMemory();
+    const named = yield* check({ ...user, userEmail: "me@example.com" });
+    remember("key", named);
+    expect(remember("key", unnamed).cloudAccounts).toEqual(named.cloudAccounts);
+    expect(remember("other-key", unnamed)).not.toHaveProperty("cloudAccounts");
+  }),
+);

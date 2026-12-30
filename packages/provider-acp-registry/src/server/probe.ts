@@ -11,7 +11,13 @@ import {
   type AcpRegistryUrlAuthAction,
 } from "@t3tools/contracts/acpRegistry";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
+import {
+  PROVIDER_CLOUD_ACCOUNT_TEXT_MAX_LENGTH,
+  PROVIDER_CLOUD_ACCOUNTS_MAX,
+  type ServerProviderCloudAccount,
+  type ServerProviderSkill,
+  type ServerProviderSlashCommand,
+} from "@t3tools/contracts/server";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -368,6 +374,31 @@ export function normalizeAcpRegistryCommands(
   return { slashCommands, skills };
 }
 
+/**
+ * The hosted subscriptions an agent says it fronts, or undefined when it does not say. Only the
+ * agent itself may report that it has none, so a list that cannot be read is neither.
+ */
+export function acpCloudAccounts(
+  initializeResult: Pick<EffectAcpSchema.InitializeResponse, "_meta">,
+): ReadonlyArray<ServerProviderCloudAccount> | "unreadable" | undefined {
+  const reported = initializeResult._meta?.["t3.codes/cloudAccounts"];
+  if (reported === undefined) return undefined;
+  if (!Array.isArray(reported)) return "unreadable";
+  const accounts = new Map<string, ServerProviderCloudAccount>();
+  for (const entry of reported as ReadonlyArray<unknown>) {
+    if (accounts.size === PROVIDER_CLOUD_ACCOUNTS_MAX) break;
+    if (typeof entry !== "object" || entry === null) continue;
+    const { id: rawId, label: rawLabel, signedIn } = entry as Readonly<Record<string, unknown>>;
+    if (typeof rawId !== "string" || typeof rawLabel !== "string") continue;
+    const id = boundedOpaqueValue(rawId, PROVIDER_CLOUD_ACCOUNT_TEXT_MAX_LENGTH);
+    // Trimmed again: the cut can end on a space, which the wire schema rejects.
+    const label = boundedText(rawLabel, PROVIDER_CLOUD_ACCOUNT_TEXT_MAX_LENGTH).trim();
+    if (id === undefined || label === "" || accounts.has(id)) continue;
+    accounts.set(id, { id, label, ...(typeof signedIn === "boolean" ? { signedIn } : {}) });
+  }
+  return reported.length > 0 && accounts.size === 0 ? "unreadable" : [...accounts.values()];
+}
+
 export function acpRegistryProbeResult(
   instanceId: ProviderInstanceId,
   started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -449,6 +480,7 @@ type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
 
 export interface AcpRegistryConfigurationProbeResult {
   readonly supportsAudioInput?: boolean;
+  readonly cloudAccounts?: ReadonlyArray<ServerProviderCloudAccount> | "unreadable";
   readonly probe: AcpRegistryProbeResult;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
@@ -784,7 +816,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           }),
         }),
       );
+      const cloudAccounts = acpCloudAccounts(session.started.initializeResult);
       const result = {
+        ...(cloudAccounts === undefined ? {} : { cloudAccounts }),
         probe: acpRegistryProbeResult(
           input.instanceId,
           session.started,

@@ -52,6 +52,11 @@ export interface ProviderInstance {
   readonly displayName: string | undefined;
   readonly accentColor?: string | undefined;
   readonly enabled: boolean;
+  /**
+   * Set by the instance registry: the same object while a rebuild keeps the agent and credentials,
+   * so what one instance reported about its account still holds for the next.
+   */
+  readonly launchIdentity?: object;
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,

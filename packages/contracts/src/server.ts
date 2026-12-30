@@ -9,6 +9,7 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -294,6 +295,22 @@ export const McpStartupFailure = Schema.Struct({
 });
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 
+export const PROVIDER_CLOUD_ACCOUNTS_MAX = 32;
+export const PROVIDER_CLOUD_ACCOUNT_TEXT_MAX_LENGTH = 256;
+const ProviderCloudAccountText = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(PROVIDER_CLOUD_ACCOUNT_TEXT_MAX_LENGTH),
+);
+
+/** A subscription whose agents run in the vendor's cloud. */
+export const ServerProviderCloudAccount = Schema.Struct({
+  /** The same on every server that offers it. */
+  id: ProviderCloudAccountText,
+  label: ProviderCloudAccountText,
+  /** Whether its own sign-in is usable, from an agent that can tell. */
+  signedIn: Schema.optional(Schema.Boolean),
+});
+export type ServerProviderCloudAccount = typeof ServerProviderCloudAccount.Type;
+
 export const ServerProvider = Schema.Struct({
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
   // Only instanceId is stable enough for provider routing.
@@ -314,6 +331,13 @@ export const ServerProvider = Schema.Struct({
   investigatesCheckout: Schema.optional(Schema.Boolean),
   /** Its agents work in the provider's cloud, on a clone of the pushed branch, not in the project. */
   remoteWorkspace: Schema.optional(Schema.Boolean),
+  /**
+   * Subscriptions whose hosted agents this instance can start. Absent means not reported, which an
+   * unreadable list also decodes to; empty means it has none.
+   */
+  cloudAccounts: ForwardCompatibleOptional(
+    Schema.Array(ServerProviderCloudAccount).check(Schema.isMaxLength(PROVIDER_CLOUD_ACCOUNTS_MAX)),
+  ),
   setup: Schema.optional(
     Schema.Struct({
       canAuthenticate: Schema.Boolean,

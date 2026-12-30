@@ -43,6 +43,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { AgentCloudsSection } from "./AgentCloudsSection.tsx";
 import { SettingsPage } from "./controls.tsx";
 import { runEnvironmentAction, useEnvironmentAccess } from "./environmentActions.ts";
 import { toneColor } from "./EnvironmentHeader.tsx";
@@ -120,6 +121,7 @@ export function EnvironmentsScreen() {
             {others.map(row)}
           </GroupedSection>
         )}
+        <AgentCloudsSection key="agent-clouds" />
         {signedIn ? <AccountSection key="account" /> : null}
         {catalog.entries.size < 2 ? null : (
           <GroupedSection

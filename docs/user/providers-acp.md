@@ -30,6 +30,29 @@ Credentials stay in the agent's own store; changing a shared login stops running
 - **Native sessions**: When supported by the agent, select it in **Settings → Providers**, choose a project, and select **List sessions** to import existing sessions into T3 Code threads. On mobile, open the agent in **Settings → Providers** and tap **Native sessions**.
 - **Text generation**: Select an ACP model in **Settings → Threads → Text generation model** to generate titles, commit messages, and PR descriptions.
 
+## Declare cloud accounts
+
+This is for authors of an ACP agent whose work runs in a vendor's cloud. List the subscriptions it can start agents on in the `_meta` of its `initialize` result, and T3 Code shows each one as its own cloud under **Settings → Environments**:
+
+```json
+{
+  "protocolVersion": 1,
+  "_meta": {
+    "t3.codes/cloudAccounts": [
+      { "id": "acct_123", "label": "Work", "signedIn": true },
+      { "id": "acct_456", "label": "Personal", "signedIn": false }
+    ]
+  }
+}
+```
+
+- `id` must be the same on every server, so T3 Code can tell that two servers offer the same subscription. It is limited to 256 characters.
+- `label` is the name people see.
+- `signedIn` is optional: `true` when this account's sign-in works, `false` when it needs a new one. Without it, T3 Code shows the agent's own state for every account it lists.
+- T3 Code reads up to 32 accounts. Send an empty list when there are none. Leave the key out when the agent cannot tell, and T3 Code shows no clouds for it.
+
+A second server shows the same clouds only if the agent is also set up there, under the same provider instance ID.
+
 ## Permissions and terminals
 
 Registry agents enforce their own sandbox and approval rules (switchable via their mode picker in model options). When an agent asks for approval, T3 Code answers according to the thread's [permission mode](./permission-modes.md):

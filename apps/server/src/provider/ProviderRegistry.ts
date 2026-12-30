@@ -333,6 +333,18 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
   return isPendingAntigravityAuthentication || isPendingInitialProbe || isIncompleteInstalledProbe;
 };
 
+/**
+ * Whether a check that names no cloud accounts left them unread. Cursor Cloud signs in only at the
+ * end of a check, so one that did has read them even when it warns of no models.
+ */
+const shouldRetainMissingCloudAccounts = (provider: ServerProvider): boolean =>
+  shouldRetainMissingProviderModels(provider) &&
+  !(
+    provider.driver === ProviderDriverKind.make("cursorCloud") &&
+    provider.installed &&
+    provider.auth.status === "authenticated"
+  );
+
 const shouldRetainMissingOpenCodeMetadata = (provider: ServerProvider): boolean =>
   provider.driver === ProviderDriverKind.make("opencode") &&
   shouldRetainMissingProviderModels(provider);
@@ -492,6 +504,12 @@ export const mergeProviderSnapshot = (
     ...(nextProvider.workspaceRescannedAt === undefined &&
     previousProvider.workspaceRescannedAt !== undefined
       ? { workspaceRescannedAt: previousProvider.workspaceRescannedAt }
+      : {}),
+    // A check that did not finish says nothing about them, and dropping them would read as "none".
+    ...(nextProvider.cloudAccounts === undefined &&
+    previousProvider.cloudAccounts !== undefined &&
+    shouldRetainMissingCloudAccounts(nextProvider)
+      ? { cloudAccounts: previousProvider.cloudAccounts }
       : {}),
     ...(shouldRetainMissingOpenCodeMetadata(nextProvider)
       ? {
@@ -1245,7 +1263,15 @@ export const layer = Layer.effect(
               const providers = previousProviders.map((provider) => {
                 if (!rebuiltInstanceIds.has(provider.instanceId)) return provider;
                 const { workspaceSnapshots: _workspaceSnapshots, ...machineSnapshot } = provider;
-                return machineSnapshot;
+                if (
+                  previousSubs.get(provider.instanceId)?.launchIdentity ===
+                  nextByInstance.get(provider.instanceId)?.launchIdentity
+                ) {
+                  return machineSnapshot;
+                }
+                // Another agent or credential: a failed first check must not keep these.
+                const { cloudAccounts: _cloudAccounts, ...launchSnapshot } = machineSnapshot;
+                return launchSnapshot;
               });
               return [[previousProviders, providers] as const, providers];
             },

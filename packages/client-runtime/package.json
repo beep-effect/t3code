@@ -123,6 +123,7 @@
     "./environment-access": "./src/environmentAccess.ts",
     "./qr-code-path": "./src/qrCodePath.ts",
     "./environments-map": "./src/environmentsMap.ts",
+    "./provider-clouds": "./src/providerClouds.ts",
     "./link-batch": "./src/linkBatch.ts",
     "./cloud-environment-presentation": "./src/cloudEnvironmentPresentation.ts",
     "./refresh-providers": "./src/refreshProviders.ts",

@@ -90,6 +90,29 @@ function catalogFailureMessage(error: CursorSdkCatalogError, credential: CursorC
     : "Could not load Cursor's models. Check server logs for details.";
 }
 
+/**
+ * Cursor can list models while it refuses the account lookup, which says nothing about whose key
+ * it is. So a check that names no account keeps the one last read for the same key.
+ */
+export function makeCursorCloudAccountMemory() {
+  let known:
+    | {
+        readonly apiKey: string;
+        readonly cloudAccounts: NonNullable<ServerProviderDraft["cloudAccounts"]>;
+      }
+    | undefined;
+  return (apiKey: string | undefined, provider: ServerProviderDraft): ServerProviderDraft => {
+    if (apiKey === undefined || provider.auth.status !== "authenticated") return provider;
+    if (provider.cloudAccounts !== undefined) {
+      known = { apiKey, cloudAccounts: provider.cloudAccounts };
+      return provider;
+    }
+    return known?.apiKey === apiKey
+      ? { ...provider, cloudAccounts: known.cloudAccounts }
+      : provider;
+  };
+}
+
 export const checkCursorCloudStatus = Effect.fn("CursorCloudStatus.check")(function* (input: {
   readonly settings: CursorCloudSettings;
   readonly apiKey: string | undefined;
@@ -140,7 +163,7 @@ export const checkCursorCloudStatus = Effect.fn("CursorCloudStatus.check")(funct
   const { user, models, endpoint } = result.success.value;
   const email = user?.userEmail?.trim();
   const discoveredModels = buildCursorDiscoveredModelsFromSdk(models);
-  return snapshotWith(
+  const snapshot = snapshotWith(
     settings,
     checkedAt,
     {
@@ -156,4 +179,7 @@ export const checkCursorCloudStatus = Effect.fn("CursorCloudStatus.check")(funct
     },
     discoveredModels,
   );
+  return email
+    ? { ...snapshot, cloudAccounts: [{ id: email.toLowerCase(), label: email }] }
+    : snapshot;
 });

@@ -33,7 +33,7 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { acpCloudAccounts, normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -577,6 +577,56 @@ describe("acpRegistryEnrichmentCache", () => {
   });
 });
 
+describe("acpCloudAccounts", () => {
+  const read = (reported: Schema.Json) =>
+    acpCloudAccounts({ _meta: { "t3.codes/cloudAccounts": reported } });
+  const work = { id: "acct-1", label: "Work" };
+
+  it("reads what the agent lists, and drops entries it cannot use", () => {
+    expect(read([work, { id: "acct-2", label: " Home " }])).toEqual([
+      work,
+      { id: "acct-2", label: "Home" },
+    ]);
+    expect(
+      read([
+        null,
+        "acct",
+        { id: "", label: "Empty" },
+        { id: "acct-3" },
+        { id: 4, label: "Number" },
+        { id: "x".repeat(257), label: "Too long" },
+        work,
+        { id: work.id, label: "Duplicate" },
+      ]),
+    ).toEqual([work]);
+    expect(read(Array.from({ length: 40 }, (_, n) => ({ id: `a${n}`, label: "A" })))).toHaveLength(
+      32,
+    );
+  });
+
+  it("tells an agent with none from one that does not say", () => {
+    expect(read([])).toEqual([]);
+    expect(acpCloudAccounts({})).toBeUndefined();
+    expect(acpCloudAccounts({ _meta: null })).toBeUndefined();
+    expect(read({ id: "acct-1", label: "Work" })).toBe("unreadable");
+    expect(read([{ id: 4 }])).toBe("unreadable");
+  });
+
+  it("keeps an account whose sign-in state it cannot read", () => {
+    expect(
+      read([
+        { ...work, signedIn: true },
+        { id: "acct-2", label: "Home", signedIn: false },
+        { id: "acct-3", label: "Old", signedIn: "yes" },
+      ]),
+    ).toEqual([
+      { ...work, signedIn: true },
+      { id: "acct-2", label: "Home", signedIn: false },
+      { id: "acct-3", label: "Old" },
+    ]);
+  });
+});
+
 const fakeAgentSource = `
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -587,7 +637,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize") {
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" }, _meta: { "t3.codes/cloudAccounts": JSON.parse(readFileSync(process.argv[2], "utf8")).includes("new-model") ? [{ id: 1, label: "Work" }] : [{ id: "acct-1", label: "Work" }] } },
     });
   } else if (method === "session/new") {
     const modelIds = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -750,6 +800,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       );
       yield* instance.snapshot.refresh;
       yield* Fiber.join(probed);
+      expect((yield* instance.snapshot.getSnapshot).cloudAccounts).toEqual([
+        { id: "acct-1", label: "Work" },
+      ]);
       yield* coordinator.publishLiveConfiguration(
         identity.instanceId,
         normalizeAcpRegistryLiveConfiguration([], undefined, {
@@ -768,6 +821,22 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* instance.invalidateCaches ?? Effect.void;
       yield* instance.snapshot.refresh;
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
+      // This time the agent's list was malformed.
+      expect((yield* instance.snapshot.getSnapshot).cloudAccounts).toEqual([
+        { id: "acct-1", label: "Work" },
+      ]);
+
+      // A changed sign-in owes nothing to a list read under the last one.
+      const signedOut = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter(
+          (snapshot) => snapshot.status === "ready" && snapshot.nativeSessions !== undefined,
+        ),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* instance.auth?.invalidate ?? Effect.void;
+      const after = yield* Fiber.join(signedOut);
+      expect(Option.getOrThrow(after).cloudAccounts).toBeUndefined();
     }),
   );
 

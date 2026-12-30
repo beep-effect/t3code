@@ -36,11 +36,14 @@ import {
   fleetNameMatches,
   fleetSummary,
   fleetTwoWayLinks,
+  fleetEnvironmentNodeId,
   isLinkEdge,
+  isReachEdge,
   linkNeedsAttention,
   linkTroubleRank,
 } from "@t3tools/client-runtime/environments-map";
 import { useForgetPeerLink } from "./LinkedEnvironmentsSettings";
+import { CloudDetails } from "./AgentClouds";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
 type GT = ReturnType<typeof useGT>;
@@ -411,7 +414,7 @@ function StackDetails({
   );
   const members = stack.memberIds.flatMap((id): StackMember[] => {
     const node = nodeById.get(id);
-    if (node === undefined || node.kind === "client") return [];
+    if (node === undefined || node.kind === "client" || node.kind === "cloud") return [];
     if (node.kind === "target") {
       const into = incoming.get(id) ?? [];
       const worst = into.toSorted(
@@ -713,6 +716,17 @@ function NodeDetails({
         <p className="text-muted-foreground">
           {gt`Each line from here is a saved route to an environment.`}
         </p>
+      </div>
+    );
+  }
+  if (node.kind === "cloud") {
+    return (
+      <div className={SECTION}>
+        <CloudDetails
+          cloud={node.cloud}
+          reach={graph.edges.filter(isReachEdge).filter((edge) => edge.to === node.id)}
+          labelOf={(environmentId) => labelOf(fleetEnvironmentNodeId(environmentId))}
+        />
       </div>
     );
   }

@@ -106,6 +106,25 @@ function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): bool
   );
 }
 
+/** Whether a rebuilt instance runs the same agent with the same credentials. */
+function sameLaunch(previous: LiveEntry, entry: ProviderInstanceConfig, secrets: InstanceSecrets) {
+  const launch = ({
+    enabled: _enabled,
+    usageAccess: _usageAccess,
+    config,
+    ...rest
+  }: ProviderInstanceConfig): ProviderInstanceConfig => {
+    if (config === null || typeof config !== "object" || Array.isArray(config)) {
+      return { ...rest, config };
+    }
+    const { enabled: _configEnabled, ...launchConfig } = config as Record<string, unknown>;
+    return { ...rest, config: launchConfig };
+  };
+  return (
+    catalogOnly(launch(previous.entry), launch(entry)) && Equal.equals(previous.secrets, secrets)
+  );
+}
+
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
 const withLivePresentation = (
@@ -297,6 +316,8 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   readonly entry: ProviderInstanceConfig;
   readonly deferSecrets: boolean;
   readonly carriedSecrets?: InstanceSecrets | undefined;
+  /** The live entry this one replaces. */
+  readonly previous?: LiveEntry | undefined;
 }): Effect.fn.Return<
   | { readonly kind: "live"; readonly live: LiveEntry }
   | {
@@ -470,6 +491,10 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const { instance, setPresentation } = withLivePresentation(
     {
       ...created,
+      launchIdentity:
+        input.previous !== undefined && sameLaunch(input.previous, entry, secrets)
+          ? (input.previous.instance.launchIdentity ?? {})
+          : {},
       orchestrationAdapter: {
         ...created.orchestrationAdapter,
         retired: Deferred.await(retired),
@@ -651,6 +676,7 @@ const makeReconcile = <R>(input: {
           entry,
           deferSecrets,
           carriedSecrets: carried.get(instanceId),
+          previous: existing,
         });
         if (result.kind === "live") {
           builtEntries.set(instanceId, result.live);
