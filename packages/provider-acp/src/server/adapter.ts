@@ -3184,6 +3184,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           EffectAcpSchema.SessionUpdate,
           { sessionUpdate: "state_update" }
         > | null = null;
+        let settledAgentWork: Extract<
+          EffectAcpSchema.SessionUpdate,
+          { sessionUpdate: "state_update" }
+        > | null = null;
         // The root's last `state_update` background snapshot; null while the agent reports none.
         let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
         // The root's last reportForegroundWork state; undefined until the agent reports one.
@@ -6481,6 +6485,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
             }
             if (context !== null) yield* syncNativeChildren(context);
+            else if (
+              root !== null &&
+              child.parentSessionId === root &&
+              child.subagent === undefined &&
+              child.delegationId !== null
+            )
+              // Only an open turn can make the card of a child announced while the parent is idle.
+              yield* offerContinuationRun(root);
             const owner = nativeChildOwner(event.childSessionId);
             if (owner?.subagent !== undefined && owner.owner !== undefined) {
               const sessionId = owner.subagent.childSessionId;
@@ -11275,6 +11287,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (failure?.code === INVALID_THINKING_SIGNATURE ? "broken" : "reusable");
           context.finalizedStatus = settledStatus;
           context.finalized = true;
+          settledAgentWork = agentWork;
           yield* cancelUnsettledReplyVerification(context);
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
@@ -13215,7 +13228,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
                       discard: true,
                     });
-                    agentWork = liveWork;
+                    // An idle state an earlier turn already settled on is not this run's outcome.
+                    agentWork =
+                      liveWork?.state === "idle" && liveWork === settledAgentWork
+                        ? { ...liveWork, stopReason: "end_turn" }
+                        : liveWork;
                     agentBackgroundWork = liveBackgroundWork;
                     context.workAccepted = true;
                     yield* settleIdleWork(context);
