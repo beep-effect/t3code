@@ -18,7 +18,9 @@ clients read declared capabilities, never provider names.
   ACP agent deviates from or lacks part of the spec, let orchestration degrade through capabilities
   rather than special-casing it here. Dedicated ACP flavors (over `packages/provider-acp`) are
   reserved for first-party drivers that need behavior outside the ACP spec; native
-  `ProviderAdapter` adapters are only for non-ACP protocols.
+  `ProviderAdapter` adapters are only for non-ACP protocols. A namespaced `_meta` key that any agent
+  may send is within the spec, and `t3.codes/cloudAccounts` on the `initialize` result is the allowed
+  way to declare cloud accounts.
 - **Package boundaries.** Providers live in `packages/provider-<name>` (see
   [Pi](../../packages/provider-pi) as reference). Server code imports only
   `@t3tools/provider-core/server/*`, contracts, and shared, reaching host capabilities through
