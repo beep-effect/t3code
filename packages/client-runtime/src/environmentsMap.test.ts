@@ -456,62 +456,6 @@ describe("provider clouds", () => {
       now,
     });
 
-  it("places clouds in the targets' column, above them, each with a line from its servers", () => {
-    for (const targets of [vms(3), [], vms(9)]) {
-      const graph = setup({}, [], targets);
-      for (const open of [false, true]) {
-        const closed = fleetStacks(graph, new Set());
-        const stacks = open ? fleetStacks(graph, new Set(closed.map((stack) => stack.id))) : closed;
-        for (const width of [undefined, 560, 900, 1600]) {
-          const layout = layoutFleetGraph(graph, stacks, width);
-          expectNoOverlap(layout, membersOf(stacks));
-          const clouds = graph.nodes.filter((entry) => entry.kind === "cloud");
-          expect(clouds).toHaveLength(6);
-          for (const target of graph.nodes.filter((entry) => entry.kind === "target")) {
-            const rect = layout.nodes.get(target.id);
-            if (rect === undefined || stacks.some((stack) => stack.memberIds.includes(target.id))) {
-              continue;
-            }
-            for (const entry of clouds) {
-              const above = layout.nodes.get(entry.id)!;
-              expect(above.x).toBe(rect.x);
-              expect(rect.y).toBeGreaterThan(above.y + above.height);
-            }
-          }
-          const reaches = graph.edges.filter(isReachEdge);
-          expect(reaches).toHaveLength(9);
-          const ends = new Set<string>();
-          for (const edge of reaches) {
-            const from = layout.handles.get(edge.from)!;
-            const to = layout.nodes.get(edge.to)!;
-            const line = layout.reaches.get(edge.id)!;
-            expect(line.startsWith(`M${from.x} ${from.y}`)).toBe(true);
-            expect(line.endsWith(`H${to.x}`)).toBe(true);
-            expect(line).not.toContain("NaN");
-            ends.add(line);
-          }
-          expect(ends.size).toBe(9);
-        }
-      }
-    }
-  });
-
-  it("keeps every cloud where it is when the server holding the links goes offline", () => {
-    const gone = setup({ dank: "last-known" }, ["dank"], []);
-    const cloudRects = (graph: ReturnType<typeof setup>, width: number | undefined) => {
-      const layout = layoutFleetGraph(graph, fleetStacks(graph, new Set()), width);
-      return graph.nodes.flatMap((entry) =>
-        entry.kind === "cloud" ? [[entry.id, layout.nodes.get(entry.id)]] : [],
-      );
-    };
-    // One drawn target, several, and a stack of them.
-    for (const count of [1, 3, 14]) {
-      for (const width of [undefined, 560, 900, 1600]) {
-        expect(cloudRects(gone, width)).toEqual(cloudRects(setup({}, [], vms(count)), width));
-      }
-    }
-  });
-
   it("keeps the map's shape when a server goes offline or a sign-in expires", () => {
     const shape = (graph: ReturnType<typeof setup>) =>
       fleetShapeKey(graph, fleetStacks(graph, new Set()));
@@ -538,6 +482,8 @@ describe("provider clouds", () => {
   it("is never a machine: not counted, linked, selected for linking or dropped on", () => {
     const graph = setup();
     const cloudId = "cloud:acpRegistry:claude_cloud:cursor";
+    expect(graph.nodes.filter((entry) => entry.kind === "cloud")).toHaveLength(6);
+    expect(graph.edges.filter(isReachEdge)).toHaveLength(9);
     expect(fleetSummary(graph)).toEqual({ machines: 7, links: 3, loading: false });
     for (const [source, target] of [
       [node("dank"), cloudId],

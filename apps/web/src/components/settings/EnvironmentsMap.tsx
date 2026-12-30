@@ -2137,7 +2137,7 @@ const FleetScene = memo(function FleetScene({
                     {node.label}
                   </span>
                   {node.label === node.cloud.providerName ? null : (
-                    <span className="min-w-0 truncate text-2xs text-muted-foreground">
+                    <span className="min-w-0 truncate text-2xs text-muted-foreground" dir="auto">
                       {node.cloud.providerName}
                     </span>
                   )}
