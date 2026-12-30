@@ -1,5 +1,6 @@
 import {
   autoUpdateTargets,
+  hideNewModelsTargets,
   idleCompactionOptions,
   idleCompactionShortLabel,
   idleCompactionTargets,
@@ -47,6 +48,12 @@ export function ProvidersAdvancedSection({
       separated
       footer={gt`For Claude threads over 200,000 tokens. “Before cache expires” is in beta.`}
     >
+      <ScopedSettingSwitch
+        label={gt`Hide new models by default`}
+        description={gt`Keep newly discovered models hidden until turned on`}
+        targets={hideNewModelsTargets(online)}
+        write={(environment, on) => update(environment, { hideNewModelsByDefault: on })}
+      />
       <ScopedSettingSwitch
         label={gt`Automatic updates`}
         description={gt`While no agent is working`}

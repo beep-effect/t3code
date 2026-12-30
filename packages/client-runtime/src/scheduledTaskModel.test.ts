@@ -130,4 +130,34 @@ describe("scheduledTaskDefaultModel", () => {
     } as unknown as ServerConfig;
     expect(scheduledTaskDefaultModel(beforeRefresh, null)?.model).toBe("gpt-team");
   });
+
+  it("does not fall back to a hidden newly discovered model when hideNewModelsByDefault is enabled", () => {
+    const allNew = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        hideNewModelsByDefault: true,
+        defaultModelSelection: { instanceId: codex, model: "new-default" },
+        providerModelPreferences: {
+          [codex]: { hiddenModels: [], shownModels: [], modelOrder: [] },
+        },
+      },
+      providers: [provider(codex, [{ slug: "new-default", isDefault: true }])],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(allNew, null)).toBeNull();
+
+    const withOneShown = {
+      ...allNew,
+      settings: {
+        ...allNew.settings,
+        providerModelPreferences: {
+          [codex]: { hiddenModels: [], shownModels: ["shown"], modelOrder: [] },
+        },
+      },
+      providers: [provider(codex, [{ slug: "new-default", isDefault: true }, { slug: "shown" }])],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(withOneShown, null)).toEqual({
+      instanceId: codex,
+      model: "shown",
+    });
+  });
 });

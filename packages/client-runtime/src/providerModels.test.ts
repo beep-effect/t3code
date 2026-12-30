@@ -118,4 +118,37 @@ describe("provider models", () => {
       { provider, model: "retained" },
     ]);
   });
+
+  it("treats newly discovered models as hidden when hideNewModelsByDefault is enabled", () => {
+    const lists = {
+      models: [model("shown"), model("new-model"), model("custom-model", true)],
+      hiddenModels: [],
+      shownModels: ["shown"],
+      hideNewModelsByDefault: true,
+      favoriteModels: ["new-model"],
+      modelOrder: [],
+    };
+    const listing = listProviderModels(lists, new Map(), "");
+    expect(listing.rows.map(({ model: { slug }, group, hidden }) => [slug, group, hidden])).toEqual(
+      [
+        ["new-model", "favorite", true],
+        ["shown", "visible", false],
+        ["custom-model", "visible", false],
+      ],
+    );
+    expect(bulkHideModels(listProviderModels(lists, new Map(), ""))).toEqual({
+      hidden: true,
+      slugs: ["shown"],
+    });
+    const allHidden = listProviderModels(
+      { ...lists, shownModels: [], favoriteModels: [] },
+      new Map(),
+      "",
+    );
+    expect(allHidden.allBuiltInHidden).toBe(true);
+    expect(bulkHideModels(allHidden)).toEqual({
+      hidden: false,
+      slugs: ["shown", "new-model"],
+    });
+  });
 });

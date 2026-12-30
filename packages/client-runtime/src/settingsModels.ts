@@ -8,6 +8,7 @@ import {
   type ServerSettings,
   textGeneratorForSelection,
 } from "@t3tools/contracts/settings";
+import { isBuiltInModelSlugHidden } from "@t3tools/shared/listedModels";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as Equal from "effect/Equal";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
@@ -180,9 +181,11 @@ function offersModel(
   const listed = findModel(provider, model);
   if (options.textGeneration === true && listed?.supportsTextGeneration === false) return false;
   if (listed !== undefined && !listed.isCustom) {
-    return (
-      settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(listed.slug) !== true
-    );
+    return !isBuiltInModelSlugHidden({
+      hideNewModelsByDefault: settings.hideNewModelsByDefault,
+      preferences: settings.providerModelPreferences?.[instanceId],
+      slug: listed.slug,
+    });
   }
   // The provider's list can lag behind a removed custom model, so the settings decide.
   const config = settings.providerInstances[instanceId]?.config;

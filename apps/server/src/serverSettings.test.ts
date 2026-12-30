@@ -233,6 +233,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const migrated = yield* service.updateSettings({ migrateModelPreferences: patch });
         assert.deepEqual(migrated.favorites, []);
         assert.deepEqual(migrated.providerModelPreferences, {});
+
+        const activated = yield* service.updateSettings(
+          { hideNewModelsByDefault: true },
+          undefined,
+          {
+            activationProviders: [
+              {
+                instanceId: provider,
+                models: [
+                  { slug: "existing", name: "Existing", isCustom: false, capabilities: null },
+                ],
+              },
+            ],
+          },
+        );
+        assert.equal(activated.hideNewModelsByDefault, true);
+        assert.deepEqual(activated.providerModelPreferences?.[provider], {
+          hiddenModels: [],
+          shownModels: ["existing"],
+          modelOrder: [],
+        });
+
+        const toggled = yield* service.updateSettings({
+          setModelsHidden: [
+            { provider, model: "new-model", hidden: false },
+            { provider, model: "existing", hidden: true },
+          ],
+        });
+        assert.deepEqual(toggled.providerModelPreferences?.[provider], {
+          hiddenModels: ["existing"],
+          shownModels: ["new-model"],
+          modelOrder: [],
+        });
+
+        const persisted = yield* decodeServerSettingsJson(
+          yield* fs.readFileString(config.settingsPath),
+        );
+        assert.equal(persisted.hideNewModelsByDefault, true);
+        assert.deepEqual(persisted.providerModelPreferences?.[provider], {
+          hiddenModels: ["existing"],
+          shownModels: ["new-model"],
+          modelOrder: [],
+        });
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );

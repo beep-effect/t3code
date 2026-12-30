@@ -63,6 +63,21 @@ describe("a model setting over several environments", () => {
     expect(skipped([custom, target("Laptop")], "my-model")).toContain("unavailable on Laptop");
   });
 
+  it("skips targets where a newly discovered model is hidden by default", () => {
+    const optIn = target("Studio", {
+      hideNewModelsByDefault: true,
+      providerModelPreferences: { [claude]: { hiddenModels: [], shownModels: [], modelOrder: [] } },
+    });
+    const shown = target("Studio", {
+      hideNewModelsByDefault: true,
+      providerModelPreferences: {
+        [claude]: { hiddenModels: [], shownModels: ["opus"], modelOrder: [] },
+      },
+    });
+    expect(skipped([target("Laptop"), optIn])).toContain("unavailable on Studio");
+    expect(skipped([target("Laptop"), shown])).toBeNull();
+  });
+
   it("shows one value only when they all have it", () => {
     const chosen = target("Laptop", { defaultModelSelection: selection });
     const describeDefault = (targets: ReadonlyArray<ModelSettingTarget>) =>

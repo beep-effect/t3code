@@ -461,6 +461,7 @@ function settingsSections(input: {
             msg("Config folder"),
             msg("Account folder"),
             msg("Name"),
+            msg("Hide new models by default"),
             msg("Automatic updates"),
             msg("Status checks"),
             msg("Compact idle threads"),

@@ -442,6 +442,7 @@ export const ProviderModelPreferences = Schema.Record(
   ProviderInstanceId,
   Schema.Struct({
     hiddenModels: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+    shownModels: Schema.optionalKey(Schema.Array(Schema.String)),
     modelOrder: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   }),
 );
@@ -1739,6 +1740,8 @@ export const ServerSettings = Schema.Struct({
     ),
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Hide newly discovered provider models from pickers until explicitly enabled. */
+  hideNewModelsByDefault: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   hideTaggedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: guest links for this machine's threads. Off refuses new links and pauses existing ones. */
   guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2542,6 +2545,7 @@ export const ServerSettingsPatch = Schema.Struct({
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
+  hideNewModelsByDefault: Schema.optionalKey(Schema.Boolean),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),

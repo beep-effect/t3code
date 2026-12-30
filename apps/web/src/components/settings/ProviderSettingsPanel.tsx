@@ -373,13 +373,16 @@ export function EnvironmentProviderSettings({
   const modelWrites = outstandingModelWrites(storedModelWrites, settings);
   if (modelWrites !== storedModelWrites) setModelWrites(modelWrites);
   // Shows a change at once and takes it back if it fails, so quick changes build on each other.
-  const modelSettings: Pick<ServerSettings, "favorites" | "providerModelPreferences"> =
-    modelWrites.reduce<ServerSettings>(
-      (applied, { patch }) => applyServerSettingsPatch(applied, patch),
-      settings,
-    );
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const serverProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+  const modelSettings: Pick<
+    ServerSettings,
+    "favorites" | "providerModelPreferences" | "hideNewModelsByDefault"
+  > = modelWrites.reduce<ServerSettings>(
+    (applied, { patch }) =>
+      applyServerSettingsPatch(applied, patch, { activationProviders: serverProviders }),
+    settings,
+  );
   // Hide overrides on older servers that silently ignore providerInstances patches.
   const supportsProjectProviderOverrides = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -705,6 +708,7 @@ export function EnvironmentProviderSettings({
           )
         }
         modelPreferences={modelSettings.providerModelPreferences?.[row.instanceId]}
+        hideNewModelsByDefault={modelSettings.hideNewModelsByDefault}
         favorites={favorites}
         actions={actions}
       />
@@ -820,6 +824,25 @@ export function EnvironmentProviderSettings({
       ) : null}
 
       <SettingsSection {...subsection("providers-advanced")}>
+        <SettingsRow
+          {...searchableSetting("provider-hide-new-models")}
+          settingKeys={["hideNewModelsByDefault"]}
+          description={
+            projectIds.length > 0
+              ? gt`Applies to all projects on this environment. Select All projects to change it.`
+              : gt`Keep newly discovered models hidden from pickers until you turn them on. Currently visible models stay shown.`
+          }
+          control={
+            <Switch
+              checked={modelSettings.hideNewModelsByDefault}
+              disabled={projectIds.length > 0 || !canWriteSettings}
+              onCheckedChange={(checked) => {
+                void updateModelPreferences({ hideNewModelsByDefault: Boolean(checked) });
+              }}
+              aria-label={gt`Hide new models by default`}
+            />
+          }
+        />
         <SettingsRow
           {...searchableSetting("provider-auto-update")}
           settingKeys={["autoUpdateProviders"]}
@@ -971,6 +994,7 @@ function ProviderInstanceEntry({
   projectOverrideDenied,
   projectOverrideDisabled,
   modelPreferences,
+  hideNewModelsByDefault,
   favorites,
   actions,
 }: {
@@ -991,8 +1015,13 @@ function ProviderInstanceEntry({
   readonly projectOverrideDenied: boolean;
   readonly projectOverrideDisabled: boolean;
   readonly modelPreferences:
-    | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
+    | {
+        readonly hiddenModels: ReadonlyArray<string>;
+        readonly shownModels?: ReadonlyArray<string> | undefined;
+        readonly modelOrder: ReadonlyArray<string>;
+      }
     | undefined;
+  readonly hideNewModelsByDefault: boolean;
   readonly favorites: UnifiedSettings["favorites"];
   readonly actions: ProviderInstanceRowActions;
 }) {
@@ -1010,6 +1039,7 @@ function ProviderInstanceEntry({
   const instance = (saves.reply ? saves.reply.instance : explicitInstance) ?? { driver };
   const driverOption = providerClients.get(driver);
   const hiddenModels = modelPreferences?.hiddenModels ?? NO_MODELS;
+  const shownModels = modelPreferences?.shownModels;
   const modelOrder = modelPreferences?.modelOrder ?? NO_MODELS;
   const favoriteModels = Arr.filterMap(favorites, (favorite) =>
     favorite.provider === instanceId ? Result.succeed(favorite.model) : Result.failVoid,
@@ -1167,6 +1197,8 @@ function ProviderInstanceEntry({
       }
       acpProjects={acpProjects}
       hiddenModels={hiddenModels}
+      shownModels={shownModels}
+      hideNewModelsByDefault={hideNewModelsByDefault}
       favoriteModels={favoriteModels}
       modelOrder={modelOrder}
       isUpdateDispatching={isUpdateDispatching}
@@ -1185,16 +1217,15 @@ function ProviderInstanceEntry({
       onAcceptUrlAuth={
         readOnly ? undefined : (action) => actions.acceptUrlAuthentication(instanceId, action)
       }
-      onHiddenModelsChange={(next, affectedModels) => {
-        const hidden = new Set(next);
-        return actions.updateModelPreferences({
+      onSetModelsHidden={(affectedModels, hidden) =>
+        actions.updateModelPreferences({
           setModelsHidden: affectedModels.map((model) => ({
             provider: instanceId,
             model,
-            hidden: hidden.has(model),
+            hidden,
           })),
-        });
-      }}
+        })
+      }
       onToggleFavorite={(model) => {
         void actions.updateModelPreferences({
           setModelFavorites: [

@@ -1387,6 +1387,13 @@ const SETTINGS_ROWS = [
     textGeneratorsOnly: true,
   },
   {
+    id: "provider-hide-new-models",
+    title: msg("Hide new models by default"),
+    to: "/settings/providers",
+    searchTerms: [msg("new models hidden allowlist picker show enable opt in catalog discovery")],
+    providerSettingsOnly: true,
+  },
+  {
     id: "provider-auto-update",
     title: msg("Automatically update provider CLIs"),
     to: "/settings/providers",
@@ -1979,7 +1986,12 @@ const SETTINGS_SUBSECTIONS = {
   },
   "providers-advanced": {
     title: msg("Advanced"),
-    rows: ["provider-auto-update", "provider-health-check-interval", "compact-idle-threads"],
+    rows: [
+      "provider-hide-new-models",
+      "provider-auto-update",
+      "provider-health-check-interval",
+      "compact-idle-threads",
+    ],
   },
   "device-sources": {
     title: msg("Device sources"),

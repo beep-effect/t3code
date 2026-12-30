@@ -14,6 +14,7 @@ import {
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -376,10 +377,37 @@ describe("server model preferences", () => {
     expect(decodeServerSettings({})).toMatchObject({
       favorites: null,
       providerModelPreferences: null,
+      hideNewModelsByDefault: false,
     });
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+
+  it("decodes legacy preferences without shownModels and round-trips shownModels and hideNewModelsByDefault", () => {
+    const provider = ProviderInstanceId.make("codex");
+    const legacy = decodeServerSettings({
+      providerModelPreferences: { [provider]: { hiddenModels: ["old"], modelOrder: ["kept"] } },
+    });
+    expect(legacy.hideNewModelsByDefault).toBe(false);
+    expect(legacy.providerModelPreferences?.[provider]).toEqual({
+      hiddenModels: ["old"],
+      modelOrder: ["kept"],
+    });
+    const optIn = {
+      hideNewModelsByDefault: true,
+      providerModelPreferences: {
+        [provider]: { hiddenModels: ["old"], shownModels: ["kept"], modelOrder: ["kept"] },
+      },
+    };
+    const decoded = decodeServerSettings(optIn);
+    expect(encodeServerSettings(decoded)).toMatchObject(optIn);
+    expect(decodeServerSettingsPatch({ hideNewModelsByDefault: true })).toEqual({
+      hideNewModelsByDefault: true,
+    });
+    expect(requiredScopesForServerSettingsPatch({ hideNewModelsByDefault: true })).toEqual([
+      "settings:write",
+    ]);
   });
 });
 

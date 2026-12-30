@@ -447,6 +447,34 @@ describe("synchronized mobile model visibility", () => {
     });
   });
 
+  it("hides newly discovered models when hideNewModelsByDefault is enabled and isolates reused IDs", () => {
+    const optIn = {
+      ...config,
+      settings: {
+        ...config.settings,
+        hideNewModelsByDefault: true,
+        providerModelPreferences: {
+          [provider]: { hiddenModels: [], shownModels: ["first"], modelOrder: [] },
+          [other]: { hiddenModels: [], shownModels: [], modelOrder: [] },
+        },
+      },
+    } as unknown as ServerConfig;
+
+    const options = buildModelOptions(optIn, null, undefined, null);
+    expect(
+      options.filter((option) => option.providerKey === provider).map((option) => option.slug),
+    ).toEqual(["first", "custom"]);
+    expect(
+      options.filter((option) => option.providerKey === other).map((option) => option.slug),
+    ).toEqual(["custom"]);
+    expect(
+      resolveSelectableModelSelection(optIn, { instanceId: provider, model: "second" }, null),
+    ).toBeNull();
+    expect(
+      resolveSelectableModelSelection(optIn, { instanceId: provider, model: "first" }, null),
+    ).toEqual({ instanceId: provider, model: "first" });
+  });
+
   describe("managed provider policy", () => {
     const config = {
       providers: [

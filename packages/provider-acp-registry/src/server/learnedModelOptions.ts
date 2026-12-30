@@ -2,6 +2,7 @@ import { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import { isBuiltInModelSlugHidden } from "@t3tools/shared/listedModels";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -190,12 +191,13 @@ export function withAcpRegistryLearnedModelOptions(
  */
 export function acpRegistryModelsToDiscover(input: {
   readonly provider: Pick<ServerProvider, "instanceId" | "models">;
-  readonly settings: Pick<ServerSettings, "favorites" | "providerModelPreferences">;
+  readonly settings: Pick<ServerSettings, "favorites" | "providerModelPreferences"> & {
+    readonly hideNewModelsByDefault?: boolean | undefined;
+  };
   readonly learned: AcpRegistryLearnedModelOptions;
 }): ReadonlyArray<string> {
   const { provider, settings, learned } = input;
   const preferences = settings.providerModelPreferences?.[provider.instanceId];
-  const hidden = new Set(preferences?.hiddenModels ?? []);
   const rank = (slugs: ReadonlyArray<string>) =>
     new Map(slugs.map((slug, index) => [slug, index] as const));
   const favoriteRank = rank(
@@ -212,7 +214,11 @@ export function acpRegistryModelsToDiscover(input: {
       (model) =>
         !model.isCustom &&
         model.isDefault !== true &&
-        !hidden.has(model.slug) &&
+        !isBuiltInModelSlugHidden({
+          hideNewModelsByDefault: settings.hideNewModelsByDefault,
+          preferences,
+          slug: model.slug,
+        }) &&
         !learned.has(model.slug) &&
         !(model.capabilities?.optionDescriptors ?? []).some(
           (option) => option.type === "select" && option.role === "reasoning",

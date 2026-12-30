@@ -146,7 +146,7 @@ function shouldOfferModelPickerSetup(
     (!isProviderInstancePickerReady(entry) ||
       !entry.installed ||
       entry.snapshot.auth.status === "unauthenticated" ||
-      !options.some((option) => !option.isUnavailable))
+      (entry.models.length === 0 && !options.some((option) => !option.isUnavailable)))
   );
 }
 

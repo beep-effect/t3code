@@ -7973,6 +7973,8 @@
   "d732f806391636c1": "Importera",
   "7328ef5a5167c6e2": "Avancerat",
   "85a695899f0fee37": "För Claude-trådar över 200 000 tokens. ”Innan cachen går ut” är i beta.",
+  "51ee0a5da8241722": "Dölj nya modeller som standard",
+  "39d70f9f81f2f3db": "Håll nyupptäckta modeller dolda tills de aktiveras",
   "488894c9b68517b1": "Automatiska uppdateringar",
   "0636e5ba7d87a000": "När ingen agent arbetar",
   "47df001126c2c3d8": "Statuskontroller",

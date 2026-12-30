@@ -5,6 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
+import { toastManager } from "../ui/toast";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
@@ -21,7 +22,7 @@ function section(props: Partial<ComponentProps<typeof ProviderModelsSection>>) {
       favoriteModels={[]}
       modelOrder={[]}
       onChange={async () => true}
-      onHiddenModelsChange={() => {}}
+      onSetModelsHidden={() => {}}
       onFavoriteModelsChange={() => {}}
       onToggleFavorite={() => {}}
       onModelOrderChange={() => {}}
@@ -85,4 +86,33 @@ it("names the custom model field and links its error for screen readers", async 
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a model ID.");
   await expect.element(input).toHaveAttribute("aria-invalid", "true");
   await expect.element(input).toHaveAccessibleDescription("Enter a model ID.");
+});
+
+it("lists newly discovered models under Hidden from picker and toggles/undoes them when hideNewModelsByDefault is enabled", async () => {
+  const onSetModelsHidden = vi.fn(async () => true);
+  using notify = vi.spyOn(toastManager, "add").mockReturnValue("toast-1");
+  await using screen = await render(
+    section({
+      hideNewModelsByDefault: true,
+      shownModels: ["existing-model"],
+      models: [
+        { slug: "existing-model", name: "Existing Model", isCustom: false, capabilities: null },
+        { slug: "new-model", name: "New Model", isCustom: false, capabilities: null },
+      ],
+      onSetModelsHidden,
+    }),
+  );
+
+  await expect.element(screen.getByText("Hidden from picker")).toBeVisible();
+  await userEvent.click(screen.getByRole("switch", { name: "Show New Model in the model picker" }));
+  expect(onSetModelsHidden).toHaveBeenCalledWith(["new-model"], false);
+
+  await userEvent.click(screen.getByRole("button", { name: "Hide all" }));
+  expect(onSetModelsHidden).toHaveBeenCalledWith(["existing-model"], true);
+  const toastCall = notify.mock.calls.at(-1)?.[0];
+  expect(toastCall?.actionProps?.children).toBe("Undo");
+  await act(() => {
+    toastCall?.actionProps?.onClick?.({} as never);
+  });
+  expect(onSetModelsHidden).toHaveBeenLastCalledWith(["existing-model"], false);
 });

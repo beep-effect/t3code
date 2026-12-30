@@ -204,6 +204,7 @@ const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
 function panel(options?: {
   readonly readOnly?: boolean;
   readonly openInstanceId?: ProviderInstanceId;
+  readonly projectIds?: ReadonlyArray<never>;
 }) {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -212,6 +213,7 @@ function panel(options?: {
           environmentId={environmentId}
           environmentLabel="Remote device"
           {...(options?.readOnly === undefined ? {} : { readOnly: options.readOnly })}
+          {...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds })}
           openInstanceId={options?.openInstanceId}
           onOpenInstance={state.openInstance}
         />
@@ -491,6 +493,22 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await userEvent.click(page.getByRole("switch", { name: "Automatically update provider CLIs" }));
 
     expect(state.updateSettings).toHaveBeenCalledWith({ autoUpdateProviders: true });
+  });
+
+  it("saves hideNewModelsByDefault through model preferences and disables it when project-scoped", async () => {
+    await setup();
+    state.updateModelPreferences.mockResolvedValue({ _tag: "Success" });
+    await using screen = await render(panel());
+    const toggle = page.getByRole("switch", { name: "Hide new models by default" });
+    await expect.element(toggle).toBeEnabled();
+    await userEvent.click(toggle);
+    expect(state.updateModelPreferences).toHaveBeenCalledWith({ hideNewModelsByDefault: true });
+
+    await screen.unmount();
+    await using _scoped = await render(panel({ projectIds: ["project-1" as never] }));
+    await expect
+      .element(page.getByRole("switch", { name: "Hide new models by default" }))
+      .toBeDisabled();
   });
 
   it("records the latest server checkedAt on refresh completion after a concurrent provider push", async () => {

@@ -105,7 +105,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { isBuiltInModelSlugHidden, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -398,16 +398,28 @@ const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent
 const LISTED_MODEL_LIMIT = 8;
 
 type ModelPreferences =
-  | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
+  | {
+      readonly hiddenModels: ReadonlyArray<string>;
+      readonly shownModels?: ReadonlyArray<string> | undefined;
+      readonly modelOrder: ReadonlyArray<string>;
+    }
   | undefined;
 
 /** The models the user has not hidden, in their chosen order. */
-function visibleModels(provider: ServerProvider, preferences: ModelPreferences) {
+function visibleModels(
+  provider: ServerProvider,
+  preferences: ModelPreferences,
+  hideNewModelsByDefault = false,
+) {
   const order = preferences?.modelOrder ?? [];
   const rank = new Map(order.map((slug, index) => [slug, index]));
   const rankOf = (model: ServerProviderModel) => rank.get(model.slug) ?? order.length;
   return provider.models
-    .filter((model) => model.isCustom || !preferences?.hiddenModels?.includes(model.slug))
+    .filter(
+      (model) =>
+        model.isCustom ||
+        !isBuiltInModelSlugHidden({ hideNewModelsByDefault, preferences, slug: model.slug }),
+    )
     .toSorted((a, b) => rankOf(a) - rankOf(b));
 }
 
@@ -418,10 +430,11 @@ function visibleModels(provider: ServerProvider, preferences: ModelPreferences) 
 function listCapabilityModels(input: {
   readonly provider: ServerProvider;
   readonly preferences: ModelPreferences;
+  readonly hideNewModelsByDefault?: boolean | undefined;
   readonly isPinned: (model: ServerProviderModel) => boolean;
   readonly searchTerms: ReadonlyArray<string>;
 }) {
-  const visible = visibleModels(input.provider, input.preferences);
+  const visible = visibleModels(input.provider, input.preferences, input.hideNewModelsByDefault);
   const { instanceId, driver, displayName } = input.provider;
   const providerText = foldSearchText(`${instanceId} ${driver} ${displayName ?? ""}`);
   // Whole ids like "codex-work" and their parts both name the provider.
@@ -2319,9 +2332,10 @@ const make = Effect.gen(function* () {
     const models = visibleModels(
       provider,
       settings.providerModelPreferences?.[provider.instanceId],
+      settings.hideNewModelsByDefault,
     );
-    return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
-      ?.slug;
+    const fallback = settings.hideNewModelsByDefault ? undefined : provider.models[0];
+    return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? fallback)?.slug;
   });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
@@ -3709,6 +3723,7 @@ const make = Effect.gen(function* () {
           const { listed, omitted } = listCapabilityModels({
             provider,
             preferences: settings.providerModelPreferences?.[provider.instanceId],
+            hideNewModelsByDefault: settings.hideNewModelsByDefault,
             searchTerms,
             isPinned: (model) =>
               model.isCustom ||
