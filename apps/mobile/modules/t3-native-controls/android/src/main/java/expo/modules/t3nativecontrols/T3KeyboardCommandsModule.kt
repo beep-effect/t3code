@@ -101,7 +101,7 @@ private val CTRL_SHIFT_COMMANDS = mapOf(
   KeyEvent.KEYCODE_RIGHT_BRACKET to "thread.next"
 )
 
-// withAndroidSPenRemoteActions registers these chords as S Pen gestures, so change both together.
+// withAndroidSPenRemoteActions registers all of these but O as S Pen gestures, so change both together.
 private val CTRL_ALT_COMMANDS = mapOf(
   KeyEvent.KEYCODE_S to "composer.dictateAndSend",
   KeyEvent.KEYCODE_D to "thread.settle",
@@ -109,7 +109,8 @@ private val CTRL_ALT_COMMANDS = mapOf(
   KeyEvent.KEYCODE_DPAD_RIGHT to "thread.next",
   KeyEvent.KEYCODE_DPAD_UP to "project.previous",
   KeyEvent.KEYCODE_DPAD_DOWN to "project.next",
-  KeyEvent.KEYCODE_N to "newTask"
+  KeyEvent.KEYCODE_N to "newTask",
+  KeyEvent.KEYCODE_O to "arrangeThreads"
 )
 
 /**

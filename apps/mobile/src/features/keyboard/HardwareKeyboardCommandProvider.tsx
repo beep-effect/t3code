@@ -25,6 +25,7 @@ import {
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import { useQuietThreadShell, useThreadWorksRemotely } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { environmentThreadShells } from "../../state/threads";
 import { useThreadListActions } from "../home/useThreadListActions";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
@@ -125,6 +126,7 @@ export function HardwareKeyboardCommandProvider({
     // Android captures keys ahead of the terminal, where Ctrl+N is the shell's own.
     if (Platform.OS !== "android" || !terminalOpen) commands.add("newTask");
     commands.add("commandPalette");
+    commands.add("arrangeThreads");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
       for (const command of commands) {
         if (command.startsWith("thread.jump.")) commands.delete(command);
@@ -179,6 +181,10 @@ export function HardwareKeyboardCommandProvider({
         return;
       }
 
+      if (command === "arrangeThreads") {
+        appAtomRegistry.set(threadArrangementOpenAtom, true);
+        return;
+      }
       if (command === "newTask") {
         navigation.dispatch(selectWorkspaceDetail({ name: "Thread", params: { draft: {} } }));
         return;

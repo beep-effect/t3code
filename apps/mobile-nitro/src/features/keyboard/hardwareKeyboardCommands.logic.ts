@@ -24,6 +24,7 @@ export type HardwareKeyboardCommand =
   | "toggleSidebar"
   | "toggleInspector"
   | "cycleHost"
+  | "arrangeThreads"
   | "composer.dictateAndSend"
   | "thread.settle"
   | "thread.previous"

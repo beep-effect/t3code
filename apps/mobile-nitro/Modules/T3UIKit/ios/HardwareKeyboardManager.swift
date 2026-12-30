@@ -79,6 +79,7 @@ public final class T3HardwareKeyboardManager {
     add("toggleSidebar", "\\", .command, "Toggle Sidebar")
     add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
+    add("arrangeThreads", "o", [.command, .alternate], "Arrange Threads")
     add("composer.dictateAndSend", "s", [.command, .alternate], "Dictate and Send")
     add("thread.settle", "s", [.command, .shift], "Settle Thread")
     add("thread.previous", "[", [.command, .shift], "Previous Thread")

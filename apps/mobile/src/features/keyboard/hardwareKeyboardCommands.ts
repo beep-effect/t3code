@@ -32,6 +32,7 @@ export type HardwareKeyboardCommand =
   | "copyThreadReference"
   | "toggleSidebar"
   | "cycleHost"
+  | "arrangeThreads"
   | "composer.dictateAndSend"
   | "thread.settle"
   | ThreadStepCommand

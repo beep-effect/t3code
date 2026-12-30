@@ -59,6 +59,7 @@ public final class T3KeyboardCommandsView: ExpoView {
       ),
       enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
       enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
+      enabledCommand("arrangeThreads", input: "o", modifiers: [.command, .alternate], action: #selector(arrangeThreads), title: "Arrange Threads"),
     ].compactMap { $0 }
     commands += penCommands
     if isPad {
@@ -199,6 +200,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func copyThreadReference() { emit("copyThreadReference") }
   @objc private func handleToggleSidebar() { emit("toggleSidebar") }
   @objc private func cycleHost() { emit("cycleHost") }
+  @objc private func arrangeThreads() { emit("arrangeThreads") }
   @objc private func dictateAndSend() { emit("composer.dictateAndSend") }
   @objc private func settleThread() { emit("thread.settle") }
   @objc private func previousThread() { emit("thread.previous") }

@@ -14,6 +14,7 @@ import {
   openAppLink,
   openNewChatWithDraft,
   openTabDetail,
+  openThreadArrangement,
   toggleActiveInspector,
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
@@ -21,7 +22,7 @@ import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, threadWorksRemotelyAtom } from "../../state/threads.ts";
-import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
+import { copyText, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import { settleThread, unsettleThread } from "../home/threadListActions.ts";
 import {
   adjacentProjectThread,
@@ -108,6 +109,7 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
+    commands.add("arrangeThreads");
     commands.add("thread.previous");
     commands.add("thread.next");
     commands.add("project.previous");
@@ -189,19 +191,24 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
         copyText(copyTarget.value);
-        showToast({
+        const dismiss = showToast({
           message: copyTarget.successTitle,
           actionTitle: "",
           onAction: () => {},
           onDismiss: () => {},
         });
-        setTimeout(() => hideToast(), 2_500);
+        setTimeout(dismiss, 2_500);
         return;
       }
 
       if (command === "newTask") {
         beginNewChat();
         openNewChatWithDraft();
+        return;
+      }
+
+      if (command === "arrangeThreads") {
+        openThreadArrangement();
         return;
       }
 

@@ -191,6 +191,7 @@ import {
   boundProviderEventForLogging,
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import {
@@ -3201,6 +3202,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             backgroundCompaction: boolean;
             hasT3Mcp: boolean;
             toolsFingerprint: string;
+            loadId: string;
           }
         >();
         // By native thread. Startup reports can arrive while its load request is still open.
@@ -3220,11 +3222,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           server;
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
+        // Codex allocates the native ID after start/fork, too late to put it in the environment.
+        let loadSequence = 0;
+        const withListenerOwner = (
+          params: ReturnType<typeof codexThreadRuntimeParams>,
+          loadId: string,
+        ) => ({
+          ...params,
+          config: {
+            ...params.config,
+            [`shell_environment_policy.set.${LISTENER_OWNER_ENV}`]: listenerOwner(
+              input.providerSessionId,
+              loadId,
+            ),
+          },
+        });
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
           config: Readonly<Record<string, Schema.Json>>,
           mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
+          loadId: string,
         ) => {
           userLevelMcpServers.set(id, names.userLevel);
           recordMcpAliases(id, names, config);
@@ -3237,6 +3255,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               previous?.backgroundCompaction ?? Object.hasOwn(config, "features.async_compaction"),
             hasT3Mcp: previous?.hasT3Mcp ?? mcpSession !== undefined,
             toolsFingerprint: previous?.toolsFingerprint ?? mcpSession?.tools?.fingerprint ?? "",
+            // An in-place resume keeps the environment its shells already have.
+            loadId: previous?.loadId ?? loadId,
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -7135,9 +7155,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   const commands = (yield* Ref.get(runningCommandItemsByTurn)).get(
                     context.nativeTurnId,
                   );
-                  if (commands !== undefined) {
-                    context.closedCommandItemIds = new Set(commands.keys());
-                  }
+                  const cancelled = (yield* Ref.get(unknownOutcomeCommandItemsByTurn)).get(
+                    context.nativeTurnId,
+                  );
+                  context.closedCommandItemIds = new Set([
+                    ...(context.closedCommandItemIds ?? []),
+                    ...(commands?.keys() ?? []),
+                    ...(cancelled ?? []),
+                  ]);
                   yield* terminalizeRunningCommandItems(
                     context,
                     context.nativeTurnId,
@@ -7145,6 +7170,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     completedAt,
                   );
                   yield* Ref.update(runningCommandItemsByTurn, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(context.nativeTurnId);
+                    return updated;
+                  });
+                  yield* Ref.update(unknownOutcomeCommandItemsByTurn, (current) => {
                     const updated = new Map(current);
                     updated.delete(context.nativeTurnId);
                     return updated;
@@ -9591,6 +9621,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           userLevelMcpServers.set(threadId, mcpServerNames.userLevel);
           recordMcpAliases(threadId, mcpServerNames, params.config);
+          const loadId = loadedConfig.get(threadId)?.loadId ?? String(++loadSequence);
+          const ownedParams = withListenerOwner(params, loadId);
           let startedLoad: McpProviderSessions.StartupLoad | undefined;
           const resume = Effect.acquireUseRelease(
             Effect.sync(() => {
@@ -9601,7 +9633,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             () =>
               client.raw.request("thread/resume", {
                 threadId,
-                ...params,
+                ...ownedParams,
                 // Naming the provider makes Codex refuse a thread saved on another one, which has no
                 // credentials here and would 401 every turn. The turn then recovers in a new thread.
                 ...(resolvedRuntime === undefined
@@ -9656,7 +9688,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.tap(() =>
               Effect.sync(() => {
                 archivedThreads.delete(threadId);
-                recordLoad(threadId, mcpServerNames, params.config, mcpSession);
+                recordLoad(threadId, mcpServerNames, params.config, mcpSession, loadId);
               }),
             ),
             // A resume applies new settings without sending thread/settings/updated.
@@ -10392,6 +10424,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         });
 
         const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
+          listenerLoadId: (thread) => {
+            const id = thread.nativeThreadRef?.nativeId;
+            return id == null ? undefined : loadedConfig.get(id)?.loadId;
+          },
           instanceId: adapterOptions.instanceId,
           driver: CODEX_PROVIDER,
           providerSessionId: input.providerSessionId,
@@ -10497,9 +10533,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   runtimePolicy: threadInput.runtimePolicy,
                   reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                 });
+                const loadId = String(++loadSequence);
                 return client
                   .request("thread/start", {
-                    ...params,
+                    ...withListenerOwner(params, loadId),
                     threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
                       ? "subagent"
                       : "user",
@@ -10507,7 +10544,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   .pipe(
                     Effect.tap((response) =>
                       Effect.sync(() =>
-                        recordLoad(response.thread.id, mcpServerNames, params.config, mcpSession),
+                        recordLoad(
+                          response.thread.id,
+                          mcpServerNames,
+                          params.config,
+                          mcpSession,
+                          loadId,
+                        ),
                       ),
                     ),
                   );
@@ -12046,11 +12089,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ? {}
                   : { runtimePolicy: threadInput.runtimePolicy }),
               });
+              const loadId = String(++loadSequence);
               const fork = client.request("thread/fork", {
                 threadId,
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
-                ...params,
+                ...withListenerOwner(params, loadId),
               });
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(
@@ -12075,7 +12119,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
-              recordLoad(response.thread.id, mcpServerNames, params.config, mcpSession);
+              recordLoad(response.thread.id, mcpServerNames, params.config, mcpSession, loadId);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(
