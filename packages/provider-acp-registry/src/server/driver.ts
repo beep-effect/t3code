@@ -367,6 +367,9 @@ function baseSnapshot(
           },
           configurableProviders: input.probe.probe.sessionManagement.canConfigureProviders,
         }),
+    ...(input.probe?.cloudAccounts === undefined
+      ? {}
+      : { cloudAccounts: input.probe.cloudAccounts }),
     slashCommands: input.probe?.slashCommands ?? [],
     skills: input.probe?.skills ?? [],
   };

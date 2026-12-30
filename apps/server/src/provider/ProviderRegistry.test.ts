@@ -1370,6 +1370,48 @@ it.layer(
       );
     });
 
+    it.each(["acpRegistry", "cursorCloud"] as const)(
+      "keeps the cloud accounts of %s until a finished check says otherwise",
+      (driver) => {
+        const reported = {
+          instanceId: ProviderInstanceId.make(driver),
+          driver: ProviderDriverKind.make(driver),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-10-30T00:00:00.000Z",
+          version: "1.0.0",
+          models: [],
+          slashCommands: [],
+          skills: [],
+          nativeSessions: { canList: false, canLoad: false, canResume: false },
+          cloudAccounts: [{ id: "me@example.com", label: "me@example.com" }],
+        } as const satisfies ServerProvider;
+        const { cloudAccounts, nativeSessions, ...unprobed } = reported;
+        const merge = ProviderRegistry.mergeProviderSnapshot;
+        const failures: ReadonlyArray<Partial<ServerProvider>> = [
+          { status: "warning", auth: { status: "unknown" } },
+          { status: "error", auth: { status: "unauthenticated" } },
+          { status: "warning", installed: false },
+        ];
+        for (const failure of failures) {
+          assert.deepStrictEqual(
+            merge(reported, { ...unprobed, ...failure }).cloudAccounts,
+            cloudAccounts,
+          );
+        }
+        assert.deepStrictEqual(
+          merge(reported, { ...reported, cloudAccounts: [] }).cloudAccounts,
+          [],
+        );
+        assert.strictEqual(
+          merge(reported, { ...unprobed, nativeSessions }).cloudAccounts,
+          undefined,
+        );
+      },
+    );
+
     it.each(["kiro", "claudeAgent"] as const)(
       "keeps %s models a ready probe can omit",
       (driver) => {

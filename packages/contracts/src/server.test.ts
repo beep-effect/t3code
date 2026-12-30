@@ -65,6 +65,27 @@ const baseProviderSnapshot = {
   models: [],
 };
 
+describe("provider cloud accounts", () => {
+  it("decodes providers from servers older and newer than the field", () => {
+    expect(decodeServerProvider(baseProviderSnapshot)).not.toHaveProperty("cloudAccounts");
+    const account = { id: "me@example.com", label: "me@example.com" };
+    const newer = decodeServerProvider({
+      ...baseProviderSnapshot,
+      someFutureKey: { nested: true },
+      cloudAccounts: [{ ...account, someFutureKey: 1 }],
+    });
+    expect(newer.cloudAccounts).toEqual([account]);
+    expect(newer).not.toHaveProperty("someFutureKey");
+    expect(
+      decodeServerProvider({ ...baseProviderSnapshot, cloudAccounts: [] }).cloudAccounts,
+    ).toEqual([]);
+    // One this client cannot read is not reported, never "none", and never costs the provider.
+    expect(
+      decodeServerProvider({ ...baseProviderSnapshot, cloudAccounts: [{ id: 7 }] }),
+    ).not.toHaveProperty("cloudAccounts");
+  });
+});
+
 describe("provider status deltas", () => {
   it("send a provider's lists only when they change and rebuild the full list", () => {
     const codex = decodeServerProvider({

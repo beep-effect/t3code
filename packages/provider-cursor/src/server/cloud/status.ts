@@ -140,7 +140,7 @@ export const checkCursorCloudStatus = Effect.fn("CursorCloudStatus.check")(funct
   const { user, models, endpoint } = result.success.value;
   const email = user?.userEmail?.trim();
   const discoveredModels = buildCursorDiscoveredModelsFromSdk(models);
-  return snapshotWith(
+  const snapshot = snapshotWith(
     settings,
     checkedAt,
     {
@@ -156,4 +156,7 @@ export const checkCursorCloudStatus = Effect.fn("CursorCloudStatus.check")(funct
     },
     discoveredModels,
   );
+  return email
+    ? { ...snapshot, cloudAccounts: [{ id: email.toLowerCase(), label: email }] }
+    : snapshot;
 });

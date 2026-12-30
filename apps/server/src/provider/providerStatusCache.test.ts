@@ -45,6 +45,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         },
       ],
       message: "Cached message",
+      cloudAccounts: [{ id: "me@example.com", label: "me@example.com" }],
       skills: [
         {
           name: "github:gh-fix-ci",
@@ -96,6 +97,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         checkedAt: cachedCodex.checkedAt,
         slashCommands: cachedCodex.slashCommands,
         skills: cachedCodex.skills,
+        cloudAccounts: cachedCodex.cloudAccounts,
         modelsIncomplete: true,
         message: cachedCodex.message,
       },

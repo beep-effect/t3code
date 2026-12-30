@@ -493,6 +493,12 @@ export const mergeProviderSnapshot = (
     previousProvider.workspaceRescannedAt !== undefined
       ? { workspaceRescannedAt: previousProvider.workspaceRescannedAt }
       : {}),
+    // A check that did not finish says nothing about them, and dropping them would read as "none".
+    ...(nextProvider.cloudAccounts === undefined &&
+    previousProvider.cloudAccounts !== undefined &&
+    shouldRetainMissingProviderModels(nextProvider)
+      ? { cloudAccounts: previousProvider.cloudAccounts }
+      : {}),
     ...(shouldRetainMissingOpenCodeMetadata(nextProvider)
       ? {
           slashCommands:
