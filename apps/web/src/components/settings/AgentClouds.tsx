@@ -4,7 +4,7 @@ import {
   type ProviderCloudReach,
   type ProviderCloudState,
   providerCloudStateText,
-  providerCloudSummary,
+  providerCloudRowText,
 } from "@t3tools/client-runtime/provider-clouds";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
@@ -26,7 +26,7 @@ export const CLOUD_LINE: Record<
 > = {
   ready: { tone: "text-foreground/45" },
   "needs-sign-in": { tone: "text-warning", dash: "8 3 1 3" },
-  failing: { tone: "text-destructive", dash: "8 3 1 3" },
+  failing: { tone: "text-destructive", dash: "12 4" },
   "not-checked": { tone: "text-muted-foreground/70", dash: "1 4" },
   "last-known": { tone: "text-muted-foreground/60", dash: "4 4" },
 };
@@ -41,13 +41,13 @@ export const cloudStateTone = (state: ProviderCloudState) =>
 
 function CloudStateGlyph({ state }: { readonly state: ProviderCloudState }) {
   if (state === "needs-sign-in" || state === "failing") {
-    return <TriangleAlertIcon aria-hidden className="size-3" />;
+    return <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />;
   }
   return (
     <span
       aria-hidden
       className={cn(
-        "size-2 rounded-full forced-colors:border",
+        "size-2 shrink-0 rounded-full forced-colors:border",
         state === "ready" ? "bg-success" : "border border-muted-foreground",
       )}
     />
@@ -86,7 +86,7 @@ function CloudSettingsButton({
     <Button
       size="xs"
       variant="outline"
-      aria-label={gt`${{ provider: cloud.providerName }} settings on ${{ server }}`}
+      aria-label={gt`Provider settings: ${{ provider: cloud.providerName }} on ${{ server }}`}
       render={
         <Link
           to="/settings/providers"
@@ -115,22 +115,34 @@ function CloudServers({
         const server = labelOf(environmentId);
         return (
           <li key={environmentId} className="flex min-w-0 items-center gap-3">
-            <span
-              className="min-w-0 flex-1 truncate font-medium text-foreground"
-              dir={textDirection(server)}
-            >
-              {server}
-            </span>
-            <span className={cn("flex shrink-0 items-center gap-1.5", cloudStateTone(state))}>
-              <CloudStateGlyph state={state} />
-              {providerCloudStateText(state, m)}
-            </span>
+            <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+              <p
+                className="min-w-0 truncate font-medium text-foreground sm:flex-1"
+                dir={textDirection(server)}
+              >
+                {server}
+              </p>
+              <p className={cn("flex shrink-0 items-center gap-1.5", cloudStateTone(state))}>
+                <CloudStateGlyph state={state} />
+                {providerCloudStateText(state, m)}
+              </p>
+            </div>
             <CloudSettingsButton cloud={cloud} environmentId={environmentId} server={server} />
           </li>
         );
       })}
     </ul>
   );
+}
+
+/** Says whose status it is, where the agent does not tell its accounts apart. */
+function SharedStatusNote({ cloud }: { readonly cloud: ProviderCloud }) {
+  const gt = useGT();
+  return cloud.statusShared ? (
+    <p className="text-xs text-muted-foreground">
+      {gt`The status is that of ${{ provider: cloud.providerName }}, not of this subscription alone.`}
+    </p>
+  ) : null;
 }
 
 /** What the map shows of a selected cloud. Nothing connects, links or forgets it. */
@@ -144,7 +156,6 @@ export function CloudDetails({
   readonly reach: ReadonlyArray<ProviderCloudReach>;
   readonly labelOf: (environmentId: EnvironmentId) => string;
 }) {
-  const gt = useGT();
   return (
     <div className="max-w-2xl space-y-2">
       <div className="flex items-center gap-2">
@@ -155,14 +166,12 @@ export function CloudDetails({
         >
           {cloud.label}
         </h3>
-        <span className="shrink-0 text-muted-foreground">{cloud.providerName}</span>
+        {cloud.label === cloud.providerName ? null : (
+          <span className="min-w-0 truncate text-muted-foreground">{cloud.providerName}</span>
+        )}
       </div>
       <CloudServers cloud={{ ...cloud, reach }} labelOf={labelOf} />
-      {cloud.severalAccounts ? (
-        <p className="text-muted-foreground">
-          {gt`The status is that of ${{ provider: cloud.providerName }}, not of this subscription alone.`}
-        </p>
-      ) : null}
+      <SharedStatusNote cloud={cloud} />
     </div>
   );
 }
@@ -180,7 +189,6 @@ export function AgentCloudsSection() {
     <SettingsSection title={gt`Agent clouds`}>
       {clouds.map((cloud) => {
         const [only, ...others] = cloud.reach;
-        const summary = providerCloudSummary(cloud.reach, labelOf, m);
         return (
           <div key={cloud.id} className="space-y-2 px-3 py-2.5 sm:px-4">
             <div className="flex items-center gap-3">
@@ -193,9 +201,7 @@ export function AgentCloudsSection() {
                   {cloud.label}
                 </p>
                 <p className="text-xs text-muted-foreground" dir="auto">
-                  {cloud.label === cloud.providerName
-                    ? summary
-                    : `${cloud.providerName} · ${summary}`}
+                  {providerCloudRowText(cloud, labelOf, m)}
                 </p>
               </div>
               {only !== undefined && others.length === 0 ? (
@@ -207,6 +213,7 @@ export function AgentCloudsSection() {
               ) : null}
             </div>
             {others.length > 0 ? <CloudServers cloud={cloud} labelOf={labelOf} /> : null}
+            <SharedStatusNote cloud={cloud} />
           </div>
         );
       })}
