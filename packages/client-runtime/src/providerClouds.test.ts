@@ -1,8 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createProviderCloudsAtom,
   deriveProviderClouds,
   type ProviderCloudsEnvironment,
   type ProviderCloudState,
@@ -58,7 +62,7 @@ describe("deriveProviderClouds", () => {
       server("two", [cursor()]),
       server("three", [cursor({ cloudAccounts: [{ id: "you@example.com", label: "you" }] })]),
     );
-    expect(clouds.map(({ id, severalAccounts }) => [id, severalAccounts])).toEqual([
+    expect(clouds.map(({ id, statusShared }) => [id, statusShared])).toEqual([
       ["cloud:acpRegistry:claude_cloud:a", true],
       ["cloud:cursorCloud:cursorCloud:me@example.com", false],
       ["cloud:acpRegistry:claude_cloud:b", true],
@@ -92,6 +96,36 @@ describe("deriveProviderClouds", () => {
     });
   });
 
+  it("reads a provider error, a warning and an account's own sign-in in that order of weight", () => {
+    const account = { id: "me@example.com", label: email };
+    const own = (signedIn: boolean, rest: Partial<Provider> = {}) =>
+      cursor({
+        auth: { status: "unknown" },
+        ...rest,
+        cloudAccounts: [
+          { ...account, signedIn },
+          { id: "other", label: "Other", signedIn: true },
+        ],
+      });
+    const cloud = derive(
+      server("error-unknown", [cursor({ status: "error", auth: { status: "unknown" } })]),
+      server("warning-signed-in", [cursor({ status: "warning" })]),
+      server("own-yes", [own(true)]),
+      server("own-no", [own(false, { auth: { status: "authenticated" } })]),
+      server("own-yes-error", [own(true, { status: "error" })]),
+      server("own-no-error", [own(false, { status: "error" })]),
+    ).find(({ label }) => label === email);
+    expect(states(cloud)).toEqual({
+      "error-unknown": "failing",
+      "warning-signed-in": "ready",
+      "own-yes": "ready",
+      "own-no": "needs-sign-in",
+      "own-yes-error": "failing",
+      "own-no-error": "needs-sign-in",
+    });
+    expect(cloud?.statusShared).toBe(false);
+  });
+
   it("reads servers that predate cloud accounts, merging them only by email", () => {
     const old = { cloudAccounts: undefined };
     const clouds = derive(
@@ -105,5 +139,43 @@ describe("deriveProviderClouds", () => {
       ["Cursor Cloud", 1],
       [email, 2],
     ]);
+  });
+});
+
+describe("createProviderCloudsAtom", () => {
+  it("lists a cached offline environment, and keeps its value when only a check's time moves", () => {
+    const one = EnvironmentId.make("one");
+    const presentation = { connection: { phase: "offline", error: null, traceId: null } } as const;
+    const snapshot = (checkedAt: string, status: ServerProvider["status"] = "ready") => ({
+      ...cursor({ status }),
+      installed: true,
+      version: "1.0.0",
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+    });
+    const presentationsAtom = Atom.make(new Map([[one, presentation]]));
+    const providersByEnvironmentAtom = Atom.make(
+      new Map<EnvironmentId, ReadonlyArray<ServerProvider>>([
+        [one, [snapshot("2026-12-01T00:00:00.000Z")]],
+      ]),
+    );
+    const cloudsAtom = createProviderCloudsAtom({ presentationsAtom, providersByEnvironmentAtom });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(cloudsAtom);
+    const before = registry.get(cloudsAtom);
+    expect(before.map(({ reach }) => reach)).toEqual([
+      [{ environmentId: one, state: "last-known" }],
+    ]);
+    registry.set(
+      providersByEnvironmentAtom,
+      new Map([[one, [snapshot("2026-12-02T00:00:00.000Z")]]]),
+    );
+    expect(registry.get(cloudsAtom)).toBe(before);
+    registry.set(providersByEnvironmentAtom, new Map([[one, []]]));
+    expect(registry.get(cloudsAtom)).toEqual([]);
+    unmount();
+    registry.dispose();
   });
 });

@@ -427,7 +427,7 @@ describe("provider clouds", () => {
     driver: ProviderDriverKind.make("acpRegistry"),
     instanceId: ProviderInstanceId.make("claude_cloud"),
     providerName: "Claude Cloud",
-    severalAccounts: true,
+    statusShared: true,
     reach: from.map((server) => ({ environmentId: id(server), state: states[server] ?? "ready" })),
   });
   /** Four servers, three link targets, five clouds on one server and one on all four. */
@@ -456,7 +456,7 @@ describe("provider clouds", () => {
       now,
     });
 
-  it("places clouds in the targets' column, below them, each with a line from its servers", () => {
+  it("places clouds in the targets' column, above them, each with a line from its servers", () => {
     for (const targets of [vms(3), [], vms(9)]) {
       const graph = setup({}, [], targets);
       for (const open of [false, true]) {
@@ -473,9 +473,9 @@ describe("provider clouds", () => {
               continue;
             }
             for (const entry of clouds) {
-              const below = layout.nodes.get(entry.id)!;
-              expect(below.x).toBe(rect.x);
-              expect(below.y).toBeGreaterThan(rect.y + rect.height);
+              const above = layout.nodes.get(entry.id)!;
+              expect(above.x).toBe(rect.x);
+              expect(rect.y).toBeGreaterThan(above.y + above.height);
             }
           }
           const reaches = graph.edges.filter(isReachEdge);
@@ -496,10 +496,34 @@ describe("provider clouds", () => {
     }
   });
 
+  it("keeps every cloud where it is when the server holding the links goes offline", () => {
+    const gone = setup({ dank: "last-known" }, ["dank"], []);
+    const cloudRects = (graph: ReturnType<typeof setup>, width: number | undefined) => {
+      const layout = layoutFleetGraph(graph, fleetStacks(graph, new Set()), width);
+      return graph.nodes.flatMap((entry) =>
+        entry.kind === "cloud" ? [[entry.id, layout.nodes.get(entry.id)]] : [],
+      );
+    };
+    // One drawn target, several, and a stack of them.
+    for (const count of [1, 3, 14]) {
+      for (const width of [undefined, 560, 900, 1600]) {
+        expect(cloudRects(gone, width)).toEqual(cloudRects(setup({}, [], vms(count)), width));
+      }
+    }
+  });
+
   it("keeps the map's shape when a server goes offline or a sign-in expires", () => {
     const shape = (graph: ReturnType<typeof setup>) =>
       fleetShapeKey(graph, fleetStacks(graph, new Set()));
     expect(shape(setup({ dank: "needs-sign-in" }))).toBe(shape(setup()));
+    const { nodes, edges, ...rest } = setup();
+    const isCloud = (entryId: string) => entryId.endsWith(":cursor");
+    const without = {
+      ...rest,
+      nodes: nodes.filter((entry) => !isCloud(entry.id)),
+      edges: edges.filter((edge) => !isCloud(edge.to)),
+    };
+    expect(shape(without)).not.toBe(shape(setup()));
     // One with no links of its own: the client forgets those as their server goes offline.
     expect(shape(setup({ tom: "last-known" }, ["tom"]))).toBe(shape(setup()));
     // Enough environments that unlinked offline ones fold.

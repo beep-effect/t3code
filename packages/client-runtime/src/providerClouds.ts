@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider, ServerProviderCloudAccount } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, type M, type Msg, part, plural } from "gt-i18n";
@@ -33,8 +33,11 @@ export interface ProviderCloud {
   /** The provider instance as its settings name it. */
   readonly providerName: string;
   readonly iconUrl?: string;
-  /** Its instance fronts more than one account, so a state here is the provider's, not this one's. */
-  readonly severalAccounts: boolean;
+  /**
+   * Some server's instance fronts several accounts and does not report this one's own sign-in, so
+   * a state here can be the provider's rather than this subscription's.
+   */
+  readonly statusShared: boolean;
   /** At least one, in the order the environments came in. */
   readonly reach: ReadonlyArray<ProviderCloudReach>;
 }
@@ -61,20 +64,28 @@ export interface ProviderCloudsEnvironment {
 
 const labelOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
-function reachState(connected: boolean, provider: CloudProvider): ProviderCloudState {
+/** `signedIn` is what the account says of itself; without it, its instance's sign-in counts. */
+function reachState(
+  connected: boolean,
+  provider: CloudProvider,
+  signedIn: boolean | undefined,
+): ProviderCloudState {
   if (!connected) return "last-known";
-  if (provider.auth.status === "unauthenticated") return "needs-sign-in";
-  if (provider.auth.status === "unknown") return "not-checked";
-  return provider.status === "ready" ? "ready" : "failing";
+  if (signedIn === false || provider.auth.status === "unauthenticated") return "needs-sign-in";
+  if (provider.status === "error") return "failing";
+  // A warning is not a failure: one bad discovery probe leaves a working cloud usable.
+  return signedIn === true || provider.auth.status === "authenticated" ? "ready" : "not-checked";
 }
 
 /** The accounts an instance offers, each with the part of the cloud's id that names it. */
 function accountsOf(
   environmentId: EnvironmentId,
   provider: CloudProvider,
-): ReadonlyArray<{ readonly key: string; readonly label: string }> {
+): ReadonlyArray<
+  { readonly key: string } & Pick<ServerProviderCloudAccount, "label" | "signedIn">
+> {
   if (provider.cloudAccounts !== undefined) {
-    return provider.cloudAccounts.map(({ id, label }) => ({ key: id, label }));
+    return provider.cloudAccounts.map(({ id, ...account }) => ({ key: id, ...account }));
   }
   if (provider.remoteWorkspace !== true) return [];
   // A server that predates `cloudAccounts`. Its email is the id newer ones report for the same
@@ -104,10 +115,11 @@ export function deriveProviderClouds(input: {
           instanceId: provider.instanceId,
           providerName: known?.providerName ?? resolveProviderInstanceDisplayName(provider),
           ...(iconUrl === undefined ? {} : { iconUrl }),
-          severalAccounts: known?.severalAccounts === true || accounts.length > 1,
+          statusShared:
+            known?.statusShared === true || (accounts.length > 1 && account.signedIn === undefined),
           reach: [
             ...(known?.reach ?? []),
-            { environmentId, state: reachState(connected, provider) },
+            { environmentId, state: reachState(connected, provider, account.signedIn) },
           ],
         });
       }
@@ -206,18 +218,30 @@ export function providerCloudSummary(
     : m(
         msg({
           context: "a cloud's state on one named server, then how many servers offer it",
-        })`${{ state }}: ${{ server }} · ${{ servers }}`,
+        })`${{ state }} · ${{ server }} · ${{ servers }}`,
       );
 }
 
-/** A cloud's row under its name: the summary, then the servers by name when there are several. */
+type EnvironmentLabel = (environmentId: EnvironmentId) => string;
+
+/** A cloud's row under its name: its provider, unless that is the name, and the summary. */
 export function providerCloudRowText(
-  reach: ReadonlyArray<ProviderCloudReach>,
-  environmentLabel: (environmentId: EnvironmentId) => string,
+  { label, providerName, reach }: ProviderCloud,
+  environmentLabel: EnvironmentLabel,
   m: M,
 ): string {
   const summary = providerCloudSummary(reach, environmentLabel, m);
-  return reach.length < 2
-    ? summary
-    : `${summary}\n${reach.map(({ environmentId }) => environmentLabel(environmentId)).join(", ")}`;
+  return label === providerName ? summary : `${providerName} · ${summary}`;
+}
+
+/** The row's text where nothing else names the servers: several get a line of their own. */
+export function providerCloudRowDetail(
+  cloud: ProviderCloud,
+  environmentLabel: EnvironmentLabel,
+  m: M,
+): string {
+  const text = providerCloudRowText(cloud, environmentLabel, m);
+  return cloud.reach.length < 2
+    ? text
+    : `${text}\n${cloud.reach.map(({ environmentId }) => environmentLabel(environmentId)).join(", ")}`;
 }

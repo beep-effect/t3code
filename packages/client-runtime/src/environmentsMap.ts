@@ -1458,7 +1458,18 @@ function layoutFleetGraphAt(
   const anchors = new Map<string, number>();
   let y = HEADER;
   let cardFloor = -Infinity;
+  // The clouds come first in their column: link targets leave the map as their server goes
+  // offline, and what stands below them would move.
   let bayFloor = -Infinity;
+  if (clouds.length > 0) {
+    let cloudY = HEADER;
+    for (const item of clouds) {
+      const size = itemSize(item, false);
+      placed.push({ item, y: cloudY, size, closedHeight: size.height });
+      cloudY += size.height + BAY_GAP;
+    }
+    bayFloor = cloudY - BAY_GAP + GROUP_GAP + HEADER;
+  }
   for (const row of rows) {
     const heights = row.entries.map((entry) => entryHeight(entry, false));
     const cardsHeight = heights.reduce((sum, height) => sum + height + GROUP_GAP, -GROUP_GAP);
@@ -1503,25 +1514,13 @@ function layoutFleetGraphAt(
     });
     y += rowHeight + GROUP_GAP;
   }
-  // The clouds' own group: under the link targets and a title, or beside the cards with none.
-  const cloudSizes = clouds.map((item) => itemSize(item, false));
-  const cloudsHeight = cloudSizes.reduce((sum, size) => sum + size.height + BAY_GAP, -BAY_GAP);
-  let cloudY =
-    placed.length > 0
-      ? bayFloor - BAY_GAP + GROUP_GAP + HEADER
-      : Math.max(HEADER, HEADER + (y - GROUP_GAP - HEADER - cloudsHeight) / 2);
-  const cloudsTitleY = cloudY - HEADER;
-  clouds.forEach((item, index) => {
-    const size = cloudSizes[index]!;
-    placed.push({ item, y: cloudY, size, closedHeight: size.height });
-    cloudY += size.height + BAY_GAP;
-    bayFloor = cloudY;
-  });
+  const firstTarget = placed[clouds.length];
+  const targetsTitleY = clouds.length > 0 && firstTarget ? firstTarget.y - HEADER : 0;
   let height = Math.max(
     HEADER + CLIENT.height,
     y - GROUP_GAP,
     cardFloor - GROUP_GAP,
-    bayFloor - BAY_GAP,
+    ...placed.map((entry) => entry.y + entry.size.height),
   );
 
   const centerOf = (id: string) => anchors.get(id)!;
@@ -1613,10 +1612,17 @@ function layoutFleetGraphAt(
     taken.length === 0 ? cardRight : cardRight + metrics.laneFirst + taken.length * LANE_STEP;
   // Machines an open stack pushed down can need a lane more. It comes out of the run to their
   // column while that has any to give, so the column stays where it stood.
+  // Likewise beside clouds, which keep a lane for each host that offers one.
+  const cloudLanes = new Set(clouds.flatMap((item) => item.entries.map(({ from }) => from))).size;
+  const restBayX =
+    room.bayX ??
+    (cloudLanes === 0
+      ? null
+      : cardRight + metrics.laneFirst + cloudLanes * LANE_STEP + metrics.linkRun);
   const bayX =
-    room.bayX === null
+    restBayX === null
       ? fanX + metrics.linkRun
-      : Math.max(room.bayX, fanX + Math.min(metrics.linkRun, LINK_RUN_MIN));
+      : Math.max(restBayX, fanX + Math.min(metrics.linkRun, LINK_RUN_MIN));
   const endX = bayX - ARROW_LENGTH;
   const lineInto = (entry: BayEntry) => {
     const trunk = trunkOf.get(entry.key);
@@ -1630,7 +1636,8 @@ function layoutFleetGraphAt(
     };
   };
 
-  let width = fanX;
+  // Clouds stay as wide a column as a stack of targets makes it, so the fit does not follow one.
+  let width = clouds.length === 0 ? fanX : bayX + closedWidth;
   for (const { item, y: itemY, size, closedHeight } of placed) {
     width = Math.max(width, bayX + size.width);
     if (item.kind === "cloud") {
@@ -1811,8 +1818,10 @@ function layoutFleetGraphAt(
     columns: [
       { id: "client", x: 0, y: 0 },
       ...(column.length > 0 ? [{ id: "environments" as const, x: cardX, y: 0 }] : []),
-      ...(placed.length > clouds.length ? [{ id: "targets" as const, x: bayX, y: 0 }] : []),
-      ...(clouds.length > 0 ? [{ id: "clouds" as const, x: bayX, y: cloudsTitleY }] : []),
+      ...(placed.length > clouds.length
+        ? [{ id: "targets" as const, x: bayX, y: targetsTitleY }]
+        : []),
+      ...(clouds.length > 0 ? [{ id: "clouds" as const, x: bayX, y: 0 }] : []),
     ],
     width,
     height,
