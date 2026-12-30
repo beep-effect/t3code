@@ -37,7 +37,11 @@ import { CursorCloudCapabilities } from "./capabilities.ts";
 import * as CursorCloudClient from "./CursorCloudClient.ts";
 import { CURSOR_CLOUD_SIGN_IN_MESSAGE, CursorCloudError } from "./errors.ts";
 import { CURSOR_CLOUD_PROVIDER } from "./model.ts";
-import { buildInitialCursorCloudSnapshot, checkCursorCloudStatus } from "./status.ts";
+import {
+  buildInitialCursorCloudSnapshot,
+  checkCursorCloudStatus,
+  makeCursorCloudAccountMemory,
+} from "./status.ts";
 
 const DISPLAY_NAME = "Cursor Cloud";
 const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
@@ -155,17 +159,19 @@ export const CursorCloudDriver: ProviderDriver<CursorCloudSettings, CursorCloudD
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
 
+    const rememberAccount = makeCursorCloudAccountMemory();
     const checkProvider = Effect.gen(function* () {
       catalogRejected = false;
+      const apiKey = yield* readApiKey.pipe(Effect.orElseSucceed(() => undefined));
       const provider = yield* checkCursorCloudStatus({
         settings,
-        apiKey: yield* readApiKey.pipe(Effect.orElseSucceed(() => undefined)),
+        apiKey,
         credential: ownApiKey === undefined ? "browser" : "api-key",
         environment: processEnv,
         readCatalog,
       });
       if (provider.models.some((model) => !model.isCustom)) catalogModels = provider.models;
-      return stampIdentity(provider);
+      return stampIdentity(rememberAccount(apiKey, provider));
     });
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(settings);

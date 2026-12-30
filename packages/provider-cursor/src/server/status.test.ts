@@ -11,7 +11,7 @@ import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotPro
 
 import { buildCursorCapabilitiesFromSdkModel, checkCursorProviderStatus } from "./status.ts";
 import { CursorCloudSettings } from "../cloudSettings.ts";
-import { checkCursorCloudStatus } from "./cloud/status.ts";
+import { checkCursorCloudStatus, makeCursorCloudAccountMemory } from "./cloud/status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 import { loadCursorSdk } from "./sdk.ts";
 
@@ -331,6 +331,14 @@ it.effect("Cursor Cloud reports its sign-in as one cloud account, and none it co
     expect((yield* check({ ...user, userEmail: "Me@Example.com" })).cloudAccounts).toEqual([
       { id: "me@example.com", label: "Me@Example.com" },
     ]);
-    expect(yield* check(undefined)).not.toHaveProperty("cloudAccounts");
+    const unnamed = yield* check(undefined);
+    expect(unnamed).not.toHaveProperty("cloudAccounts");
+
+    // Cursor refused the account lookup but listed models.
+    const remember = makeCursorCloudAccountMemory();
+    const named = yield* check({ ...user, userEmail: "me@example.com" });
+    remember("key", named);
+    expect(remember("key", unnamed).cloudAccounts).toEqual(named.cloudAccounts);
+    expect(remember("other-key", unnamed)).not.toHaveProperty("cloudAccounts");
   }),
 );

@@ -367,7 +367,7 @@ function baseSnapshot(
           },
           configurableProviders: input.probe.probe.sessionManagement.canConfigureProviders,
         }),
-    ...(input.probe?.cloudAccounts === undefined
+    ...(input.probe?.cloudAccounts === undefined || input.probe.cloudAccounts === "unreadable"
       ? {}
       : { cloudAccounts: input.probe.cloudAccounts }),
     slashCommands: input.probe?.slashCommands ?? [],
@@ -875,6 +875,18 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         learned: yield* learnedModelOptions.get,
       });
     });
+    // A list that cannot be read says nothing new, so the last one that could be stays.
+    let lastCloudAccounts: AcpRegistryConfigurationProbeResult["cloudAccounts"];
+    const withReadableCloudAccounts = (
+      probe: AcpRegistryConfigurationProbeResult,
+    ): AcpRegistryConfigurationProbeResult => {
+      if (probe.cloudAccounts !== "unreadable") {
+        lastCloudAccounts = probe.cloudAccounts;
+        return probe;
+      }
+      const { cloudAccounts: _unreadable, ...rest } = probe;
+      return lastCloudAccounts === undefined ? rest : { ...rest, cloudAccounts: lastCloudAccounts };
+    };
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
       publishProbed: (
         provider: ServerProvider,
@@ -906,11 +918,23 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             },
           },
         },
-        (input) =>
+        ({ modelDiscovery, ...input }) =>
           loadProbe("probe_failed").pipe(
             Effect.flatMap(({ probeAcpRegistryConfiguration }) =>
-              probeAcpRegistryConfiguration(input),
+              probeAcpRegistryConfiguration({
+                ...input,
+                ...(modelDiscovery === undefined
+                  ? {}
+                  : {
+                      modelDiscovery: {
+                        ...modelDiscovery,
+                        onProbed: (probe) =>
+                          modelDiscovery.onProbed(withReadableCloudAccounts(probe)),
+                      },
+                    }),
+              }),
             ),
+            Effect.map(withReadableCloudAccounts),
             Effect.tap((result) =>
               Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
             ),

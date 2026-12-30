@@ -2825,6 +2825,122 @@ it.layer(
       ),
     );
 
+    it.effect(
+      "forgets cloud accounts when an instance switches agent, not when it is rebuilt",
+      () =>
+        Effect.gen(function* () {
+          const driverKind = ProviderDriverKind.make("acpRegistry");
+          const instanceId = ProviderInstanceId.make("hosted");
+          const cloudAccounts = [{ id: "acct-1", label: "Work" }];
+          // The first agent answers once; every later check of either agent fails.
+          let created = 0;
+          const driver: AnyProviderDriver = {
+            driverKind,
+            metadata: { displayName: "Hosted agent fixture" },
+            configSchema: Schema.Unknown,
+            defaultConfig: () => ({}),
+            create: () =>
+              Effect.sync(() => {
+                const answers = created++ === 0;
+                const snapshot = {
+                  instanceId,
+                  driver: driverKind,
+                  status: answers ? "ready" : "warning",
+                  enabled: true,
+                  installed: true,
+                  auth: { status: "unknown" },
+                  checkedAt: `2026-10-03T00:00:0${created}.000Z`,
+                  version: `${created}`,
+                  models: [],
+                  slashCommands: [],
+                  skills: [],
+                  ...(answers ? { cloudAccounts } : {}),
+                } satisfies ServerProvider;
+                return {
+                  instanceId,
+                  driverKind,
+                  enabled: true,
+                  displayName: undefined,
+                  continuationIdentity: { driverKind, continuationKey: `${driverKind}:hosted` },
+                  snapshot: {
+                    resolveMaintenance: () =>
+                      Effect.succeed(
+                        makeManualOnlyProviderMaintenanceCapabilities({
+                          provider: driverKind,
+                          packageName: null,
+                        }),
+                      ),
+                    getSnapshot: Effect.succeed(snapshot),
+                    refresh: Effect.succeed(snapshot),
+                    streamChanges: Stream.empty,
+                    applyUsageLimits: () => Effect.void,
+                  },
+                  orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+                  textGeneration: {} as ProviderInstance["textGeneration"],
+                } satisfies ProviderInstance;
+              }),
+          };
+          const entry = { driver: driverKind, enabled: true, config: { agentId: "first" } };
+          const built = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
+            drivers: [driver],
+            configMap: { [instanceId]: entry },
+          }).pipe(
+            Effect.provide(
+              SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
+            ),
+          );
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            const accountsAfter = Effect.fnUntraced(function* (
+              version: string,
+              change: Effect.Effect<void>,
+            ) {
+              const published = yield* registry.streamChanges.pipe(
+                Stream.filter(([row]) => row?.version === version),
+                Stream.runHead,
+                Effect.forkChild({ startImmediately: true }),
+              );
+              yield* change;
+              yield* Fiber.join(published);
+              return (yield* registry.getProviders)[0]?.cloudAccounts;
+            });
+            expect((yield* registry.getProviders)[0]?.cloudAccounts).toEqual(cloudAccounts);
+            expect(yield* accountsAfter("2", built.mutator.rebuild([instanceId]))).toEqual(
+              cloudAccounts,
+            );
+            const customModels = { ...entry, config: { ...entry.config, customModels: ["mine"] } };
+            expect(
+              yield* accountsAfter("3", built.mutator.reconcile({ [instanceId]: customModels })),
+            ).toEqual(cloudAccounts);
+            const switched = { ...entry, config: { agentId: "second" } };
+            expect(
+              yield* accountsAfter("4", built.mutator.reconcile({ [instanceId]: switched })),
+            ).toBeUndefined();
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, built.registry),
+                ),
+                Layer.provide(
+                  Layer.succeed(
+                    ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
+                    built.mutator,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-cloud-accounts-" }).pipe(
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        ),
+    );
+
     it.effect("rescans a requested cwd whose snapshot is still current", () =>
       Effect.gen(function* () {
         const h = yield* makeWorkspaceRescanHarness;

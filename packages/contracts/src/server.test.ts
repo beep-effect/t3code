@@ -75,6 +75,10 @@ describe("provider cloud accounts", () => {
       cloudAccounts: [{ ...account, someFutureKey: 1 }],
     });
     expect(newer.cloudAccounts).toEqual([account]);
+    const checked = [{ ...account, signedIn: false }];
+    expect(
+      decodeServerProvider({ ...baseProviderSnapshot, cloudAccounts: checked }).cloudAccounts,
+    ).toEqual(checked);
     expect(newer).not.toHaveProperty("someFutureKey");
     expect(
       decodeServerProvider({ ...baseProviderSnapshot, cloudAccounts: [] }).cloudAccounts,

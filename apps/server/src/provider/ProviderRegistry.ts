@@ -1251,7 +1251,15 @@ export const layer = Layer.effect(
               const providers = previousProviders.map((provider) => {
                 if (!rebuiltInstanceIds.has(provider.instanceId)) return provider;
                 const { workspaceSnapshots: _workspaceSnapshots, ...machineSnapshot } = provider;
-                return machineSnapshot;
+                if (
+                  previousSubs.get(provider.instanceId)?.launchIdentity ===
+                  nextByInstance.get(provider.instanceId)?.launchIdentity
+                ) {
+                  return machineSnapshot;
+                }
+                // Another agent or credential: a failed first check must not keep these.
+                const { cloudAccounts: _cloudAccounts, ...launchSnapshot } = machineSnapshot;
+                return launchSnapshot;
               });
               return [[previousProviders, providers] as const, providers];
             },

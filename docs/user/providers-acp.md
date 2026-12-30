@@ -39,8 +39,8 @@ This is for authors of an ACP agent whose work runs in a vendor's cloud. List th
   "protocolVersion": 1,
   "_meta": {
     "t3.codes/cloudAccounts": [
-      { "id": "acct_123", "label": "Work" },
-      { "id": "acct_456", "label": "Personal" }
+      { "id": "acct_123", "label": "Work", "signedIn": true },
+      { "id": "acct_456", "label": "Personal", "signedIn": false }
     ]
   }
 }
@@ -48,6 +48,7 @@ This is for authors of an ACP agent whose work runs in a vendor's cloud. List th
 
 - `id` must be the same on every server, so T3 Code can tell that two servers offer the same subscription. It is limited to 256 characters.
 - `label` is the name people see.
+- `signedIn` is optional: `true` when this account's sign-in works, `false` when it needs a new one. Without it, T3 Code shows the agent's own state for every account it lists.
 - T3 Code reads up to 32 accounts. Send an empty list when there are none. Leave the key out when the agent cannot tell, and T3 Code shows no clouds for it.
 
 A second server shows the same clouds only if the agent is also set up there, under the same provider instance ID.

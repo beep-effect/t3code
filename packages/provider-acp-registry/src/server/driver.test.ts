@@ -608,8 +608,22 @@ describe("acpCloudAccounts", () => {
     expect(read([])).toEqual([]);
     expect(acpCloudAccounts({})).toBeUndefined();
     expect(acpCloudAccounts({ _meta: null })).toBeUndefined();
-    expect(read({ id: "acct-1", label: "Work" })).toBeUndefined();
-    expect(read([{ id: 4 }])).toBeUndefined();
+    expect(read({ id: "acct-1", label: "Work" })).toBe("unreadable");
+    expect(read([{ id: 4 }])).toBe("unreadable");
+  });
+
+  it("keeps an account whose sign-in state it cannot read", () => {
+    expect(
+      read([
+        { ...work, signedIn: true },
+        { id: "acct-2", label: "Home", signedIn: false },
+        { id: "acct-3", label: "Old", signedIn: "yes" },
+      ]),
+    ).toEqual([
+      { ...work, signedIn: true },
+      { id: "acct-2", label: "Home", signedIn: false },
+      { id: "acct-3", label: "Old" },
+    ]);
   });
 });
 
@@ -623,7 +637,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize") {
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" }, _meta: { "t3.codes/cloudAccounts": [{ id: "acct-1", label: "Work" }] } },
+      result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" }, _meta: { "t3.codes/cloudAccounts": JSON.parse(readFileSync(process.argv[2], "utf8")).includes("new-model") ? [{ id: 1, label: "Work" }] : [{ id: "acct-1", label: "Work" }] } },
     });
   } else if (method === "session/new") {
     const modelIds = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -807,6 +821,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* instance.invalidateCaches ?? Effect.void;
       yield* instance.snapshot.refresh;
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
+      // This time the agent's list was malformed.
+      expect((yield* instance.snapshot.getSnapshot).cloudAccounts).toEqual([
+        { id: "acct-1", label: "Work" },
+      ]);
     }),
   );
 

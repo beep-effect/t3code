@@ -306,6 +306,8 @@ export const ServerProviderCloudAccount = Schema.Struct({
   /** The same on every server that offers it. */
   id: ProviderCloudAccountText,
   label: ProviderCloudAccountText,
+  /** Whether its own sign-in is usable, from an agent that can tell. */
+  signedIn: Schema.optional(Schema.Boolean),
 });
 export type ServerProviderCloudAccount = typeof ServerProviderCloudAccount.Type;
 
