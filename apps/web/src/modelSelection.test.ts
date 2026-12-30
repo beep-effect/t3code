@@ -755,3 +755,91 @@ describe("composer fallback to another instance of the same driver", () => {
     expect(traits.modelOptionsForDispatch).toBeUndefined();
   });
 });
+
+describe("hideNewModelsByDefault", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const other = ProviderInstanceId.make("codex_other");
+  const codexDriver = ProviderDriverKind.make("codex");
+
+  it("hides newly discovered models in pickers, keeps custom and started-thread selections, and refuses hidden fallbacks", () => {
+    const providers = [
+      provider({
+        provider: codexDriver,
+        instanceId: codex,
+        models: ["shown", "new-model"],
+      }),
+      provider({
+        provider: codexDriver,
+        instanceId: other,
+        models: ["shown", "new-model"],
+      }),
+    ];
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      hideNewModelsByDefault: true,
+      providerInstances: {
+        [codex]: { driver: codexDriver, config: { customModels: ["custom-slug"] } },
+        [other]: { driver: codexDriver },
+      },
+      providerModelPreferences: {
+        [codex]: { hiddenModels: [], shownModels: ["shown"], modelOrder: [] },
+        [other]: { hiddenModels: [], shownModels: [], modelOrder: [] },
+      },
+    };
+    const [codexEntry, otherEntry] = deriveProviderInstanceEntries(providers);
+
+    expect(getAppModelOptionsForInstance(settings, codexEntry!).map((o) => o.slug)).toEqual([
+      "shown",
+      "custom-slug",
+    ]);
+    expect(getAppModelOptionsForInstance(settings, otherEntry!).map((o) => o.slug)).toEqual([]);
+    expect(
+      getAppModelOptionsForInstance(settings, codexEntry!, "new-model", {
+        keepHiddenSelection: true,
+      }).map((o) => o.slug),
+    ).toEqual(["shown", "new-model", "custom-slug"]);
+
+    // When every model on an instance is hidden, composer must stay empty instead of falling back.
+    const emptyState = deriveEffectiveComposerModelState({
+      draft: null,
+      threadStarted: false,
+      providers,
+      selectedProvider: codexDriver,
+      selectedInstanceId: other,
+      threadModelSelection: createModelSelection(other, "new-model"),
+      projectModelSelection: null,
+      settings,
+    });
+    expect(emptyState.selectedModel).toBe("");
+
+    // Started thread keeps its own hidden selection.
+    const startedState = deriveEffectiveComposerModelState({
+      draft: null,
+      threadStarted: true,
+      providers,
+      selectedProvider: codexDriver,
+      selectedInstanceId: other,
+      threadModelSelection: createModelSelection(other, "new-model"),
+      projectModelSelection: null,
+      settings,
+    });
+    expect(startedState.selectedModel).toBe("new-model");
+
+    // When both instances exist and `codex` still has visible models, project default skips hidden `other` models.
+    const allHiddenSettings: UnifiedSettings = {
+      ...settings,
+      providerInstances: {
+        [codex]: { driver: codexDriver },
+        [other]: { driver: codexDriver },
+      },
+      providerModelPreferences: {
+        [codex]: { hiddenModels: [], shownModels: [], modelOrder: [] },
+        [other]: { hiddenModels: [], shownModels: [], modelOrder: [] },
+      },
+    };
+    expect(providerInstanceEntriesFor(providers, allHiddenSettings, null).length).toBe(2);
+    expect(
+      resolveAppModelSelectionForInstance(other, allHiddenSettings, providers, "new-model"),
+    ).toBeNull();
+  });
+});

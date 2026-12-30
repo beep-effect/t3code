@@ -13,6 +13,7 @@ import type {
   ServerProviderState,
 } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
+import { isModelHidden } from "@t3tools/shared/listedModels";
 import {
   isProviderSnapshotHealthy,
   isProviderSnapshotPickerReady,
@@ -268,18 +269,41 @@ export function resolveDefaultProviderModelSelection(
   return model ? { instanceId, model } : null;
 }
 
+function getVisibleProviderInstanceModel(
+  entry: ProviderInstanceEntry,
+  settings: ServerSettings,
+): string | undefined {
+  const visible = entry.models.filter(
+    (model) => model.isCustom || !isModelHidden(settings, entry.snapshot, model.slug),
+  );
+  if (entry.models.length > 0 && visible.length === 0) {
+    return undefined;
+  }
+  return (
+    visible.find((model) => model.isDefault && !model.isCustom)?.slug ??
+    visible.find((model) => !model.isCustom)?.slug ??
+    visible[0]?.slug ??
+    (entry.models.length === 0 ? DEFAULT_MODEL_BY_PROVIDER[entry.driverKind] : undefined)
+  );
+}
+
 export function resolveProjectDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   settings: ServerSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
+  const firstGroupEntries = entries.filter(
+    (candidate) => candidate.driverKind === entries[0]?.driverKind,
+  );
+  const pickWithVisibleModel = (candidates: ReadonlyArray<ProviderInstanceEntry>) => {
+    const visibleCandidates = candidates.filter(
+      (candidate) => getVisibleProviderInstanceModel(candidate, settings) !== undefined,
+    );
+    return resolveSelectableProviderInstanceEntry(visibleCandidates, undefined);
+  };
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
-  const entry =
-    resolveSelectableProviderInstanceEntry(
-      entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
-      undefined,
-    ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
-  const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
+  const entry = pickWithVisibleModel(firstGroupEntries) ?? pickWithVisibleModel(entries);
+  const model = entry ? getVisibleProviderInstanceModel(entry, settings) : undefined;
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }

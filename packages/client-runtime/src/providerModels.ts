@@ -6,6 +6,7 @@ import type {
   ServerSettings,
   ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import { isBuiltInModelSlugHidden } from "@t3tools/shared/listedModels";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
@@ -96,18 +97,29 @@ export interface ListedModel {
 export interface ProviderModelLists {
   readonly models: ReadonlyArray<ServerProviderModel>;
   readonly hiddenModels: ReadonlyArray<string>;
+  readonly shownModels?: ReadonlyArray<string> | undefined;
+  readonly hideNewModelsByDefault?: boolean | undefined;
   readonly favoriteModels: ReadonlyArray<string>;
   readonly modelOrder: ReadonlyArray<string>;
 }
 
 /** Favorites, then the shown models, then the hidden ones, each in the saved order. */
 export function listProviderModels(
-  { models, hiddenModels, favoriteModels, modelOrder }: ProviderModelLists,
+  {
+    models,
+    hiddenModels,
+    shownModels,
+    hideNewModelsByDefault,
+    favoriteModels,
+    modelOrder,
+  }: ProviderModelLists,
   /** Keeps a model toggled on its own in its group: true for hidden. */
   held: ReadonlyMap<string, boolean>,
   filter: string,
 ) {
-  const hidden = new Set(hiddenModels);
+  const preferences = { hiddenModels, shownModels };
+  const isSlugHidden = (slug: string) =>
+    isBuiltInModelSlugHidden({ hideNewModelsByDefault, preferences, slug });
   const favorites = new Set(favoriteModels);
   const reported = new Set(models.map((model) => model.slug));
   // A favorite the provider no longer reports (disabled, signed out, model removed)
@@ -116,15 +128,18 @@ export function listProviderModels(
     reported.has(slug) ? [] : [{ slug, name: slug, isCustom: false, capabilities: null }],
   );
   const placed = sortModelsForProviderInstance([...models, ...unreported], { modelOrder }).map(
-    (model): ListedModel => ({
-      model,
-      hidden: !model.isCustom && hidden.has(model.slug),
-      group: favorites.has(model.slug)
-        ? "favorite"
-        : !model.isCustom && (held.get(model.slug) ?? hidden.has(model.slug))
-          ? "hidden"
-          : "visible",
-    }),
+    (model): ListedModel => {
+      const hidden = !model.isCustom && isSlugHidden(model.slug);
+      return {
+        model,
+        hidden,
+        group: favorites.has(model.slug)
+          ? "favorite"
+          : !model.isCustom && (held.get(model.slug) ?? hidden)
+            ? "hidden"
+            : "visible",
+      };
+    },
   );
   const rows = (["favorite", "visible", "hidden"] as const).flatMap((group) =>
     placed.filter((row) => row.group === group),
@@ -146,7 +161,7 @@ export function listProviderModels(
     filterable,
     filtering,
     builtIn,
-    allBuiltInHidden: builtIn.length > 0 && builtIn.every(({ slug }) => hidden.has(slug)),
+    allBuiltInHidden: builtIn.length > 0 && builtIn.every(({ slug }) => isSlugHidden(slug)),
     favoriteCount: rows.filter(({ group }) => group === "favorite").length,
     hiddenCount: rows.filter((row) => row.hidden).length,
     flagMissingReasoning: models.some(hasReasoningControl),
@@ -231,7 +246,10 @@ export function providerModelCounts(
     .join(" · ");
 }
 
-type SavedModelLists = Pick<ServerSettings, "favorites" | "providerModelPreferences">;
+type SavedModelLists = Pick<
+  ServerSettings,
+  "favorites" | "providerModelPreferences" | "hideNewModelsByDefault"
+>;
 
 /** A change to the saved lists, shown at once and until the environment's settings catch up. */
 export interface ModelPreferenceWrite {
@@ -249,7 +267,8 @@ export function outstandingModelWrites(
     ({ saved }) =>
       saved === null ||
       (saved.favorites === settings.favorites &&
-        saved.providerModelPreferences === settings.providerModelPreferences),
+        saved.providerModelPreferences === settings.providerModelPreferences &&
+        saved.hideNewModelsByDefault === settings.hideNewModelsByDefault),
   );
   return waiting.length === writes.length ? writes : waiting;
 }
@@ -283,7 +302,8 @@ export function providerModelLists({
 }: ProviderModelsInput) {
   const { instanceId } = description.row;
   const current = writes.reduce(
-    (applied, { patch }) => applyServerSettingsPatch(applied, patch),
+    (applied, { patch }) =>
+      applyServerSettingsPatch(applied, patch, { activationProviders: providers }),
     settings,
   );
   const { favorites, providerModelPreferences } = resolveModelPreferences(
@@ -297,6 +317,8 @@ export function providerModelLists({
     favorites,
     models: providerModelsForDisplay(description.provider?.models, customModels),
     hiddenModels: preferences?.hiddenModels ?? [],
+    shownModels: preferences?.shownModels,
+    hideNewModelsByDefault: current.hideNewModelsByDefault,
     modelOrder: preferences?.modelOrder ?? [],
     // Older mobile builds saved a favorite under an alias of its model.
     favoriteModels: [
@@ -313,9 +335,17 @@ export function providerModelLists({
 export function shownModelsLabel({
   models,
   hiddenModels,
-}: Pick<ProviderModelLists, "models" | "hiddenModels">): Msg | string {
-  const hidden = new Set(hiddenModels);
-  const shown = models.filter((model) => model.isCustom || !hidden.has(model.slug)).length;
+  shownModels,
+  hideNewModelsByDefault,
+}: Pick<ProviderModelLists, "models" | "hiddenModels" | "shownModels" | "hideNewModelsByDefault">):
+  | Msg
+  | string {
+  const preferences = { hiddenModels, shownModels };
+  const shown = models.filter(
+    (model) =>
+      model.isCustom ||
+      !isBuiltInModelSlugHidden({ hideNewModelsByDefault, preferences, slug: model.slug }),
+  ).length;
   return models.length === 0
     ? msg({ context: "a provider's models" })`None yet`
     : msg`${{ shown }} of ${{ total: models.length }} shown`;

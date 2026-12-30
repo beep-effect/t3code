@@ -12,6 +12,7 @@ import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import { isBuiltInModelSlugHidden } from "@t3tools/shared/listedModels";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 
 export type ModelOption = {
@@ -105,15 +106,21 @@ const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<Mo
 
 /** The selection changes the list only when it keeps a hidden model listed. */
 function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
-  const hidden = current
-    ? config.settings?.providerModelPreferences?.[current.instanceId]?.hiddenModels
-    : undefined;
-  if (!current || !hidden?.length) return null;
+  if (!current) return null;
+  const preferences = config.settings?.providerModelPreferences?.[current.instanceId];
+  const hideNew = config.settings?.hideNewModelsByDefault === true;
+  if (!hideNew && !preferences?.hiddenModels?.length) return null;
   const provider = config.providers.find(
     (candidate) => candidate.instanceId === current.instanceId,
   );
   const model = findSelectedModel(provider, current.model);
-  return model && !model.isCustom && hidden.includes(model.slug)
+  return model &&
+    !model.isCustom &&
+    isBuiltInModelSlugHidden({
+      hideNewModelsByDefault: hideNew,
+      preferences,
+      slug: model.slug,
+    })
     ? [current.instanceId, model.slug]
     : null;
 }
@@ -144,14 +151,17 @@ function computeModelOptions(
     });
     const providerBadge = providerBadgeFor(provider.instanceId);
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
-    const hidden = new Set(preferences?.hiddenModels ?? []);
+    const hideNewModelsByDefault = config?.settings?.hideNewModelsByDefault === true;
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const selectedSlug =
       current?.instanceId === provider.instanceId
         ? findSelectedModel(provider, current.model)?.slug
         : undefined;
     const models = provider.models.filter(
-      (model) => model.isCustom || !hidden.has(model.slug) || model.slug === selectedSlug,
+      (model) =>
+        model.isCustom ||
+        !isBuiltInModelSlugHidden({ hideNewModelsByDefault, preferences, slug: model.slug }) ||
+        model.slug === selectedSlug,
     );
     if (order.size > 0) {
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));

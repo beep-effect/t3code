@@ -101,6 +101,22 @@ export function autoUpdateTargets(
   });
 }
 
+export function hideNewModelsTargets(
+  environments: ReadonlyArray<ProvidersEnvironment>,
+): ReadonlyArray<SwitchTarget<ProvidersEnvironment>> {
+  return environments.flatMap((environment) => {
+    if (environment.config === null) return [];
+    const lock = settingLock(environment, "hideNewModelsByDefault", environment.canWriteSettings);
+    return [
+      {
+        environment,
+        on: environment.config.settings.hideNewModelsByDefault,
+        blocked: { on: lock, off: lock },
+      },
+    ];
+  });
+}
+
 const INTERVAL_SECONDS = [0, 60, 300, 900, 1_800, 3_600];
 
 const statusCheckSeconds = (settings: ServerSettings): number =>

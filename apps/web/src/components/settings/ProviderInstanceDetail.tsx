@@ -201,6 +201,8 @@ export function ProviderInstanceDetail({
   managedRuntime,
   acpProjects = NO_PROJECTS,
   hiddenModels,
+  shownModels,
+  hideNewModelsByDefault,
   favoriteModels,
   modelOrder,
   isUpdateDispatching,
@@ -209,7 +211,7 @@ export function ProviderInstanceDetail({
   programActions,
   onRunUpdate,
   onAcceptUrlAuth,
-  onHiddenModelsChange,
+  onSetModelsHidden,
   onFavoriteModelsChange,
   onToggleFavorite,
   onModelOrderChange,
@@ -236,6 +238,8 @@ export function ProviderInstanceDetail({
   readonly managedRuntime: ReactNode;
   readonly acpProjects?: typeof NO_PROJECTS | undefined;
   readonly hiddenModels: ReadonlyArray<string>;
+  readonly shownModels?: ReadonlyArray<string> | undefined;
+  readonly hideNewModelsByDefault?: boolean | undefined;
   readonly favoriteModels: ReadonlyArray<string>;
   readonly modelOrder: ReadonlyArray<string>;
   /** This client asked for an update whose answer is still out. */
@@ -248,9 +252,9 @@ export function ProviderInstanceDetail({
   /** Undefined where this session can't change the provider. */
   readonly onRunUpdate: ((targetVersion: string | undefined) => void) | undefined;
   readonly onAcceptUrlAuth: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
-  readonly onHiddenModelsChange: (
-    next: ReadonlyArray<string>,
+  readonly onSetModelsHidden: (
     affectedModels: ReadonlyArray<string>,
+    hidden: boolean,
   ) => Promise<boolean>;
   readonly onFavoriteModelsChange: (next: ReadonlyArray<string>) => void;
   readonly onToggleFavorite: (model: string) => void;
@@ -762,10 +766,12 @@ export function ProviderInstanceDetail({
           models={providerModelsForDisplay(provider?.models, customModels)}
           customModels={customModels}
           hiddenModels={hiddenModels}
+          shownModels={shownModels}
+          hideNewModelsByDefault={hideNewModelsByDefault}
           favoriteModels={favoriteModels}
           modelOrder={modelOrder}
           onChange={updateCustomModels}
-          onHiddenModelsChange={onHiddenModelsChange}
+          onSetModelsHidden={onSetModelsHidden}
           onFavoriteModelsChange={onFavoriteModelsChange}
           onToggleFavorite={onToggleFavorite}
           onModelOrderChange={onModelOrderChange}

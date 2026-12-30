@@ -17,6 +17,7 @@ import {
   moveProviderModel,
   providerModelCounts,
 } from "@t3tools/client-runtime/provider-models";
+import { isBuiltInModelSlugHidden } from "@t3tools/shared/listedModels";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -43,14 +44,16 @@ interface ProviderModelsSectionProps {
   readonly canManageCustomModels: boolean;
   readonly canWritePreferences?: boolean;
   readonly hiddenModels: ReadonlyArray<string>;
+  readonly shownModels?: ReadonlyArray<string> | undefined;
+  readonly hideNewModelsByDefault?: boolean | undefined;
   readonly favoriteModels: ReadonlyArray<string>;
   readonly modelOrder: ReadonlyArray<string>;
   /** Resolves true once the custom models are saved. */
   readonly onChange: (next: ReadonlyArray<CustomModelDefinition>) => Promise<boolean>;
   /** May resolve false when the change was not saved, so no success is announced. */
-  readonly onHiddenModelsChange: (
-    next: ReadonlyArray<string>,
+  readonly onSetModelsHidden: (
     affectedModels: ReadonlyArray<string>,
+    hidden: boolean,
   ) => void | Promise<boolean>;
   readonly onFavoriteModelsChange: (next: ReadonlyArray<string>) => void;
   readonly onToggleFavorite: (model: string) => void;
@@ -65,10 +68,12 @@ export function ProviderModelsSection({
   canManageCustomModels,
   canWritePreferences = true,
   hiddenModels,
+  shownModels,
+  hideNewModelsByDefault = false,
   favoriteModels,
   modelOrder,
   onChange,
-  onHiddenModelsChange,
+  onSetModelsHidden,
   onFavoriteModelsChange,
   onToggleFavorite,
   onModelOrderChange,
@@ -98,7 +103,7 @@ export function ProviderModelsSection({
     () => new Map(),
   );
   const listing = listProviderModels(
-    { models, hiddenModels, favoriteModels, modelOrder },
+    { models, hiddenModels, shownModels, hideNewModelsByDefault, favoriteModels, modelOrder },
     heldPlacements,
     filter,
   );
@@ -205,14 +210,10 @@ export function ProviderModelsSection({
 
   const handleBulk = async () => {
     const { hidden, slugs } = bulk;
-    const changed = new Set(slugs);
     const count = slugs.length;
     setHeldPlacements(new Map());
     setIsBulkSaving(true);
-    const saved = await onHiddenModelsChange(
-      hidden ? [...hiddenModels, ...slugs] : hiddenModels.filter((model) => !changed.has(model)),
-      slugs,
-    );
+    const saved = await onSetModelsHidden(slugs, hidden);
     setIsBulkSaving(false);
     if (saved === false) return;
     const toastId = toastManager.add(
@@ -226,7 +227,7 @@ export function ProviderModelsSection({
           children: gt`Undo`,
           onClick: () => {
             toastManager.close(toastId);
-            void onHiddenModelsChange(hiddenModels, slugs);
+            void onSetModelsHidden(slugs, !hidden);
           },
         },
       }),
@@ -243,15 +244,16 @@ export function ProviderModelsSection({
   };
 
   const setHidden = (slug: string, hidden: boolean) => {
-    const wasHidden = hiddenModels.includes(slug);
+    const wasHidden = isBuiltInModelSlugHidden({
+      hideNewModelsByDefault,
+      preferences: { hiddenModels, shownModels },
+      slug,
+    });
     if (!canWritePreferences || hidden === wasHidden) return;
     setHeldPlacements((current) =>
       current.has(slug) ? current : new Map(current).set(slug, wasHidden),
     );
-    onHiddenModelsChange(
-      hidden ? [...hiddenModels, slug] : hiddenModels.filter((model) => model !== slug),
-      [slug],
-    );
+    void onSetModelsHidden([slug], hidden);
   };
 
   const handleToggleFavorite = (slug: string) => {
@@ -322,7 +324,14 @@ export function ProviderModelsSection({
         ) : !canWritePreferences ? (
           <T>This connection lacks permission to change settings on the selected environment.</T>
         ) : builtInModels.length > 0 ? (
-          <T>Turn a model off to hide it from the model picker.</T>
+          hideNewModelsByDefault ? (
+            <T>
+              New models stay hidden until you turn them on. Turn a model off to hide it from the
+              model picker.
+            </T>
+          ) : (
+            <T>Turn a model off to hide it from the model picker.</T>
+          )
         ) : null
       }
       headerAction={

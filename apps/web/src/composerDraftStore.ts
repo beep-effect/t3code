@@ -1444,19 +1444,27 @@ export function deriveEffectiveComposerModelState(input: {
     input.selectedInstanceId !== null &&
     input.selectedInstanceId !== undefined &&
     input.threadModelSelection?.instanceId === input.selectedInstanceId;
+  const selectedInstanceHasModels =
+    input.selectedInstanceId !== null &&
+    input.selectedInstanceId !== undefined &&
+    (input.providers.find((provider) => provider.instanceId === input.selectedInstanceId)?.models
+      .length ?? 0) > 0;
+  const resolvedBaseModel = input.selectedInstanceId
+    ? resolveAppModelSelectionForInstance(
+        input.selectedInstanceId,
+        input.settings,
+        input.providers,
+        baseModelCandidate,
+        {
+          preserveUnavailableSelection: preserveThreadModel,
+          preserveHiddenSelection: preserveThreadModel && input.threadStarted,
+        },
+      )
+    : null;
   const baseModel =
-    (input.selectedInstanceId
-      ? resolveAppModelSelectionForInstance(
-          input.selectedInstanceId,
-          input.settings,
-          input.providers,
-          baseModelCandidate,
-          {
-            preserveUnavailableSelection: preserveThreadModel,
-            preserveHiddenSelection: preserveThreadModel && input.threadStarted,
-          },
-        )
-      : null) ??
+    resolvedBaseModel ??
+    // Avoid falling back to a hidden model when the selected instance reported models and hid them all.
+    (selectedInstanceHasModels ? "" : null) ??
     // Antigravity has no static model or cross-account catalog fallback.
     (input.selectedProvider === "antigravity" && input.selectedInstanceId ? "" : null) ??
     resolveAppModelSelection(
@@ -1477,6 +1485,9 @@ export function deriveEffectiveComposerModelState(input: {
   const activeSelectionInstanceId = instanceSelection
     ? (input.selectedInstanceId ?? ProviderInstanceId.make(input.selectedProvider))
     : ProviderInstanceId.make(input.selectedProvider);
+  const activeSelectionHasModels =
+    (input.providers.find((provider) => provider.instanceId === activeSelectionInstanceId)?.models
+      .length ?? 0) > 0;
   const selectedModel = activeSelection?.model
     ? (resolveAppModelSelectionForInstance(
         activeSelectionInstanceId,
@@ -1485,7 +1496,7 @@ export function deriveEffectiveComposerModelState(input: {
         activeSelection.model,
         { preserveUnavailableSelection: true },
       ) ??
-      (input.selectedProvider === "antigravity" ? "" : null) ??
+      (activeSelectionHasModels || input.selectedProvider === "antigravity" ? "" : null) ??
       resolveAppModelSelection(
         input.selectedProvider,
         input.settings,

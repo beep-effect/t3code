@@ -681,6 +681,156 @@ describe("synchronized model preferences", () => {
     ).toEqual([]);
   });
 
+  it("snapshots visible models on activation, stays idempotent, and keeps per-instance toggles disjoint", () => {
+    const other = ProviderInstanceId.make("claude_work");
+    const fresh = ProviderInstanceId.make("fresh_provider");
+    const providers = [
+      {
+        instanceId: provider,
+        models: [
+          { slug: "shared-id", name: "Shared", isCustom: false, capabilities: null },
+          { slug: "unstarred", name: "Unstarred", isCustom: false, capabilities: null },
+          { slug: "hidden-model", name: "Hidden", isCustom: false, capabilities: null },
+          { slug: "my-custom", name: "Custom", isCustom: true, capabilities: null },
+        ],
+        workspaceSnapshots: [
+          {
+            cwd: "/workspace/repo",
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [{ slug: "ws-model", name: "WS", isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      },
+      {
+        instanceId: other,
+        models: [{ slug: "shared-id", name: "Shared", isCustom: false, capabilities: null }],
+      },
+    ];
+    const base = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      favorites: [
+        { provider, model: "shared-id" },
+        { provider, model: "offline-fav" },
+        { provider, model: "hidden-model" },
+      ],
+      defaultModelSelection: { instanceId: provider, model: "saved-default" },
+      providerModelPreferences: {
+        [provider]: {
+          hiddenModels: ["hidden-model"],
+          modelOrder: ["offline-ordered", "hidden-model"],
+        },
+      },
+      providerInstances: {
+        [provider]: {
+          driver: ProviderDriverKind.make("codex"),
+          config: { customModels: ["saved-custom"] },
+        },
+        [other]: { driver: ProviderDriverKind.make("claudeAgent") },
+      },
+    });
+    const activated = applyServerSettingsPatch(
+      base,
+      { hideNewModelsByDefault: true },
+      { activationProviders: providers },
+    );
+    expect(activated.hideNewModelsByDefault).toBe(true);
+    expect(activated.providerModelPreferences?.[provider]?.hiddenModels).toEqual(["hidden-model"]);
+    expect(activated.providerModelPreferences?.[provider]?.modelOrder).toEqual([
+      "offline-ordered",
+      "hidden-model",
+    ]);
+    expect(new Set(activated.providerModelPreferences?.[provider]?.shownModels)).toEqual(
+      new Set([
+        "shared-id",
+        "unstarred",
+        "ws-model",
+        "offline-fav",
+        "saved-default",
+        "offline-ordered",
+      ]),
+    );
+    expect(activated.providerModelPreferences?.[other]).toEqual({
+      hiddenModels: [],
+      shownModels: ["shared-id"],
+      modelOrder: [],
+    });
+    expect(activated.providerModelPreferences?.[fresh]).toBeUndefined();
+    expect(activated.favorites).toEqual(base.favorites);
+
+    const expanded = [
+      ...providers,
+      {
+        instanceId: fresh,
+        models: [{ slug: "brand-new", name: "Brand new", isCustom: false, capabilities: null }],
+      },
+    ];
+    const reapplied = applyServerSettingsPatch(
+      activated,
+      { hideNewModelsByDefault: true },
+      {
+        activationProviders: expanded.map((entry) =>
+          entry.instanceId === provider
+            ? {
+                ...entry,
+                models: [
+                  ...entry.models,
+                  {
+                    slug: "newly-discovered",
+                    name: "New",
+                    isCustom: false,
+                    capabilities: null,
+                  },
+                ],
+              }
+            : entry,
+        ),
+      },
+    );
+    expect(reapplied.providerModelPreferences?.[provider]?.shownModels).toEqual(
+      activated.providerModelPreferences?.[provider]?.shownModels,
+    );
+    expect(reapplied.providerModelPreferences?.[fresh]).toBeUndefined();
+
+    const shown = applyServerSettingsPatch(reapplied, {
+      setModelsHidden: [
+        { provider, model: "newly-discovered", hidden: false },
+        { provider, model: "unstarred", hidden: true },
+      ],
+      setProviderModelOrder: { provider, modelOrder: ["newly-discovered", "shared-id"] },
+    });
+    expect(shown.providerModelPreferences?.[provider]?.shownModels).toContain("newly-discovered");
+    expect(shown.providerModelPreferences?.[provider]?.shownModels).not.toContain("unstarred");
+    expect(shown.providerModelPreferences?.[provider]?.hiddenModels).toContain("unstarred");
+    expect(shown.providerModelPreferences?.[provider]?.hiddenModels).not.toContain(
+      "newly-discovered",
+    );
+    expect(shown.providerModelPreferences?.[provider]?.modelOrder).toEqual([
+      "newly-discovered",
+      "shared-id",
+    ]);
+    expect(shown.providerModelPreferences?.[other]?.shownModels).toEqual(["shared-id"]);
+    expect(shown.providerModelPreferences?.[other]?.hiddenModels).toEqual([]);
+
+    const disabled = applyServerSettingsPatch(shown, { hideNewModelsByDefault: false });
+    expect(disabled.hideNewModelsByDefault).toBe(false);
+    expect(disabled.providerModelPreferences?.[provider]?.hiddenModels).toContain("unstarred");
+    expect(disabled.favorites).toEqual(base.favorites);
+  });
+
+  it("does not emit shownModels on legacy hidden edits when opt-in is off", () => {
+    const edited = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      setModelsHidden: [{ provider, model: "old", hidden: true }],
+    });
+    expect(edited.providerModelPreferences?.[provider]).toEqual({
+      hiddenModels: ["old"],
+      modelOrder: [],
+    });
+    expect(Object.hasOwn(edited.providerModelPreferences?.[provider] ?? {}, "shownModels")).toBe(
+      false,
+    );
+  });
+
   it("unstars a favorite saved under an alias and stars it again by slug", () => {
     const other = ProviderInstanceId.make("codex_home");
     const model = (slug: string, aliases: ReadonlyArray<string>) => ({

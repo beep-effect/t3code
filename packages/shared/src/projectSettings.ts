@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
@@ -23,6 +24,7 @@ import {
   type ResolvedServerSettings,
   type T3ProjectFile,
 } from "@t3tools/contracts/t3ProjectFile";
+import { isBuiltInModelSlugHidden } from "./listedModels.ts";
 import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
@@ -185,11 +187,27 @@ function resolveProjectOverrides(
       const config = settings.providerInstances[instanceId]?.config as
         | { customModels?: unknown }
         | undefined;
-      if (
-        settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(model) &&
-        !readCustomModelEntries(config?.customModels).some((entry) => entry.slug === model)
-      ) {
-        continue;
+      const isCustom = readCustomModelEntries(config?.customModels).some(
+        (entry) => entry.slug === model,
+      );
+      if (!isCustom) {
+        const preferences = settings.providerModelPreferences?.[instanceId];
+        const isAntigravityDefault =
+          model === ANTIGRAVITY_DEFAULT_MODEL &&
+          (settings.providerInstances[instanceId]?.driver === "antigravity" ||
+            instanceId === "antigravity");
+        const hidden = isAntigravityDefault
+          ? preferences?.hiddenModels?.includes(model) === true ||
+            (settings.hideNewModelsByDefault === true &&
+              (preferences?.shownModels?.length ?? 0) === 0)
+          : isBuiltInModelSlugHidden({
+              hideNewModelsByDefault: settings.hideNewModelsByDefault,
+              preferences,
+              slug: model,
+            });
+        if (hidden) {
+          continue;
+        }
       }
     }
     effective[key] = value;

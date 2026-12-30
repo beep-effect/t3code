@@ -13,6 +13,7 @@ import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import { isBuiltInModelSlugHidden } from "@t3tools/shared/listedModels";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
@@ -259,9 +260,11 @@ export function resolveSelectableModelSelection(
   if (
     model &&
     !model.isCustom &&
-    config.settings?.providerModelPreferences?.[selection.instanceId]?.hiddenModels?.includes(
-      model.slug,
-    )
+    isBuiltInModelSlugHidden({
+      hideNewModelsByDefault: config.settings?.hideNewModelsByDefault,
+      preferences: config.settings?.providerModelPreferences?.[selection.instanceId],
+      slug: model.slug,
+    })
   ) {
     return null;
   }
@@ -453,10 +456,12 @@ function computeModelOptions(
         }
       : undefined;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
-    const hiddenModels = new Set(preferences?.hiddenModels ?? []);
+    const hideNewModelsByDefault = config?.settings?.hideNewModelsByDefault === true;
+    const isModelSlugHidden = (slug: string) =>
+      isBuiltInModelSlugHidden({ hideNewModelsByDefault, preferences, slug });
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const models = provider.models.filter(
-      (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
+      (model) => includeHidden || model.isCustom || !isModelSlugHidden(model.slug),
     );
     if (order.size > 0)
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
@@ -478,7 +483,7 @@ function computeModelOptions(
           ? {}
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
-        isHidden: !model.isCustom && hiddenModels.has(model.slug),
+        isHidden: !model.isCustom && isModelSlugHidden(model.slug),
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         ...(model.notice ? { notice: model.notice } : {}),
@@ -513,9 +518,12 @@ function computeModelOptions(
     } else if (
       // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
       model?.isCustom ||
-      !config?.settings?.providerModelPreferences?.[
-        fallbackModelSelection.instanceId
-      ]?.hiddenModels?.includes(slug)
+      !isBuiltInModelSlugHidden({
+        hideNewModelsByDefault: config?.settings?.hideNewModelsByDefault,
+        preferences:
+          config?.settings?.providerModelPreferences?.[fallbackModelSelection.instanceId],
+        slug,
+      })
     ) {
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
       const providerDriver =

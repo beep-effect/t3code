@@ -241,6 +241,7 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsProviderAccounts: [
     msg("Show in Usage"),
     msg("Native sessions"),
+    msg("Hide new models by default"),
     msg("Automatic updates"),
     msg("Status checks"),
     msg("Compact idle threads"),

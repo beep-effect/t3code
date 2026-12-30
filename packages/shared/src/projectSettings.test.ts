@@ -136,6 +136,24 @@ describe("resolveProjectSettings", () => {
     },
   );
 
+  it("ignores a newly discovered project default model when hideNewModelsByDefault is enabled", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      hideNewModelsByDefault: true,
+      defaultModelSelection: createModelSelection(codex, "gpt-shown"),
+      providerModelPreferences: {
+        [codex]: { hiddenModels: [], shownModels: ["gpt-shown"], modelOrder: [] },
+      },
+      projectSettingsOverrides: {
+        [projectId]: { defaultModelSelection: createModelSelection(codex, "gpt-new") },
+      },
+    });
+    const resolved = resolveProjectSettings(settings, projectId);
+    expect(resolved.settings.defaultModelSelection?.model).toBe("gpt-shown");
+    expect(resolved.sources.defaultModelSelection).toBe("environment");
+    expect(resolved.overrides.defaultModelSelection?.model).toBe("gpt-new");
+  });
+
   it("moves text generation off an instance the project turned off", () => {
     const codex = ProviderInstanceId.make("codex");
     const settings = {

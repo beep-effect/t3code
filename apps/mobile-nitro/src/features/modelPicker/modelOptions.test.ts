@@ -91,4 +91,43 @@ describe("buildModelOptions", () => {
       ["codex", null],
     ]);
   });
+
+  it("hides newly discovered models and keeps cache keys distinct when hiddenModels is empty", () => {
+    const config = {
+      providers: [
+        {
+          instanceId: "codex",
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "shown", name: "Shown", isCustom: false },
+            { slug: "new-model", name: "New", isCustom: false },
+            { slug: "custom", name: "Custom", isCustom: true },
+          ],
+        },
+      ],
+      settings: {
+        hideNewModelsByDefault: true,
+        providerInstances: {},
+        projectSettingsOverrides: {},
+        providerModelPreferences: {
+          codex: { hiddenModels: [], shownModels: ["shown"], modelOrder: [] },
+        },
+      },
+    } as unknown as ServerConfig;
+
+    expect(keys(buildModelOptions(config, null, null))).toEqual(["codex:shown", "codex:custom"]);
+    expect(keys(buildModelOptions(config, select("new-model"), null))).toEqual([
+      "codex:shown",
+      "codex:new-model",
+      "codex:custom",
+    ]);
+    expect(keys(buildModelOptions(config, select("shown"), null))).toEqual([
+      "codex:shown",
+      "codex:custom",
+    ]);
+  });
 });

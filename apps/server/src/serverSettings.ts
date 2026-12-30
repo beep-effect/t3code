@@ -59,6 +59,7 @@ import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
+  type ApplyServerSettingsPatchOptions,
   setProjectMcpServer,
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
@@ -413,11 +414,13 @@ export class ServerSettingsService extends Context.Service<
     readonly updateSettings: (
       patch: ServerSettingsPatch,
       guard?: (current: ServerSettings) => boolean,
+      options?: ApplyServerSettingsPatchOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
+      options?: ApplyServerSettingsPatchOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
@@ -493,16 +496,17 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch, guard) =>
+    updateSettings: (patch, guard, options) =>
       updateTestSettings(
-        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        (currentSettings) =>
+          Effect.succeed(applyServerSettingsPatch(currentSettings, patch, options)),
         guard,
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
+    updateProviderInstance: (mutation, patch = {}, options) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applyServerSettingsPatch(currentSettings, patch);
+          const patched = applyServerSettingsPatch(currentSettings, patch, options);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
@@ -861,6 +865,7 @@ const unreadableSettings = (
   sidebarAutoSettleAfterDays: null,
   sidebarAutoSettleOnMerge: false,
   promptSuggestionsEnabled: false,
+  hideNewModelsByDefault: false,
   telemetryTier: "off",
 });
 
@@ -2031,21 +2036,21 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch, guard) =>
+    updateSettings: (patch, guard, options) =>
       updateAndPersistSettings(
         patch,
         (current) =>
           ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-            Effect.as(applyServerSettingsPatch(current, patch)),
+            Effect.as(applyServerSettingsPatch(current, patch, options)),
           ),
         guard,
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
+    updateProviderInstance: (mutation, patch = {}, options) =>
       updateAndPersistSettings(patch, (current) =>
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
+          const patched = applyServerSettingsPatch(current, patch, options);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),

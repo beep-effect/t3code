@@ -1393,6 +1393,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? undefined
       : clampManagedRuntimeMode(managedPolicy, compatibleRuntimeMode, compatibleRuntimeModes);
 
+  const emptyModelBlockReason =
+    !noProviderAvailable &&
+    multipleModelSelections === null &&
+    selectedModel.trim().length === 0 &&
+    (selectedProviderEntry?.models.length ?? 0) > 0
+      ? gt`All models for this provider are hidden. Show a model in Provider settings or choose another provider.`
+      : null;
   const providerSendBlockReason = getAntigravitySendBlockReason(
     selectedProviderEntry?.snapshot,
     selectedModel,
@@ -1416,6 +1423,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (activePendingProgress
       ? attachmentBlockReason
       : (attachmentBlockReason ??
+        emptyModelBlockReason ??
         quotaReason ??
         runtimeModeCeilingDenial ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));

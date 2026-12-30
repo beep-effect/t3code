@@ -45,6 +45,7 @@ export function preferences(settings: ServerSettings) {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
+    hideNewModelsByDefault,
     backgroundActivity,
     sourceControlWritingStyle,
   } = settings;
@@ -54,6 +55,7 @@ export function preferences(settings: ServerSettings) {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
+    hideNewModelsByDefault,
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
@@ -394,8 +396,16 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
         const { settings } = yield* access;
+        const patchOptions =
+          patch.hideNewModelsByDefault === true
+            ? {
+                activationProviders: yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
+              }
+            : undefined;
         return preferences(
-          yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
+          yield* settings
+            .updateSettings(patch, undefined, patchOptions)
+            .pipe(Effect.mapError(unavailable)),
         );
       });
       return yield* scope.thread === undefined

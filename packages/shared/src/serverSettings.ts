@@ -18,6 +18,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts/server";
 import {
+  DEFAULT_SERVER_SETTINGS,
   type ModelPreferences,
   type IdleCompactionMode,
   type ProjectScopedServerSettingKey,
@@ -31,11 +32,13 @@ import {
   ServerSettings,
   withIdleCompaction,
 } from "@t3tools/contracts/settings";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
+import { findProviderModel } from "./listedModels.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
   getBackgroundActivityBaseProfile,
@@ -429,9 +432,146 @@ function setMembership(names: readonly string[], name: string, include: boolean)
   return include ? [...names, name] : names.filter((entry) => entry !== name);
 }
 
+export type ActivationProvider = Pick<ServerProvider, "instanceId" | "models"> & {
+  readonly workspaceSnapshots?: ServerProvider["workspaceSnapshots"];
+};
+
+export interface ApplyServerSettingsPatchOptions {
+  readonly activationProviders?: ReadonlyArray<ActivationProvider> | undefined;
+}
+
+function customModelSlugsForInstance(
+  providerInstances: ServerSettings["providerInstances"],
+  instanceId: ProviderInstanceId,
+): Set<string> {
+  const config = providerInstances[instanceId]?.config as { customModels?: unknown } | undefined;
+  return new Set(readCustomModelEntries(config?.customModels).map((entry) => entry.slug));
+}
+
+function snapshotShownModelsForHideNewByDefault(input: {
+  readonly settings: Pick<
+    ServerSettings,
+    | "favorites"
+    | "providerModelPreferences"
+    | "providerInstances"
+    | "defaultModelSelection"
+    | "fallbackModelSelection"
+    | "sourceControlWriterModelSelection"
+    | "reviewGuideModelSelection"
+    | "speechPostProcessingModelSelection"
+    | "textGenerationModelSelection"
+    | "projectSettingsOverrides"
+  >;
+  readonly providers: ReadonlyArray<ActivationProvider>;
+}): NonNullable<ServerSettings["providerModelPreferences"]> {
+  const { settings, providers } = input;
+  const existing = settings.providerModelPreferences ?? {};
+  const providersById = new Map(providers.map((provider) => [provider.instanceId, provider]));
+  const instanceIds = new Set<ProviderInstanceId>();
+  for (const key of Object.keys(existing)) {
+    instanceIds.add(ProviderInstanceId.make(key));
+  }
+  for (const provider of providers) {
+    instanceIds.add(provider.instanceId);
+  }
+
+  const shownByInstance = new Map<ProviderInstanceId, Set<string>>();
+  const addVisible = (instanceId: ProviderInstanceId, rawSlug: string, resolveAlias: boolean) => {
+    const provider = providersById.get(instanceId);
+    const known =
+      resolveAlias && provider
+        ? findProviderModel(provider as ServerProvider, rawSlug)
+        : provider?.models.find((candidate) => candidate.slug === rawSlug);
+    if (known?.isCustom) return;
+    const slug = known?.slug ?? rawSlug;
+    if (customModelSlugsForInstance(settings.providerInstances, instanceId).has(slug)) return;
+    const preferences = Object.hasOwn(existing, instanceId) ? existing[instanceId] : undefined;
+    if (preferences?.hiddenModels?.includes(slug)) return;
+    instanceIds.add(instanceId);
+    let shown = shownByInstance.get(instanceId);
+    if (!shown) {
+      shown = new Set();
+      shownByInstance.set(instanceId, shown);
+    }
+    shown.add(slug);
+  };
+
+  for (const provider of providers) {
+    for (const model of provider.models) {
+      if (!model.isCustom) addVisible(provider.instanceId, model.slug, false);
+    }
+    for (const snapshot of provider.workspaceSnapshots ?? []) {
+      for (const model of snapshot.models ?? []) {
+        if (!model.isCustom) addVisible(provider.instanceId, model.slug, false);
+      }
+    }
+  }
+
+  for (const favorite of settings.favorites ?? []) {
+    const slug = resolveModelFavoriteSlug(providers, favorite);
+    addVisible(favorite.provider, slug, false);
+  }
+
+  const savedSelections: ReadonlyArray<ModelSelection | null | undefined> = [
+    settings.defaultModelSelection,
+    settings.fallbackModelSelection,
+    settings.sourceControlWriterModelSelection,
+    settings.reviewGuideModelSelection,
+    settings.speechPostProcessingModelSelection,
+    Equal.equals(
+      settings.textGenerationModelSelection,
+      DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+    )
+      ? undefined
+      : settings.textGenerationModelSelection,
+    ...Object.values(settings.projectSettingsOverrides).flatMap((entry) => [
+      entry?.defaultModelSelection,
+      entry?.textGenerationModelSelection,
+      entry?.sourceControlWriterModelSelection,
+      entry?.reviewGuideModelSelection,
+    ]),
+  ];
+  for (const selection of savedSelections) {
+    if (!selection) continue;
+    addVisible(selection.instanceId, selection.model, true);
+  }
+
+  for (const [key, preferences] of Object.entries(existing)) {
+    const instanceId = ProviderInstanceId.make(key);
+    for (const slug of preferences.modelOrder) {
+      addVisible(instanceId, slug, false);
+    }
+    for (const slug of preferences.shownModels ?? []) {
+      addVisible(instanceId, slug, false);
+    }
+  }
+
+  const next: Record<
+    ProviderInstanceId,
+    {
+      readonly hiddenModels: readonly string[];
+      readonly shownModels: readonly string[];
+      readonly modelOrder: readonly string[];
+    }
+  > = {};
+  for (const instanceId of instanceIds) {
+    const hasExisting = Object.hasOwn(existing, instanceId);
+    const existingEntry = hasExisting ? existing[instanceId] : undefined;
+    const shown = shownByInstance.get(instanceId);
+    if (!hasExisting && (!shown || shown.size === 0)) continue;
+    next[instanceId] = {
+      hiddenModels: existingEntry ? [...existingEntry.hiddenModels] : [],
+      shownModels: shown ? [...shown] : [],
+      modelOrder: existingEntry ? [...existingEntry.modelOrder] : [],
+    };
+  }
+  return next;
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
+  patchOptions?: ApplyServerSettingsPatchOptions,
 ): ServerSettings {
   const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
@@ -539,9 +679,66 @@ export function applyServerSettingsPatch(
     current.providerModelPreferences ??
     migrateModelPreferences?.providerModelPreferences ??
     null;
-  let nextModelPreferences = initialModelPreferences;
+  const nextHideNewModelsByDefault = patch.hideNewModelsByDefault ?? current.hideNewModelsByDefault;
+  const activatingHideNew =
+    patch.hideNewModelsByDefault === true &&
+    !current.hideNewModelsByDefault &&
+    providerModelPreferences === undefined;
+  let nextModelPreferences = activatingHideNew
+    ? snapshotShownModelsForHideNewByDefault({
+        settings: {
+          favorites,
+          providerModelPreferences: initialModelPreferences,
+          providerInstances: patch.providerInstances ?? current.providerInstances,
+          defaultModelSelection:
+            patch.defaultModelSelection !== undefined
+              ? patch.defaultModelSelection
+              : current.defaultModelSelection,
+          fallbackModelSelection:
+            patch.fallbackModelSelection !== undefined
+              ? patch.fallbackModelSelection
+              : current.fallbackModelSelection,
+          sourceControlWriterModelSelection:
+            patch.sourceControlWriterModelSelection !== undefined
+              ? patch.sourceControlWriterModelSelection
+              : current.sourceControlWriterModelSelection,
+          reviewGuideModelSelection:
+            patch.reviewGuideModelSelection !== undefined
+              ? patch.reviewGuideModelSelection
+              : current.reviewGuideModelSelection,
+          speechPostProcessingModelSelection:
+            patch.speechPostProcessingModelSelection !== undefined
+              ? patch.speechPostProcessingModelSelection
+              : current.speechPostProcessingModelSelection,
+          textGenerationModelSelection: selectionPatch
+            ? createModelSelection(
+                selectionPatch.instanceId ?? current.textGenerationModelSelection.instanceId,
+                selectionPatch.model ?? current.textGenerationModelSelection.model,
+                shouldReplaceTextGenerationModelSelection(selectionPatch)
+                  ? selectionPatch.options
+                  : mergeModelSelectionOptionsById({
+                      current: current.textGenerationModelSelection.options,
+                      patch: selectionPatch.options,
+                    }),
+              )
+            : current.textGenerationModelSelection,
+          projectSettingsOverrides:
+            projectSettingsOverridesPatch !== undefined
+              ? Object.fromEntries(
+                  Object.entries(
+                    mergeProjectSettingsOverridesPatch(
+                      current.projectSettingsOverrides,
+                      projectSettingsOverridesPatch,
+                    ),
+                  ).filter(([, entry]) => Object.keys(entry).length > 0),
+                )
+              : current.projectSettingsOverrides,
+        },
+        providers: patchOptions?.activationProviders ?? [],
+      })
+    : initialModelPreferences;
   if (setModelsHidden?.length) {
-    const updated = { ...initialModelPreferences };
+    const updated = { ...nextModelPreferences };
     for (const change of setModelsHidden) {
       const preferences = (Object.hasOwn(updated, change.provider)
         ? updated[change.provider]
@@ -551,12 +748,24 @@ export function applyServerSettingsPatch(
       };
       const hiddenModels = preferences.hiddenModels.filter((model) => model !== change.model);
       if (change.hidden) hiddenModels.push(change.model);
-      updated[change.provider] = { ...preferences, hiddenModels };
+      const trackShown = nextHideNewModelsByDefault || preferences.shownModels !== undefined;
+      if (trackShown) {
+        const shownModels = (preferences.shownModels ?? []).filter(
+          (model) => model !== change.model,
+        );
+        if (!change.hidden) shownModels.push(change.model);
+        updated[change.provider] = { ...preferences, hiddenModels, shownModels };
+      } else {
+        updated[change.provider] = { ...preferences, hiddenModels };
+      }
     }
     nextModelPreferences = updated;
   }
   if (setProviderModelOrder) {
-    const preferences = nextModelPreferences?.[setProviderModelOrder.provider] ?? {
+    const preferences = (nextModelPreferences &&
+    Object.hasOwn(nextModelPreferences, setProviderModelOrder.provider)
+      ? nextModelPreferences[setProviderModelOrder.provider]
+      : undefined) ?? {
       hiddenModels: [],
       modelOrder: [],
     };

@@ -23,25 +23,53 @@ export function findProviderModel(provider: ServerProvider, model: string) {
   );
 }
 
+export type ProviderModelPreferenceEntry = {
+  readonly hiddenModels: ReadonlyArray<string>;
+  readonly shownModels?: ReadonlyArray<string> | undefined;
+  readonly modelOrder: ReadonlyArray<string>;
+};
+
+export function isBuiltInModelSlugHidden(input: {
+  readonly hideNewModelsByDefault?: boolean | undefined;
+  readonly preferences?:
+    | Pick<ProviderModelPreferenceEntry, "hiddenModels" | "shownModels">
+    | undefined;
+  readonly slug: string;
+}): boolean {
+  if (input.preferences?.hiddenModels?.includes(input.slug)) return true;
+  return (
+    input.hideNewModelsByDefault === true &&
+    input.preferences?.shownModels?.includes(input.slug) !== true
+  );
+}
+
 /**
  * Custom models stay visible even when listed as hidden. Settings reach clients before the
  * refreshed provider list, so a model not reported yet counts as custom once it is saved as one.
  */
 export function isModelHidden(
-  settings: Pick<ServerSettings, "providerModelPreferences" | "providerInstances">,
+  settings: Pick<ServerSettings, "providerModelPreferences" | "providerInstances"> & {
+    readonly hideNewModelsByDefault?: boolean | undefined;
+  },
   provider: ServerProvider,
   model: string,
 ): boolean {
   const known = findProviderModel(provider, model);
   const slug = known?.slug ?? model;
-  if (!settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels?.includes(slug)) {
-    return false;
+  if (known?.isCustom) return false;
+  if (!known) {
+    const config = settings.providerInstances?.[provider.instanceId]?.config as
+      | { customModels?: unknown }
+      | undefined;
+    if (readCustomModelEntries(config?.customModels).some((entry) => entry.slug === slug)) {
+      return false;
+    }
   }
-  if (known) return !known.isCustom;
-  const config = settings.providerInstances?.[provider.instanceId]?.config as
-    | { customModels?: unknown }
-    | undefined;
-  return !readCustomModelEntries(config?.customModels).some((entry) => entry.slug === slug);
+  return isBuiltInModelSlugHidden({
+    hideNewModelsByDefault: settings.hideNewModelsByDefault,
+    preferences: settings.providerModelPreferences?.[provider.instanceId],
+    slug,
+  });
 }
 
 export function isProviderRunnable(
@@ -70,10 +98,18 @@ export function firstListedModel(
     .filter((provider) => isProviderRunnable(source, projectId, provider))
     .flatMap((provider) => {
       const preferences = settings.providerModelPreferences?.[provider.instanceId];
-      const hidden = new Set(preferences?.hiddenModels ?? []);
       const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
       return provider.models
-        .filter((model) => !model.isLegacy && (model.isCustom || !hidden.has(model.slug)))
+        .filter(
+          (model) =>
+            !model.isLegacy &&
+            (model.isCustom ||
+              !isBuiltInModelSlugHidden({
+                hideNewModelsByDefault: settings.hideNewModelsByDefault,
+                preferences,
+                slug: model.slug,
+              })),
+        )
         .sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity))
         .map((model) => ({ instanceId: provider.instanceId, model }));
     });

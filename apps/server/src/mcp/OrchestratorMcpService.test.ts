@@ -2498,6 +2498,50 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         }),
     );
 
+    it.effect(
+      "hides newly discovered models from capabilities and search when hideNewModelsByDefault is enabled",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.capabilities(scope, {});
+          assert.deepEqual(listing(result), [
+            { id: codexInstanceId, models: ["gpt-6", "my-alpha"], omitted: 0 },
+            { id: opencodeInstanceId, models: ["oc-custom"], omitted: 0 },
+          ]);
+          const searched = yield* service.capabilities(scope, { search: "gpt-4" });
+          assert.deepEqual(listing(searched), [
+            { id: codexInstanceId, models: [], omitted: 0 },
+            { id: opencodeInstanceId, models: [], omitted: 0 },
+          ]);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              settings: {
+                hideNewModelsByDefault: true,
+                favorites: [{ provider: codexInstanceId, model: "gpt-4" }],
+                providerModelPreferences: {
+                  [codexInstanceId]: {
+                    hiddenModels: [],
+                    shownModels: ["gpt-6"],
+                    modelOrder: [],
+                  },
+                },
+              },
+              providers: catalog,
+              adapterInstanceIds: [codexInstanceId, opencodeInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  getThreadRecords: () =>
+                    Effect.succeed(
+                      parentProjection([], { instanceId: codexInstanceId, model: "gpt-3" }),
+                    ),
+                }),
+            }),
+          ),
+        ),
+    );
+
     it.effect("search matches every word and caps each provider's matches", () =>
       Effect.gen(function* () {
         assert.deepEqual(listing(yield* capabilitiesWith("GPT 5")), [
@@ -4504,6 +4548,26 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             expected: { instanceId: peerId, model: inherited.model },
           },
           {
+            name: "change provider without a model fails when hideNewModelsByDefault hides every model",
+            settings: {
+              hideNewModelsByDefault: true,
+              providerModelPreferences: {
+                [codexInstanceId]: {
+                  hiddenModels: [],
+                  shownModels: ["config-fast"],
+                  modelOrder: [],
+                },
+                [peerId]: {
+                  hiddenModels: [],
+                  shownModels: [],
+                  modelOrder: [],
+                },
+              },
+            },
+            target: { providerInstanceId: peerId },
+            expectedError: "model_unavailable",
+          },
+          {
             name: "a retry resolves the default from the provider's own order, not the user's star",
             retry: true,
             settings: { favorites: [{ provider: peerId, model: "peer-third" }] },
@@ -4805,12 +4869,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         for (const testCase of cases) {
           const commands: Array<OrchestrationV2ServerCommand> = [];
           const parent: ModelSelection = "parent" in testCase ? testCase.parent : inherited;
+          const expected = "expected" in testCase ? testCase.expected : undefined;
           const task = makeSubagent({
             id: taskId,
             threadId: parentThreadId,
             childThreadId,
-            providerInstanceId: testCase.expected.instanceId,
-            model: testCase.expected.model,
+            providerInstanceId: expected?.instanceId ?? codexInstanceId,
+            model: expected?.model ?? inherited.model,
             status: "running",
           });
           yield* Effect.gen(function* () {
@@ -4831,7 +4896,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               ],
               testCase.name,
             );
-            yield* service.delegateTask(scope, {
+            const run = service.delegateTask(scope, {
               task: "Review the change.",
               target: yield* decodeTarget({
                 ...testCase.target,
@@ -4842,11 +4907,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               mode: "async",
               clientRequestId: testCase.name,
             });
-            assert.deepEqual(
-              (commands[0] as { modelSelection: unknown }).modelSelection,
-              testCase.expected,
-              testCase.name,
-            );
+            if ("expectedError" in testCase) {
+              const error = yield* Effect.flip(run);
+              assert.equal(error.code, testCase.expectedError, testCase.name);
+              assert.deepEqual(commands, [], testCase.name);
+            } else {
+              yield* run;
+              assert.deepEqual(
+                (commands[0] as { modelSelection: unknown }).modelSelection,
+                expected,
+                testCase.name,
+              );
+            }
           }).pipe(
             Effect.provide(
               layerOrchestratorMcp({

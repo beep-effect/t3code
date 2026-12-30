@@ -1126,8 +1126,15 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const instanceId = ProviderInstanceId.make("acpRegistry_discovery");
       yield* (yield* TestProviderHost.TestProviderHostSettings).set({
         ...DEFAULT_SERVER_SETTINGS,
+        hideNewModelsByDefault: true,
         favorites: [{ provider: instanceId, model: "fav" }],
-        providerModelPreferences: { [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] } },
+        providerModelPreferences: {
+          [instanceId]: {
+            hiddenModels: ["hidden"],
+            shownModels: ["default", "plain", "other", "fav"],
+            modelOrder: [],
+          },
+        },
       });
       const agent = yield* makePerModelEffortAgent({
         default: ["medium", "high"],

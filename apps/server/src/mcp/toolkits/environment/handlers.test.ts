@@ -497,3 +497,49 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     truncated: true,
   });
 });
+
+it.live(
+  "t3_environment_preferences_update activates hideNewModelsByDefault from live providers",
+  () =>
+    Effect.gen(function* () {
+      const codex = ProviderInstanceId.make("codex");
+      const toolkit = yield* EnvironmentToolkit;
+      const before = yield* toolkit
+        .handle("t3_environment_read", {})
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(before.at(-1)?.result).toMatchObject({
+        preferences: { hideNewModelsByDefault: false },
+      });
+
+      const updated = yield* toolkit
+        .handle("t3_environment_preferences_update", { hideNewModelsByDefault: true })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(updated.at(-1)?.result).toMatchObject({ hideNewModelsByDefault: true });
+
+      const saved = yield* (yield* Settings.ServerSettingsService).getSettings;
+      expect(saved.hideNewModelsByDefault).toBe(true);
+      expect(saved.providerModelPreferences?.[codex]?.shownModels).toEqual(["gpt-shown"]);
+    }).pipe(
+      Effect.provide(
+        layerEnvironment({
+          providers: [
+            {
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "authenticated" },
+              checkedAt: "2026-10-18T00:00:00.000Z",
+              models: [
+                { slug: "gpt-shown", name: "GPT Shown", isCustom: false, capabilities: null },
+              ],
+              slashCommands: [],
+              skills: [],
+            },
+          ],
+        }),
+      ),
+    ),
+);
