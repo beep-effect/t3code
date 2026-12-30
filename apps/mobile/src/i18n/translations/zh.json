@@ -3143,7 +3143,7 @@
   "c794d113122e861b": "上次已知状态",
   "880e93e3d0c17466": [["state"], " · 通过 ", ["server"]],
   "413cf42eeb810444": [["count", "plural", { "other": [["count"], " 台服务器"] }]],
-  "c4da7417853c4d44": [["state"], "：", ["server"], " · ", ["servers"]],
+  "4d092242b327445f": [["state"], " · ", ["server"], " · ", ["servers"]],
   "8eacea665a81477b": "未设置",
   "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " 个需要登录"], "other": [["count"], " 个需要登录"] }]],
   "fe670bac1732e300": ["此连接可以查看以下环境的提供方，但无法更改其设置：", ["environments"]],

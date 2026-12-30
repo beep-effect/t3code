@@ -3156,7 +3156,7 @@
   "c794d113122e861b": "Last known",
   "880e93e3d0c17466": [["state"], " · via ", ["server"]],
   "413cf42eeb810444": [["count", "plural", { "one": [["count"], " server"], "other": [["count"], " servers"] }]],
-  "c4da7417853c4d44": [["state"], ": ", ["server"], " · ", ["servers"]],
+  "4d092242b327445f": [["state"], " · ", ["server"], " · ", ["servers"]],
   "8eacea665a81477b": "Not set up",
   "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " needs sign-in"], "other": [["count"], " need sign-in"] }]],
   "fe670bac1732e300": ["This session can view providers but can't change their settings on: ", ["environments"]],

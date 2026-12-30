@@ -3162,7 +3162,7 @@
   "c794d113122e861b": "Dernier état connu",
   "880e93e3d0c17466": [["state"], " · via ", ["server"]],
   "413cf42eeb810444": [["count", "plural", { "one": [["count"], " serveur"], "other": [["count"], " serveurs"] }]],
-  "c4da7417853c4d44": [["state"], " : ", ["server"], " · ", ["servers"]],
+  "4d092242b327445f": [["state"], " · ", ["server"], " · ", ["servers"]],
   "8eacea665a81477b": "Non configuré",
   "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " nécessite une connexion"], "other": [["count"], " nécessitent une connexion"] }]],
   "fe670bac1732e300": ["Cette session peut afficher les fournisseurs, mais pas modifier leurs paramètres sur : ", ["environments"]],
