@@ -209,3 +209,15 @@ export function providerCloudSummary(
         })`${{ server }}: ${{ state }} · ${{ servers }}`,
       );
 }
+
+/** A cloud's row under its name: the summary, then the servers by name when there are several. */
+export function providerCloudRowText(
+  reach: ReadonlyArray<ProviderCloudReach>,
+  environmentLabel: (environmentId: EnvironmentId) => string,
+  m: M,
+): string {
+  const summary = providerCloudSummary(reach, environmentLabel, m);
+  return reach.length < 2
+    ? summary
+    : `${summary}\n${reach.map(({ environmentId }) => environmentLabel(environmentId)).join(", ")}`;
+}

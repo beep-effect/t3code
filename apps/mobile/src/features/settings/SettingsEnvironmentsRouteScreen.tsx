@@ -28,6 +28,7 @@ import {
   SHOWCASE_CONNECTED_CLOUD_ENVIRONMENTS,
 } from "../showcase/showcaseEnvironmentRows";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { AgentCloudsSection } from "./AgentCloudsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AvailableEnvironmentRow, EnvironmentListRow, useOpenSwipe } from "./EnvironmentListRows";
@@ -156,6 +157,7 @@ export function SettingsEnvironmentsRouteScreen() {
               {others.map(row)}
             </SettingsSection>
           )}
+          <AgentCloudsSection />
           {available.length === 0 && listError === null && !loading ? null : (
             <SettingsSection separated title={gt`On your ${{ product: "T3 Connect" }} account`}>
               {available.map((entry) => (
