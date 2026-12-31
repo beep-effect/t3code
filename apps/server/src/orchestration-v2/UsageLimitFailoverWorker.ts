@@ -341,7 +341,12 @@ export const makeFailoverHandler = Effect.gen(function* () {
         return;
       }
 
-      if (decision.kind === "wait" && failover.waitForReset) {
+      // The workflow owns its step's later retry, so limit recovery would refuse the wait.
+      if (
+        decision.kind === "wait" &&
+        failover.waitForReset &&
+        thread.lineage.workflowStep !== true
+      ) {
         if (thread.limitRecovery?.runId === runId && thread.limitRecovery.autoResume) {
           remember(handledRunIds, runId);
           return;

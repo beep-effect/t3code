@@ -47,6 +47,7 @@ export {
   pendingAudioGrant,
   VOICE_AUDIO_GRANT_STORAGE_KEY,
   voiceAudioGrantSavedKey,
+  voiceDestinationDisconnected,
 } from "./destination.ts";
 export {
   DICTATE_AND_SEND_CUE_TONES,
@@ -81,4 +82,5 @@ export {
   prepareSpeechSynthesis,
   removeSpeechSynthesisModel,
   startSpeechSynthesis,
+  stopSpeechSynthesis,
 } from "./environment.ts";

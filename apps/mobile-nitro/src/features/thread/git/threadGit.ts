@@ -126,6 +126,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
     target,
     worksRemotely,
     shell,
+    project,
     status,
     statusError,
     refreshStatusQuery,

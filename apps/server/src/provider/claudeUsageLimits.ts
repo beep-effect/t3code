@@ -144,7 +144,13 @@ export function claudeRateLimitEventToUpdate(
   const usedPercent = info.utilization * 100;
   const resetsAt = isoFromEpochSeconds(info.resetsAt);
   if (type in WINDOWS) {
-    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
+    const window = makeWindow(type, usedPercent, resetsAt);
+    if (resetsAt) {
+      return { windows: [window] };
+    }
+    // Omit duration without a reset so borrowed weekly timestamps do not gain session pace.
+    const { windowDurationMins: _, ...withoutDuration } = window;
+    return { windows: [withoutDuration] };
   }
   for (const [id, label] of LEGACY_SCOPES) {
     if (type === id) return { windows: [scopedWindow(label, usedPercent, resetsAt)] };
@@ -175,6 +181,19 @@ export function claudeUsageResponseToLimits(input: {
     const window = response.rate_limits[id as "five_hour" | "seven_day"];
     if (window?.utilization == null || !Number.isFinite(window.utilization)) continue;
     windows.push(makeWindow(id, window.utilization, isoFromString(window.resets_at)));
+  }
+  // An unstarted session has no clock; while the weekly limit is spent, it opens at the weekly reset.
+  const session = windows.find((window) => window.id === "five_hour");
+  const weekly = windows.find((window) => window.id === "seven_day");
+  if (
+    session &&
+    session.usedPercent === 0 &&
+    !session.resetsAt &&
+    weekly?.resetsAt &&
+    weekly.usedPercent >= 100
+  ) {
+    const { windowDurationMins: _, ...unstartedSession } = session;
+    windows[windows.indexOf(session)] = { ...unstartedSession, resetsAt: weekly.resetsAt };
   }
   const scoped = new Map<string, ServerProviderUsageWindow>();
   for (const [id, label] of LEGACY_SCOPES) {

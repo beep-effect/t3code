@@ -30,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
@@ -174,7 +175,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  const userHome =
+    options.environment?.find(({ name }) => name === "HOME")?.value ||
+    baseEnv.HOME?.trim() ||
+    (yield* HostProcess.HomeDirectory);
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${userHome}/.local/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -478,7 +483,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        // The developer's own ~/.gemini hooks or MCP servers would turn text generation off.
+        const fs = yield* FileSystem.FileSystem;
+        const userHome = yield* fs.makeTempDirectoryScoped();
+        const h = yield* makeHarness({ environment: [{ name: "HOME", value: userHome }] });
         yield* h.refresh();
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("ready");
@@ -820,6 +828,37 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }),
     );
   }
+
+  it.effect.skipIf(windowsHost)(
+    "says the configuration blocks Google sign-in instead of asking to retry (#69771)",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const gateway = yield* h.makeExecutable("runtime gateway");
+        // Output and exit code of `agy acp --login` 1.6.6 with AGY_LLM_GATEWAY_URL set.
+        yield* h.fs.writeFileString(
+          gateway.executablePath,
+          [
+            "#!/bin/sh",
+            `printf '\\n%s\\n\\n' "interactive Google sign-in isn't available in this configuration"`,
+            "exit 1",
+            "",
+          ].join("\n"),
+        );
+        h.controls.selected = gateway;
+        const auth = h.instance.auth;
+        if (!auth) return yield* Effect.die("Antigravity does not expose sign-in.");
+        yield* auth.start("owner");
+        const failed = yield* auth.subscribe("owner").pipe(
+          Stream.filter((state) => state.phase === "failed"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        expect(failed.message).toMatch(/configuration/i);
+        expect(failed.message).not.toContain("Start sign-in again");
+        yield* h.assertClosed;
+      }),
+  );
 
   it.effect.skipIf(windowsHost)(
     "closes refresh processes and clears account metadata when Google sign-in is required",

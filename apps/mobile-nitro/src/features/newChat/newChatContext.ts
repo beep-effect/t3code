@@ -179,33 +179,34 @@ export function useNewChatContext(draft: NewChatDraft) {
         })
       : NO_RESULT,
   );
-  const branchList = AsyncResult.getOrElse(branchesResult, () => null);
-  const isGitRepo = !isScratchDraft && (branchList?.isRepo ?? false);
-  const currentBranch =
-    branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
-  // The default may only exist as origin/<default>, so remote refs count too.
-  const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
-  // A non-Git project folder can still start a worktree of each tracked repository.
-  const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
-  const modelSelection = pickedModel ?? defaultNewThreadModel(config, project, lastModelSelection);
-  // Unread refs count as a repository here, as they do for the send.
-  const worksRemotely =
-    !isScratchDraft &&
-    (branchList?.isRepo ?? true) &&
-    providerWorksRemotely(
-      config?.providers.find((provider) => provider.instanceId === modelSelection?.instanceId),
-    );
   const defaultWorkspaceMode = useAtomValue(
     project === null
       ? NO_PROJECT_WORKSPACE_MODE
       : defaultWorkspaceModeAtom(project.environmentId)(project.id),
   );
+  const branchList = AsyncResult.getOrElse(branchesResult, () => null);
+  const knownIsGitRepo = isScratchDraft ? false : (branchList?.isRepo ?? null);
+  // Unread refs count as a repository, like apps/mobile, so a worktree draft does not turn local.
+  const isGitRepo = knownIsGitRepo ?? true;
+  // A non-Git project folder can still start a worktree of each tracked repository.
+  const canWorktree =
+    project !== null && !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
+  const modelSelection = pickedModel ?? defaultNewThreadModel(config, project, lastModelSelection);
+  const worksRemotely =
+    isGitRepo &&
+    providerWorksRemotely(
+      config?.providers.find((provider) => provider.instanceId === modelSelection?.instanceId),
+    );
   const workspaceMode = worksRemotely
     ? "worktree"
     : canWorktree
       ? (draft.workspaceMode ?? defaultWorkspaceMode)
       : "local";
+  const currentBranch =
+    branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
+  // The default may only exist as origin/<default>, so remote refs count too.
+  const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
   const startFromOrigin =
@@ -231,6 +232,7 @@ export function useNewChatContext(draft: NewChatDraft) {
     projectLabel,
     branchesResult,
     branchList,
+    knownIsGitRepo,
     isGitRepo,
     currentBranch,
     defaultBranch,

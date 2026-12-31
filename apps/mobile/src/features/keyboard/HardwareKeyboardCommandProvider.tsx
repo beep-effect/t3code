@@ -17,7 +17,9 @@ import {
 } from "react";
 
 import { copyThreadReference } from "../../lib/copyThreadReference";
+import { rootStackState } from "../../lib/root-stack-reset";
 
+import { workspaceTabRoutesOf } from "../layout/workspace-overlay-routes";
 import {
   firstWorkspaceDetailOpen,
   workspaceHasColumns,
@@ -157,6 +159,12 @@ export function HardwareKeyboardCommandProvider({
         return;
       }
       if (worksRemotely && LOCAL_FOLDER_COMMANDS.has(command)) return;
+      if (command === "focusSearch") {
+        // The list under a sheet or modal stays mounted with its search handler registered.
+        const state = rootStackState(navigation);
+        const routes = state?.routes.slice(0, state.index + 1) ?? [];
+        if (workspaceTabRoutesOf(routes).overlays.length > 0) return;
+      }
       if (dispatchHardwareKeyboardCommand(command)) return;
 
       if (command === "copyThreadReference") {
